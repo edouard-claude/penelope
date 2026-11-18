@@ -449,6 +449,53 @@ async fn a_costly_turn_asks_before_going_on() {
     assert_eq!(p.call_count(), calls);
 }
 
+/// Le plafond porté à 50 autorise une réponse après les 24 appels de l'ancien seuil.
+#[tokio::test]
+async fn a_turn_can_continue_past_the_old_24_call_cap() {
+    let (_d, s, p) = setup().await;
+    let sid = session(&s).await;
+    for u in spent("t_test", 24, 0.0) {
+        s.budget.record(u).await.unwrap();
+    }
+    let conv = MemoryConversation::new("Tu es Pénélope.", "enquête");
+    p.reply("fini");
+    let out = AgentLoop::new(s.clone(), p.clone())
+        .run_conversation(&spec(&sid), &conv, &exec(false), &NullSink)
+        .await
+        .unwrap();
+    assert!(!matches!(out, TurnOutcome::Failed { .. }), "{out:?}");
+    assert_eq!(p.call_count(), 1);
+}
+
+/// Le dernier appel autorisé passe ; la reprise suivante s'arrête avant le fournisseur.
+#[tokio::test]
+async fn the_call_cap_allows_its_last_call_and_blocks_the_next() {
+    let (_d, s, p) = setup().await;
+    let sid = session(&s).await;
+    for u in spent("t_test", TURN_CALLS as usize - 1, 0.0) {
+        s.budget.record(u).await.unwrap();
+    }
+    let conv = MemoryConversation::new("Tu es Pénélope.", "enquête");
+    let loop_ = AgentLoop::new(s.clone(), p.clone());
+    let e = exec(false);
+    p.reply("fini");
+    let out = loop_
+        .run_conversation(&spec(&sid), &conv, &e, &NullSink)
+        .await
+        .unwrap();
+    assert!(!matches!(out, TurnOutcome::Failed { .. }), "{out:?}");
+    assert_eq!(p.call_count(), 1);
+    let out = loop_
+        .run_conversation(&spec(&sid), &conv, &e, &NullSink)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&out, TurnOutcome::Failed { error } if error.starts_with(CALLS_EXHAUSTED)),
+        "{out:?}"
+    );
+    assert_eq!(p.call_count(), 1);
+}
+
 /// Issue #19 : le plafond d'appels compte tout le tour, reprises comprises, et le
 /// dixième appel rappelle de regrouper ou de déléguer.
 #[tokio::test]
@@ -479,7 +526,7 @@ async fn the_call_cap_spans_resumptions_and_suggests_delegating() {
     );
     assert!(result.text().contains("sub_agent_spawn"));
 
-    for u in spent("t_test", 20, 0.0) {
+    for u in spent("t_test", TURN_CALLS as usize, 0.0) {
         s.budget.record(u).await.unwrap();
     }
     let calls = p.call_count();

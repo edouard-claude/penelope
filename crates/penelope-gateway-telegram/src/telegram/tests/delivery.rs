@@ -143,7 +143,11 @@ async fn a_turn_out_of_calls_offers_to_continue() {
         None,
         None,
         &sid,
-        "le tour n'a pas convergé en 24 appels au modèle (reprises après approbation comprises)",
+        &format!(
+            "{} en {} appels au modèle (reprises après approbation comprises)",
+            penelope_agent::CALLS_EXHAUSTED,
+            penelope_agent::TURN_CALLS
+        ),
         Some(0.42),
     )
     .await
@@ -182,12 +186,18 @@ async fn a_turn_out_of_calls_offers_to_continue() {
     let out_of_calls = &sent[sent.len() - 3];
     let text = out_of_calls["text"].as_str().unwrap();
     assert!(
-        text.contains("24 appels") && text.contains("0.42 $"),
+        text.contains(&format!("{} appels", penelope_agent::TURN_CALLS)) && text.contains("0.42 $"),
         "{text}"
     );
     assert!(!text.contains("❌"), "{text}");
     let button = &out_of_calls["reply_markup"]["inline_keyboard"][0][0];
-    assert_eq!(button["text"], "▶️ Continuer (24 appels de plus)");
+    assert_eq!(
+        button["text"],
+        format!(
+            "▶️ Continuer ({} appels de plus)",
+            penelope_agent::TURN_CALLS
+        )
+    );
     assert_eq!(
         sent.last().unwrap()["reply_markup"]["inline_keyboard"][0][0]["text"],
         "🔁 Réessayer"

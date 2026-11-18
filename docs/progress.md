@@ -12,6 +12,25 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.126
+
+**Tours de conversation : plafond porté de 24 à 50 appels au modèle, à la demande du propriétaire.**
+
+- La constante `TURN_CALLS` passe à 50 : les reprises après approbation restent comptées
+  dans le même tour. Les plafonds de coût, l'annulation et le détecteur de boucle ne
+  changent pas.
+- Le message d'arrêt et le bouton Telegram « Continuer » reprennent automatiquement
+  cette valeur ; les tests n'embarquent plus un ancien plafond à 24.
+- Régressions : un appel après l'ancien seuil reste autorisé ; le dernier appel permis
+  passe, puis la reprise suivante s'arrête avant tout appel fournisseur ; l'épuisement
+  garde son issue `calls_exhausted` et son bouton de reprise.
+
+Tests : `a_turn_can_continue_past_the_old_24_call_cap`,
+`the_call_cap_allows_its_last_call_and_blocks_the_next`,
+`the_call_cap_spans_resumptions_and_suggests_delegating`,
+`the_call_cap_closes_the_turn_as_calls_exhausted`,
+`a_turn_out_of_calls_offers_to_continue`.
+
 ### 1.0.125
 
 **« Toujours » vaut toujours : la règle tient sous une double confirmation, et les outils

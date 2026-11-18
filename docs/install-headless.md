@@ -1259,7 +1259,7 @@ sur Telegram `/budget session 20` (`off` pour revenir à `session_usd`) ; `/budg
 `/status` l'affichent, et `/fork` le recopie. Un tour qui
 enchaîne les appels d'outils paie tout le contexte à chaque appel : au-delà de
 `turn_checkpoint_usd`, Pénélope demande si elle continue (▶️ Continuer, ⏹ Arrêter), et
-le plafond de 24 appels au modèle compte les reprises après approbation.
+le plafond de 50 appels au modèle compte les reprises après approbation.
 
 **Cache de prompt.** Les fournisseurs facturent beaucoup moins cher un préfixe déjà vu.
 Pour le garder, le contexte volatil (heure, rappel mémoire) reste attaché au message qu'il

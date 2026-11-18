@@ -33,7 +33,7 @@ pub struct AgentLoop {
 
 /// Appels au modèle par tour : au-delà, le tour s'arrête ; « Continuer » en redonne
 /// autant sur le même transcript.
-pub const TURN_CALLS: u32 = 24;
+pub const TURN_CALLS: u32 = 50;
 
 /// Début du message d'un tour arrêté par son plafond d'appels : défini avec les issues de
 /// tour, la mission (#364) le reconnaît aussi.

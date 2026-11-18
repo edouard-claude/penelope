@@ -14,7 +14,7 @@
 //!                  aux compactions faites entre deux tours (#365)
 //! ```
 //!
-//! Le tour de 24 appels reste l'unité de travail : il borne une réponse, garde le
+//! Le tour de 50 appels reste l'unité de travail : il borne une réponse, garde le
 //! journal, la reprise après redémarrage et la compaction à leur place. La mission ne fait
 //! qu'enchaîner les tours sans « Continuer », avec l'autonomie d'un run (aucune carte), son
 //! propre budget à la place de celui de la session, et une fin vérifiable.

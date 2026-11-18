@@ -136,7 +136,7 @@ async fn a_model_error_closes_the_turn_as_failed() {
 #[tokio::test]
 async fn the_call_cap_closes_the_turn_as_calls_exhausted() {
     let (_d, s, p) = setup().await;
-    for u in spent("t_test", 30, 0.0) {
+    for u in spent("t_test", TURN_CALLS as usize, 0.0) {
         s.budget.record(u).await.unwrap();
     }
     let sid = session(&s).await;
