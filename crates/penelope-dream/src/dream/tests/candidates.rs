@@ -481,6 +481,7 @@ async fn recurring_read_sequences_are_proposed_only_once() {
         (1, "fs_read", false, "answered"),
         (1, "fs_read", true, "cancelled"),
         (1, "shell_exec", true, "answered"),
+        (0, "fs_read", true, "answered"),
         (1, "fs_read", true, "answered"),
     ] {
         for (kind, payload) in [
@@ -499,6 +500,28 @@ async fn recurring_read_sequences_are_proposed_only_once() {
         }
         if index == 0 || tool != "fs_read" || !ok || reason != "answered" {
             procedures::harvest(s).await.unwrap();
+            assert!(s.candidates.pending(None).await.unwrap().is_empty());
+        }
+    }
+    procedures::harvest(s).await.unwrap();
+    assert_eq!(s.candidates.pending(None).await.unwrap().len(), 2);
+    for (index, ok) in [(0, false), (1, true), (0, true)] {
+        for (kind, payload) in [
+            ("turn.started", serde_json::json!({})),
+            (
+                "tool.result",
+                serde_json::json!({"tool":"fs_search","ok":true}),
+            ),
+            ("tool.result", serde_json::json!({"tool":"fs_read","ok":ok})),
+            ("turn.finished", serde_json::json!({"reason":"answered"})),
+        ] {
+            s.events
+                .append(EventDraft::new(kind, payload).session(&ids[index]))
+                .await
+                .unwrap();
+        }
+        procedures::harvest(s).await.unwrap();
+        if !ok || index == 1 {
             assert!(s.candidates.pending(None).await.unwrap().is_empty());
         }
     }

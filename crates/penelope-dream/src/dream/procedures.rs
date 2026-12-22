@@ -9,9 +9,10 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
         .read(|db| {
             let mut st = db.prepare(
                 "SELECT e.session_id,e.kind,
-          CASE WHEN e.kind='tool.result' AND json_extract(e.payload,'$.ok')=1
+          CASE WHEN e.kind='tool.result'
                THEN json_extract(e.payload,'$.tool')
-               WHEN e.kind='turn.finished' THEN json_extract(e.payload,'$.reason') END
+               WHEN e.kind='turn.finished' THEN json_extract(e.payload,'$.reason') END,
+          CASE WHEN e.kind='tool.result' THEN json_extract(e.payload,'$.ok') IS 1 ELSE 0 END
           FROM (SELECT id,session_id,kind,payload FROM events ORDER BY id DESC LIMIT 2000) e
           JOIN sessions x ON e.session_id=x.id
           WHERE x.kind='chat' AND e.kind IN ('turn.started','tool.result','turn.finished')
@@ -19,13 +20,15 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
             )?;
             let mut rows = st.query([])?;
             let mut open = BTreeMap::<String, Vec<String>>::new();
-            let mut patterns = BTreeMap::<Vec<String>, BTreeSet<String>>::new();
+            let mut failed = BTreeSet::new();
+            let mut patterns = BTreeMap::<Vec<String>, (BTreeSet<String>, bool)>::new();
             while let Some(row) = rows.next()? {
                 let session: String = row.get(0)?;
                 let kind: String = row.get(1)?;
                 let label = row.get::<_, Option<String>>(2)?.unwrap_or_default();
                 match kind.as_str() {
                     "turn.started" => {
+                        failed.remove(&session);
                         open.insert(session, Vec::new());
                     }
                     "tool.result" => {
@@ -42,6 +45,9 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
                                         | "workflow_status"
                                 )
                             {
+                                if !row.get::<_, bool>(3)? {
+                                    failed.insert(session.clone());
+                                }
                                 seq.push(label);
                             } else {
                                 open.remove(&session);
@@ -50,10 +56,15 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
                     }
                     "turn.finished" => {
                         if let Some(seq) = open.remove(&session)
-                            && label == "answered"
                             && seq.windows(2).any(|p| p[0] != p[1])
                         {
-                            patterns.entry(seq).or_default().insert(session);
+                            let (evidence, reset) = patterns.entry(seq).or_default();
+                            if failed.remove(&session) || label != "answered" {
+                                evidence.clear();
+                                *reset = true;
+                            } else {
+                                evidence.insert(session);
+                            }
                         }
                     }
                     _ => {}
@@ -64,11 +75,23 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
         .await?;
     let now = s.clock.now_rfc3339();
     let mut count = 0;
-    for (seq, sessions) in patterns {
+    for (seq, (sessions, reset)) in patterns {
+        let key = format!("procedure:{}", seq.join("/"));
         if sessions.len() < 2 {
+            if !reset {
+                continue;
+            }
+            // Les preuves ne suffisent plus dans la fenêtre. Une décision humaine reste intacte.
+            s.store.write(move |tx|{
+                tx.execute("DELETE FROM mem_candidates WHERE source_ref=?1 AND ctype='procedure_candidate'
+                    AND state IN ('new','grouped','deferred')",[key])?;
+                Ok(())
+            }).await?;
             continue;
         }
-        let key = format!("procedure:{}", seq.join("/"));
+        if count >= 3 {
+            continue;
+        }
         if !s.candidates.texts_from(&key).await?.is_empty() {
             continue;
         }
@@ -92,9 +115,6 @@ pub(super) async fn harvest(s: &Services) -> anyhow::Result<()> {
             .collect();
         s.candidates.record(candidates, 2).await?;
         count += 1;
-        if count == 3 {
-            break;
-        }
     }
     Ok(())
 }

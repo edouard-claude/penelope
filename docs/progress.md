@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.135
+
+**Retirer les propositions de procédure après un échec.**
+
+Dans la fenêtre des 2 000 derniers événements, un échec ou une annulation de la même séquence de lecture annule les preuves précédentes. Deux sessions distinctes doivent réussir à nouveau. Seuls les candidats en attente sont supprimés. Aucune exécution automatique.
+
 ### 1.0.134
 
 **Empêcher la réapparition des souvenirs explicitement oubliés.**
