@@ -231,3 +231,27 @@ fn kinds_and_states_round_trip() {
     }
     assert_eq!(ApprovalState::parse("perdue"), None);
 }
+
+#[tokio::test]
+async fn unreadable_approved_request_is_not_an_authorization() {
+    for field in ["kind", "risk", "payload", "choices", "state"] {
+        let a = approvals(TestClock::default());
+        let req = make(&a).await;
+        a.decide(req.id.as_str(), &Decision::approve_once("cli"))
+            .await
+            .unwrap();
+        a.store
+            .write(move |tx| {
+                tx.execute(
+                    &format!("UPDATE approval_requests SET {field}=?1"),
+                    ["secret-invalide"],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let error = a.get(req.id.as_str()).await.unwrap_err().to_string();
+        assert!(error.contains(field), "{field} : {error}");
+        assert!(!error.contains("secret-invalide"));
+    }
+}

@@ -540,7 +540,22 @@ pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Nex
         return Next::Ignore;
     }
     m.turns += 1;
-    let spent = s.budget.spent_session(&m.session_id).await.unwrap_or(0.0);
+    let spent = match s.budget.spent_session(&m.session_id).await {
+        Ok(cost) => cost,
+        Err(error) => {
+            let reason = match error {
+                penelope_kernel::error::KernelError::InvalidState(_) => "dépense incohérente",
+                _ => "dépense illisible",
+            };
+            tracing::error!(session=%m.session_id,reason,"budget de mission indisponible");
+            return Next::Finish(
+                State::Waiting,
+                format!(
+                    "Mission suspendue, {reason}. Vérifier le budget de la session avant de relancer."
+                ),
+            );
+        }
+    };
     let now = s.clock.now_ms();
     let over = if spent >= m.budget_usd {
         Some(format!(

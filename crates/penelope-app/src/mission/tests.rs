@@ -848,3 +848,59 @@ async fn a_stale_stop_cannot_park_or_replace_a_new_mission() {
     assert_eq!(live.state, State::Running);
     assert!(live.hold.is_none());
 }
+
+#[tokio::test]
+async fn unreadable_mission_cost_is_not_zero() {
+    let (_dir, s) = services().await;
+    let mut m = started(&s, None).await;
+    let ports = Ports::default();
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE usage RENAME TO usage_hidden")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    after_turn(&s, &ports, "s1", &exhausted()).await;
+    assert!(ports.queued.lock().unwrap().is_empty());
+    let paused = load(&s, "s1").await.unwrap();
+    assert_eq!(paused.state, State::Waiting);
+    assert!(!paused.note.contains("usage_hidden"));
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE usage_hidden RENAME TO usage")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        decide(&s, &mut m, &exhausted()).await,
+        Next::Continue(_)
+    ));
+    assert_eq!(s.budget.spent_session("s1").await.unwrap(), 0.0);
+}
+
+#[tokio::test]
+async fn malformed_line_is_not_free_and_repair_does_not_charge_twice() {
+    let (_dir, s) = services().await;
+    started(&s, None).await;
+    let ports = Ports::default();
+    s.store.write(|tx|{
+        tx.execute("INSERT INTO usage(ts,day,session_id,model,provider,cost_usd) VALUES('t','d','s1','m','p','inconnu')",[])?;
+        Ok(())
+    }).await.unwrap();
+    after_turn(&s, &ports, "s1", &exhausted()).await;
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    s.store
+        .write(|tx| {
+            tx.execute("UPDATE usage SET cost_usd=0.5", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    started(&s, None).await;
+    after_turn(&s, &ports, "s1", &exhausted()).await;
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
+    assert_eq!(s.budget.spent_session("s1").await.unwrap(), 0.5);
+}

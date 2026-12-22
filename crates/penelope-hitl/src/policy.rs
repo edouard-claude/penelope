@@ -385,20 +385,23 @@ impl PolicyEngine {
     /// qui a ouvert la session (`schedule:<id>`), sinon la session. Une planification
     /// ouvre une session par exécution ; sans ce périmètre, l'accord donné à un relevé
     /// mourait avec lui et le suivant redemandait (Grand Raid, 16/10 : 18 cartes Camofox).
-    pub async fn session_scope(&self, session_id: Option<&str>) -> Option<String> {
-        let sid = session_id?.to_string();
+    pub async fn session_scope(
+        &self,
+        session_id: Option<&str>,
+    ) -> penelope_store::Result<Option<String>> {
+        let Some(sid) = session_id.map(str::to_owned) else {
+            return Ok(None);
+        };
         let key = schedule_key(&sid);
         let schedule = self
             .store
             .read(move |c| penelope_store::kv_get(c, &key))
-            .await
-            .ok()
-            .flatten()
+            .await?
             .filter(|v| !v.is_empty());
-        Some(match schedule {
+        Ok(Some(match schedule {
             Some(id) => format!("schedule:{id}"),
             None => sid,
-        })
+        }))
     }
 
     /// Politique par défaut d'une classe de risque, d'après la configuration.
@@ -448,7 +451,7 @@ impl PolicyEngine {
         workspace: Option<&Path>,
     ) -> penelope_store::Result<Verdict> {
         let rules = self.active_rules().await?;
-        let scope = self.session_scope(session_id).await;
+        let scope = self.session_scope(session_id).await?;
         let scope = scope.as_deref();
         // Une liste `a && b` n'est couverte par aucune règle seule : elle l'est quand
         // **chaque** étape l'est (issue #150). Les étapes sont jugées une par une, avec
@@ -557,7 +560,7 @@ impl PolicyEngine {
         session_id: Option<&str>,
     ) -> penelope_store::Result<Option<Verdict>> {
         let network = args.get("network") == Some(&Value::Bool(true));
-        let scope = self.session_scope(session_id).await;
+        let scope = self.session_scope(session_id).await?;
         let mut used: Vec<String> = Vec::new();
         for step in steps {
             if crate::cmdline::needs_no_rule(step) {
@@ -624,7 +627,7 @@ impl PolicyEngine {
         run_id: Option<&str>,
         session_id: Option<&str>,
     ) -> penelope_store::Result<Vec<(PolicyRule, crate::powers::PowerGrant)>> {
-        let scope = self.session_scope(session_id).await;
+        let scope = self.session_scope(session_id).await?;
         Ok(self
             .active_rules()
             .await?
@@ -651,7 +654,7 @@ impl PolicyEngine {
         session_id: Option<&str>,
     ) -> penelope_store::Result<Option<String>> {
         let heads = crate::powers::command_heads(line);
-        let scope = self.session_scope(session_id).await;
+        let scope = self.session_scope(session_id).await?;
         for r in self.active_rules().await? {
             if r.tool.as_deref() != Some("shell_exec")
                 || r.decision == PolicyDecision::Auto
@@ -810,12 +813,16 @@ fn row_to_rule(
     let window: String = r.get(6)?;
     Ok(PolicyRule {
         id: r.get(0)?,
-        scope: RuleScope::parse(&scope).unwrap_or(RuleScope::Global),
+        scope: RuleScope::parse(&scope).ok_or_else(|| crate::invalid_field(1, "scope"))?,
         tool: r.get(2)?,
         server: r.get(3)?,
-        arg_match: arg_match.and_then(|s| serde_json::from_str(&s).ok()),
-        decision: PolicyDecision::parse(&decision).unwrap_or(PolicyDecision::Ask),
-        window: PolicyWindow::parse(&window).unwrap_or(PolicyWindow::Always),
+        arg_match: arg_match
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| crate::invalid_field(4, "arg_match"))?,
+        decision: PolicyDecision::parse(&decision)
+            .ok_or_else(|| crate::invalid_field(5, "decision"))?,
+        window: PolicyWindow::parse(&window).ok_or_else(|| crate::invalid_field(6, "window"))?,
         window_ref: r.get(7)?,
         created_at: r.get(8)?,
         revoked_at: r.get(9)?,

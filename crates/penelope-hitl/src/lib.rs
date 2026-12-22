@@ -752,6 +752,16 @@ const SELECT: &str = "SELECT id, kind, subject, risk, payload, choices, session_
      created_at, expires_at, state, decision, reason, decided_by, decided_via, decided_at,
      rule_created FROM approval_requests";
 
+/// N’inclut jamais le texte brut de la colonne dans l’erreur de lecture.
+fn invalid_field(index: usize, field: &'static str) -> penelope_store::rusqlite::Error {
+    use penelope_store::rusqlite::{Error, types::Type};
+    Error::FromSqlConversionFailure(
+        index,
+        Type::Text,
+        format!("champ d’autorisation illisible : {field}").into(),
+    )
+}
+
 fn row_to_request(
     r: &penelope_store::rusqlite::Row<'_>,
 ) -> penelope_store::rusqlite::Result<ApprovalRequest> {
@@ -762,16 +772,16 @@ fn row_to_request(
     let state: String = r.get(10)?;
     Ok(ApprovalRequest {
         id: ApprovalId(r.get(0)?),
-        kind: ApprovalKind::parse(&kind).unwrap_or(ApprovalKind::ToolCall),
+        kind: ApprovalKind::parse(&kind).ok_or_else(|| invalid_field(1, "kind"))?,
         subject: r.get(2)?,
-        risk: RiskClass::parse(&risk).unwrap_or(RiskClass::Unknown),
-        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
-        choices: serde_json::from_str(&choices).unwrap_or_default(),
+        risk: RiskClass::parse(&risk).ok_or_else(|| invalid_field(3, "risk"))?,
+        payload: serde_json::from_str(&payload).map_err(|_| invalid_field(4, "payload"))?,
+        choices: serde_json::from_str(&choices).map_err(|_| invalid_field(5, "choices"))?,
         session_id: r.get(6)?,
         run_id: r.get(7)?,
         created_at: r.get(8)?,
         expires_at: r.get(9)?,
-        state: ApprovalState::parse(&state).unwrap_or(ApprovalState::Pending),
+        state: ApprovalState::parse(&state).ok_or_else(|| invalid_field(10, "state"))?,
         decision: r.get(11)?,
         reason: r.get(12)?,
         decided_by: r.get(13)?,

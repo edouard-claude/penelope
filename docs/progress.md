@@ -12,6 +12,14 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.141
+
+**Suspendre les décisions sur données illisibles (#504).**
+
+Un coût absent vaut zéro, une ligne invalide bloque le calcul. La mission attend
+le propriétaire si son budget ne peut être établi. Les règles, accords et périmètres
+de session illisibles ne peuvent plus élargir une permission.
+
 ### 1.0.140
 
 **Reprendre une mission entre deux tours (#503).**
