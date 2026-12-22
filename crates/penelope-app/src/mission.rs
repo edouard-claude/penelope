@@ -811,8 +811,13 @@ pub async fn rpc(
     use penelope_kernel::api::method as m;
     use serde_json::json;
     let view = |mission: &Mission, spent: f64| {
+        // Le jeton de génération appartient à la persistance, pas au contrat RPC.
+        let mut public = json!(mission);
+        if let Some(fields) = public.as_object_mut() {
+            fields.remove("generation");
+        }
         json!({
-            "session": sid, "mission": mission, "spent_usd": spent,
+            "session": sid, "mission": public, "spent_usd": spent,
             "text": mission.summary(spent, s.clock.now_ms()),
         })
     };
