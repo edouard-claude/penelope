@@ -560,7 +560,12 @@ async fn mission_legacy_gap_waits_instead_of_running_without_work() {
         let s = boot(dir.path()).await;
         let sid = running_mission(&s).await;
         let turn = s.turns.claim("old").await.unwrap().unwrap();
-        // État 1.0.139 après clôture, sans décision persistée.
+        // État 1.0.139 après clôture, sans génération ni décision persistée.
+        let key = penelope_app::mission::key(&sid);
+        let mut raw: serde_json::Value =
+            serde_json::from_str(&s.kv_get(&key).await.unwrap().unwrap()).unwrap();
+        raw.as_object_mut().unwrap().remove("generation");
+        s.kv_set(&key, &raw.to_string()).await.unwrap();
         s.turns.complete(&turn).await.unwrap();
         sid
     };

@@ -293,7 +293,6 @@ impl TurnQueue {
     /// couloir ne tourne, quelle que soit sa session.
     pub async fn claim(&self, holder: &str) -> Result<Option<Turn>> {
         let holder = holder.to_string();
-        let mine = holder.clone();
         let now_ms = self.clock.now_ms();
         let now = self.clock.now_rfc3339();
         let expires = ms_to_rfc3339(now_ms + self.lease_ttl_ms);
@@ -420,6 +419,9 @@ impl TurnQueue {
                      WHERE id=?1",
                     params![id, now],
                 )?;
+                // Le nom du runner est réutilisé au redémarrage. Le jeton identifie
+                // une seule acquisition, y compris si le même runner reprend le même tour.
+                let holder=format!("{holder}:{id}:{}",attempts+1);
                 for resource in [format!("turn:{id}"), format!("session:{session_id}")] {
                     tx.execute(
                         "INSERT OR REPLACE INTO leases(resource, holder, acquired_at, expires_at,
@@ -435,7 +437,7 @@ impl TurnQueue {
                     payload: payload_value,
                     attempts: attempts + 1,
                     enqueued_at,
-                    holder: mine,
+                    holder,
                     merged_messages,
                 }))
             })

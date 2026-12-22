@@ -560,3 +560,19 @@ async fn an_empty_message_turn_is_refused() {
     }
     assert_eq!(q.pending_count().await.unwrap(), 4);
 }
+
+#[tokio::test]
+async fn reused_runner_name_does_not_restore_an_old_lease() {
+    let q = queue(Store::open_memory().unwrap(), TestClock::default());
+    q.enqueue("s1", TurnKind::Message, json!({"text":"suite"}), None, 0)
+        .await
+        .unwrap();
+    let stale = q.claim("runner-0").await.unwrap().unwrap();
+    q.recover_on_boot().await.unwrap();
+    let next = q.claim("runner-0").await.unwrap().unwrap();
+    assert_eq!(stale.id, next.id);
+    assert!(q.complete(&stale).await.unwrap_err().is_lease_lost());
+    assert!(q.heartbeat(&stale).await.unwrap_err().is_lease_lost());
+    q.heartbeat(&next).await.unwrap();
+    q.complete(&next).await.unwrap();
+}
