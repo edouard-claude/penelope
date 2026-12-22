@@ -2120,7 +2120,7 @@ et `/stop` interrompt tout le lot.
 | `job_wait` | read | Attend la fin d'un job, au plus `timeout_ms` (120 s au maximum, 30 s par défaut). (à la demande) |
 | `mcp_resource_read` | read | Lit une ressource d'un serveur MCP (`resources/read`) : son texte, ou son JSON décodé. (à la demande) |
 | `mem_forget` | destructive | Retire une entrée de mémoire. (à la demande) |
-| `mem_get` | read | Lit une entrée de mémoire par uid ou par slug. (à la demande) |
+| `mem_get` | read | Lit une entrée par uid ou slug. (à la demande) |
 | `mem_neighbors` | read | Voisins d'une note dans le graphe du vault : concepts d'une source, sources et entrées de mémoire qui citent un concept (liens `[[slug]]` sortants et entrants). (à la demande) |
 | `mem_note` | write | Note une observation dans le journal du jour. |
 | `mem_remember` | write | Écrit directement en mémoire ce que le propriétaire vient de dire ou de confirmer. (à la demande) |
@@ -2760,6 +2760,23 @@ l'image reste une donnée, encadrée comme telle.
 
 ### Mémoire qui apprend
 
+Pour demander « Pourquoi avait-on choisi Orion pour Atlas il y a trois mois ? »,
+l’agent retrouve la décision actuelle avec `mem_search` puis appelle `mem_get` avec
+`{"uid":"…","historique":true}`. Le résultat présente de la plus ancienne à la
+plus récente les versions reliées par un remplacement, dans la limite de douze
+versions du même projet. Chaque étape distingue la date d’observation, la mise à
+jour, le retrait éventuel et les citations datées. Une chaîne interrompue est
+signalée par `incomplet`. Seule la dernière version est active.
+
+Les indices de motifs pointent vers des citations comportant une expression causale
+reconnue en français. Ce sont des pistes à vérifier en lisant la phrase. Sans
+motif documenté, Pénélope doit dire qu’elle l’ignore. La migration 0032 relie les
+nouvelles consolidations aux candidats sans copier les discussions. Une écriture
+directe ne fournit une citation que si elle reprend le message entier mot pour mot.
+Les corrections en place et les anciens échanges sans lien ne sont pas reconstruits.
+L’historique demandé peut rejoindre le contexte du modèle de conversation, y compris
+en mode hybride.
+
 Après un échange qui en vaut la peine (message un peu long, correction, règle énoncée),
 le modèle de l'alias du rôle `memory_review` note au plus cinq candidats : préférence,
 correction, décision, fait, écart. Un accord court (« ok », « go », « oui », « tu peux
@@ -2773,8 +2790,9 @@ Une conversation Telegram ne se ferme jamais : Pénélope la découpe en **épis
 épisode se clôt après 2 h sans message, quand trois messages de suite s'éloignent du
 sujet, ou sur `/new`. L'épisode clos est relu une fois en entier : un résumé rejoint le
 journal du jour, et ce qui mérite d'être retenu devient des candidats. Le profil et la
-mémoire de fond que voit le modèle sont figés pendant un épisode : ce qui est appris
-apparaît à l'épisode suivant, sans casser le cache du provider en cours de route.
+mémoire de fond sont normalement figés pendant un épisode. L’oubli, le remplacement
+et le changement de jour UTC renouvellent cet instantané. Le reste des nouveautés
+apparaît à l’épisode suivant.
 
 Chaque nuit (03:30, `memory.dreaming_cron`), la consolidation trie les candidats par une
 **grille explicite**, sans rien te demander de valider. Un contenu non fiable n'atteint

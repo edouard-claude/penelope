@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.138
+
+**Retrouver les circonstances d’une décision à partir de ses sources.**
+
+La migration 0032 relie les candidats du propriétaire à la version consolidée sans dupliquer les conversations. Sur demande, `mem_get` restitue au plus douze versions liées du même projet et leurs citations datées. Une citation exacte enregistrée directement est reconnue par son empreinte. Les marqueurs causaux indiquent où lire, sans déduire une motivation. Les sources absentes, expirées, oubliées ou externes ne sont pas reconstruites. La relecture ne rouvre aucun ancien message et ne reconstitue pas les corrections antérieures faites en place.
+
 ### 1.0.137
 
 **Qualifier six mois de corrections, de rappels et d’oublis.**

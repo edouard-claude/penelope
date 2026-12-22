@@ -178,3 +178,87 @@ async fn six_months_of_project_decisions() {
     assert!(hits * 100 >= expected * 95);
     assert_eq!(forbidden, 0);
 }
+
+#[tokio::test]
+async fn ninety_days_later_only_the_documented_reason_survives() {
+    use penelope_kernel::clock::Clock;
+    use penelope_memory::{Candidate, CandidateStore, CandidateType, Origin};
+    let clock = std::sync::Arc::new(TestClock::new(1_767_225_600_000));
+    let store = penelope_store::Store::open_memory().unwrap();
+    let db = MemoryIndex::new(store.clone(), clock.clone());
+    let candidates = CandidateStore::new(store, clock.clone());
+    let mut old = simple_entry("old", "Atlas utilise Orion", Level::Projet, "2026-01-01");
+    old.projet = Some("Atlas".into());
+    let quote = "On choisit Orion pour Atlas parce que le client exige le hors ligne.";
+    let candidate = Candidate::new(
+        CandidateType::Decision,
+        &old.text,
+        Origin::Owner,
+        "interactive",
+        &clock.now_rfc3339(),
+    )
+    .said_by_owner(quote)
+    .in_session("first");
+    let ids = vec![candidate.id.clone()];
+    candidates.record(vec![candidate], 1).await.unwrap();
+    let mut p = Provenance::new(
+        Origin::Agent,
+        "dream",
+        "consolidation",
+        &clock.now_rfc3339(),
+    );
+    db.consolidate_entry(&old, &p, &ids).await.unwrap();
+    candidates.set_state(&ids, "promoted", None).await.unwrap();
+    clock.advance_days(90);
+    p.observed_at = clock.now_rfc3339();
+    p.supersedes_uid = Some("old".into());
+    let mut new = simple_entry("new", "Atlas utilise Vega", Level::Projet, "2026-04-01");
+    new.projet = old.projet.clone();
+    db.consolidate_entry(&new, &p, &[]).await.unwrap();
+    let trace = db.timeline("new").await.unwrap();
+    assert_eq!(trace["projet"], "Atlas");
+    assert_eq!(trace["incomplet"], false);
+    let steps = trace["chronologie"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["citations"][0]["citation"], quote);
+    assert_eq!(steps[0]["indices_motifs"][0], 0);
+    assert_eq!(steps[0]["retire_le"], p.observed_at);
+    assert_eq!(steps[1]["texte"], new.text);
+    assert!(steps[1]["indices_motifs"].is_null());
+    assert!(db.timeline("old").await.unwrap().is_null());
+    db.forget_session("first").await.unwrap();
+    let trace = db.timeline("new").await.unwrap();
+    assert_eq!(trace["incomplet"], true);
+    assert_eq!(trace["chronologie"].as_array().unwrap().len(), 1);
+    assert!(!trace.to_string().contains("Orion"));
+    db.forget_uid("new").await.unwrap();
+    assert!(db.timeline("new").await.unwrap().is_null());
+}
+
+#[tokio::test]
+async fn a_different_project_or_untrusted_document_cannot_supply_history() {
+    use penelope_memory::Origin;
+    let (db, p) = fixture();
+    let mut prior = simple_entry("prior", "Secret Atlas", Level::Projet, "2026-01-01");
+    prior.projet = Some("Atlas".into());
+    db.upsert(&prior, &p).await.unwrap();
+    let mut now = simple_entry("current", "Vega", Level::Projet, "2026-02-01");
+    now.projet = Some("Vega".into());
+    db.supersede(&now, &p.clone().supersedes("prior"))
+        .await
+        .unwrap();
+    let trace = db.timeline("current").await.unwrap();
+    assert_eq!(trace["incomplet"], true);
+    assert!(!trace.to_string().contains("Atlas"));
+    let untrusted = simple_entry("doc", "Document", Level::Cure, "2026-02-01");
+    db.upsert(
+        &untrusted,
+        &Provenance {
+            origin: Origin::Untrusted,
+            ..p
+        },
+    )
+    .await
+    .unwrap();
+    assert!(db.timeline("doc").await.unwrap().is_null());
+}

@@ -282,7 +282,7 @@ pub(super) async fn write_batch(
     }
 
     for (ids, op, demotion) in placed {
-        match apply(d, vault, &op, run_id).await {
+        match apply_from(d, vault, &op, run_id, &ids).await {
             Ok(file) => {
                 report.promoted += 1;
                 if is_journal(&op) {

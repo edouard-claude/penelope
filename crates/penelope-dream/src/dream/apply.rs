@@ -37,6 +37,16 @@ pub(crate) async fn apply(
     op: &Operation,
     run_id: &str,
 ) -> Result<String, String> {
+    apply_from(d, vault, op, run_id, &[]).await
+}
+
+pub(crate) async fn apply_from(
+    d: &Context,
+    vault: &Path,
+    op: &Operation,
+    run_id: &str,
+    ids: &[String],
+) -> Result<String, String> {
     let s = &d.services;
     let day = today(s);
     let prov = Provenance {
@@ -54,6 +64,7 @@ pub(crate) async fn apply(
         run_id,
         prov: &prov,
         day: &day,
+        ids,
     };
     match op {
         Operation::AddEntry {
@@ -100,7 +111,7 @@ pub(crate) async fn apply(
             };
             let indexed = IndexedEntry::from_vault(&entry, file, level_of(file), etype, None, &day);
             s.memory
-                .upsert(&indexed, &prov)
+                .consolidate_entry(&indexed, &prov, ids)
                 .await
                 .map_err(|e| e.to_string())?;
             if expire.is_some() || sensible.unwrap_or(false) {
@@ -129,7 +140,7 @@ pub(crate) async fn apply(
             entry.maj = day.clone();
             entry.content_hash = penelope_kernel::canonical::sha256_hex(entry.text.as_bytes());
             s.memory
-                .upsert(&entry, &prov)
+                .consolidate_entry(&entry, &prov, ids)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(file)
@@ -208,6 +219,7 @@ struct ApplyCtx<'a> {
     run_id: &'a str,
     prov: &'a Provenance,
     day: &'a String,
+    ids: &'a [String],
 }
 
 /// Un fait corrigé : l'ancienne entrée est retirée, la nouvelle la cite (issue #37).
@@ -219,6 +231,7 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         run_id,
         prov,
         day,
+        ids,
     } = *cx;
     crate::vault_ops::write_filter(text)?;
     let old = s
@@ -281,7 +294,7 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         ..prov.clone()
     };
     s.memory
-        .supersede(&entry, &prov)
+        .consolidate_entry(&entry, &prov, ids)
         .await
         .map_err(|e| e.to_string())?;
     Ok(file)

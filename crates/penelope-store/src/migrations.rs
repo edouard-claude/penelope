@@ -143,6 +143,13 @@ pub const MIGRATIONS: &[Migration] = &[
               CREATE INDEX workflow_runs_parent ON workflow_runs(parent_run);
               CREATE INDEX workflow_runs_admission ON workflow_runs(workflow_id,state);",
     },
+    Migration {
+        version: "0032_memory_evidence",
+        sql: "CREATE TABLE mem_evidence(
+            uid TEXT NOT NULL, content_hash TEXT NOT NULL, candidate_id TEXT NOT NULL,
+            PRIMARY KEY(uid,content_hash,candidate_id));
+            CREATE INDEX mem_evidence_candidate ON mem_evidence(candidate_id);",
+    },
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

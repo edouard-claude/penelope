@@ -17,6 +17,7 @@ mod forget;
 mod freshness;
 mod search;
 mod signals;
+mod timeline;
 
 use freshness::age_days;
 
@@ -354,7 +355,7 @@ impl MemoryIndex {
     /// Insère ou met à jour une entrée, avec sa provenance. `maj` n'avance que si le
     /// contenu a changé (`freshness::UPSERT`).
     pub async fn upsert(&self, e: &IndexedEntry, prov: &Provenance) -> penelope_store::Result<()> {
-        self.persist(e, prov, None).await
+        self.persist(e, prov, None, &[]).await
     }
 
     /// Retrait et insertion partagent la transaction, y compris les index de recherche.
@@ -367,6 +368,7 @@ impl MemoryIndex {
             e,
             prov,
             Some(prov.supersedes_uid.clone().unwrap_or_default()),
+            &[],
         )
         .await
     }
@@ -376,7 +378,9 @@ impl MemoryIndex {
         e: &IndexedEntry,
         prov: &Provenance,
         previous: Option<String>,
+        sources: &[String],
     ) -> penelope_store::Result<()> {
+        let sources = sources.to_vec();
         let row = e.clone();
         let p = prov.clone();
         self.store
@@ -421,6 +425,10 @@ impl MemoryIndex {
                     ],
                 )?;
 
+                for id in &sources {
+                    tx.execute("INSERT OR IGNORE INTO mem_evidence(uid,content_hash,candidate_id)
+                      SELECT ?1,?2,id FROM mem_candidates WHERE id=?3 AND origin='owner' AND state NOT IN ('rejected','expired')",params![row.uid,row.content_hash,id])?;
+                }
                 tx.execute("DELETE FROM mem_fts WHERE uid = ?1", [&row.uid])?;
                 tx.execute(
                     "INSERT INTO mem_fts(text, declencheurs, uid) VALUES(?1,?2,?3)",

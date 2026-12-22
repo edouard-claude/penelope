@@ -37,7 +37,8 @@ impl MemoryIndex {
             .write(move |tx| {
                 let uids: Vec<String> = {
                     let mut st =
-                        tx.prepare("SELECT uid FROM mem_provenance WHERE session_id = ?1")?;
+                        tx.prepare("SELECT uid FROM mem_provenance WHERE session_id = ?1
+                        UNION SELECT e.uid FROM mem_evidence e JOIN mem_candidates c ON c.id=e.candidate_id WHERE c.session_id=?1")?;
                     let rows = st.query_map([&sid], |r| r.get::<_, String>(0))?;
                     let mut v = Vec::new();
                     for r in rows {

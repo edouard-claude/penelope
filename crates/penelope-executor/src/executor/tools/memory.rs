@@ -59,6 +59,43 @@ fn truncate_strings(v: &Value, max: usize) -> Value {
 }
 
 impl NativeToolExecutor {
+    async fn memory_get(&self, args: &Value) -> ToolResult<Value> {
+        let s = &self.services;
+        if b_arg(args, "historique").unwrap_or(false) {
+            return Ok(s.memory.timeline(&str_arg(args, "uid")?).await?);
+        }
+        let mut entries = match args.get("uid").and_then(|v| v.as_str()) {
+            Some(uid) => s
+                .memory
+                .get(uid)
+                .await?
+                .into_iter()
+                .filter(|e| e.retired_at.is_none())
+                .collect(),
+            None => s.memory.by_slug(&str_arg(args, "slug")?).await?,
+        };
+        // Un document ingéré se lit par passages, encadrés s'ils ne sont pas fiables.
+        const MAX_PASSAGES: usize = 40;
+        let total = entries.len();
+        entries.truncate(MAX_PASSAGES);
+        for e in entries.iter_mut() {
+            if e.etype == penelope_memory::ingest::SOURCE_ETYPE
+                && s.memory.origin_of(&e.uid).await? != Some(penelope_memory::Origin::Owner)
+            {
+                e.text = penelope_memory::provenance::frame_untrusted(&e.text, &e.file);
+            }
+        }
+        Ok(if args.get("uid").is_some() {
+            serde_json::to_value(entries.into_iter().next()).unwrap_or_default()
+        } else {
+            json!({
+                "entrees": entries,
+                "total": total,
+                "tronque": total > MAX_PASSAGES,
+            })
+        })
+    }
+
     /// Mémoire.
     pub(super) async fn memory_tools(
         &self,
@@ -136,32 +173,7 @@ impl NativeToolExecutor {
             "mem_neighbors" => penelope_vault::concepts::neighbors(s, &str_arg(args, "slug")?)
                 .await
                 .map_err(|e| ToolError::Other(e.to_string()))?,
-            "mem_get" => {
-                let mut entries = match args.get("uid").and_then(|v| v.as_str()) {
-                    Some(uid) => s.memory.get(uid).await?.into_iter().collect(),
-                    None => s.memory.by_slug(&str_arg(args, "slug")?).await?,
-                };
-                // Un document ingéré se lit par passages, encadrés s'ils ne sont pas fiables.
-                const MAX_PASSAGES: usize = 40;
-                let total = entries.len();
-                entries.truncate(MAX_PASSAGES);
-                for e in entries.iter_mut() {
-                    if e.etype == penelope_memory::ingest::SOURCE_ETYPE
-                        && s.memory.origin_of(&e.uid).await? != Some(penelope_memory::Origin::Owner)
-                    {
-                        e.text = penelope_memory::provenance::frame_untrusted(&e.text, &e.file);
-                    }
-                }
-                if args.get("uid").is_some() {
-                    serde_json::to_value(entries.into_iter().next()).unwrap_or_default()
-                } else {
-                    json!({
-                        "entrees": entries,
-                        "total": total,
-                        "tronque": total > MAX_PASSAGES,
-                    })
-                }
-            }
+            "mem_get" => self.memory_get(args).await?,
             "mem_note" => {
                 let ctype = penelope_memory::CandidateType::parse(&str_arg(args, "type")?)
                     .ok_or_else(|| ToolError::Invalid("type inconnu".into()))?;
@@ -259,6 +271,17 @@ impl NativeToolExecutor {
                     "interactive",
                     &s.clock.now_rfc3339(),
                 );
+                // Une reformulation validée n'est pas forcément une citation exacte.
+                let prov = if origin == penelope_memory::Origin::Owner
+                    && trust.owner.iter().any(|m| m.trim() == texte.trim())
+                {
+                    prov.with_source(format!(
+                        "verbatim:{}",
+                        penelope_kernel::canonical::sha256_hex(texte.trim().as_bytes())
+                    ))
+                } else {
+                    prov
+                };
                 let uid = penelope_vault::vault_ops::remember_with(s, &vault, level, &texte, prov)
                     .await
                     .map_err(ToolError::Denied)?;

@@ -72,7 +72,7 @@ pub async fn apply_contradiction(
                 text: proposed,
                 reason: Some("correction approuvée".into()),
             };
-            crate::dream::apply(d, &vault, &op, approval_id)
+            crate::dream::apply_from(d, &vault, &op, approval_id, &ids)
                 .await
                 .map_err(anyhow::Error::msg)?;
             "♻️ Remplacé : l'ancienne entrée est retirée.".to_string()
