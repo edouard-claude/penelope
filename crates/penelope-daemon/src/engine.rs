@@ -496,37 +496,18 @@ impl Core {
         if turn.kind != TurnKind::Message || text.trim().is_empty() {
             return Ok(None);
         }
-        let key = format!("turn.intents.{}", turn.id);
-        if let Some(saved) = self.services.kv_get(&key).await? {
-            return Ok((!saved.is_empty()).then_some(saved));
-        }
         let s = &self.services;
         let max = s.config.config().memory.intents.max_per_turn.max(1);
-        let matches = s.intents.matching(text, vector, 0.5, max).await?;
-        let mut lines = Vec::new();
-        for i in &matches {
-            s.intents.fire(&i.id).await?;
-            s.events
-                .append(
-                    penelope_kernel::event::EventDraft::new(
-                        "intent.fired",
-                        json!({"intent": i.id, "texte": i.texte}),
-                    )
-                    .session(&turn.session_id),
-                )
-                .await?;
-            lines.push(format!("- {} (intention {})", i.texte, i.id));
-        }
-        let block = if lines.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Intentions armées que ce message concerne, à honorer dans la réponse :\n{}",
-                lines.join("\n")
+        Ok(s.intents
+            .for_turn(
+                &s.events,
+                turn.id.as_str(),
+                &turn.session_id,
+                text,
+                vector,
+                max,
             )
-        };
-        s.kv_set(&key, &block).await?;
-        Ok((!block.is_empty()).then_some(block))
+            .await?)
     }
 }
 

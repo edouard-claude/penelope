@@ -183,6 +183,34 @@ impl EventLog {
         Ok(event)
     }
 
+    /// Le changement métier et ses événements sont indivisibles. Les abonnés
+    /// ne voient le lot qu'après validation, dans l'ordre du journal.
+    pub async fn commit_with_events<T, F>(&self, change: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Transaction<'_>) -> penelope_store::Result<(T, Vec<EventDraft>)>
+            + Send
+            + 'static,
+    {
+        let _ordered = self.live_order.lock().await;
+        let log = self.clone();
+        let (value, events) = self
+            .store
+            .write(move |tx| {
+                let (value, drafts) = change(tx)?;
+                let events = drafts
+                    .into_iter()
+                    .map(|d| log.append_in(tx, d))
+                    .collect::<penelope_store::Result<Vec<_>>>()?;
+                Ok((value, events))
+            })
+            .await?;
+        for event in events {
+            let _ = self.live.send(event);
+        }
+        Ok(value)
+    }
+
     /// Ajoute un événement dans la transaction de l'appelant (épopée #208, T2).
     ///
     /// Synchrone, pour une closure de `Store::write` : l'événement et les écritures qui

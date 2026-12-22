@@ -207,33 +207,58 @@ impl TurnQueue {
                 "message vide : ni texte ni image, rien à mettre en file",
             ));
         }
-        let id = TurnId::new();
-        let (sid, now) = (session_id.to_string(), self.clock.now_rfc3339());
-        let idc = id.clone();
-        let inserted = self
+        let sid = session_id.to_owned();
+        let queue = self.clone();
+        Ok(self
             .store
             .write(move |tx| {
-                let n = tx.execute(
-                    "INSERT OR IGNORE INTO turn_queue(id, session_id, kind, payload, state,
-                        priority, enqueued_at, dedup_key)
-                     VALUES(?1,?2,?3,?4,'pending',?5,?6,?7)",
-                    params![
-                        idc.as_str(),
-                        sid,
-                        kind.as_str(),
-                        serde_json::to_string(&payload).unwrap_or_else(|_| "null".into()),
-                        priority,
-                        now,
-                        dedup_key
-                    ],
-                )?;
-                if n > 0 {
+                let inserted = queue.enqueue_in(tx, &sid, kind, payload, dedup_key, priority)?;
+                if inserted.is_some() {
                     link(tx)?;
                 }
-                Ok(n > 0)
+                Ok(inserted)
             })
-            .await?;
-        Ok(inserted.then_some(id))
+            .await?)
+    }
+
+    /// Utilisé quand la décision et la mise en file dépendent du même état SQLite.
+    pub fn nudge_in(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        session: &str,
+        payload: Value,
+        key: String,
+        priority: i64,
+    ) -> penelope_store::Result<Option<TurnId>> {
+        self.enqueue_in(tx, session, TurnKind::Nudge, payload, Some(key), priority)
+    }
+
+    fn enqueue_in(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        session_id: &str,
+        kind: TurnKind,
+        payload: Value,
+        dedup_key: Option<String>,
+        priority: i64,
+    ) -> penelope_store::Result<Option<TurnId>> {
+        let id = TurnId::new();
+        let n = tx.execute(
+            "INSERT INTO turn_queue(id, session_id, kind, payload, state,
+                priority, enqueued_at, dedup_key)
+             VALUES(?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7)
+             ON CONFLICT(dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING",
+            params![
+                id.as_str(),
+                session_id,
+                kind.as_str(),
+                serde_json::to_string(&payload)?,
+                priority,
+                self.clock.now_rfc3339(),
+                dedup_key
+            ],
+        )?;
+        Ok((n > 0).then_some(id))
     }
 
     /// Réclame le prochain tour disponible.

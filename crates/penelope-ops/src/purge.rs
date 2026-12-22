@@ -131,6 +131,7 @@ pub async fn session(s: &Services, session_id: &str, reason: &str) -> anyhow::Re
                 [&sid],
             )?;
             let requests = tx.execute("DELETE FROM llm_requests WHERE session_id = ?1", [&sid])?;
+            tx.execute("DELETE FROM kv WHERE k IN (SELECT 'turn.intents.'||id FROM turn_queue WHERE session_id=?1)",[&sid])?;
             let turns = tx.execute(
                 "UPDATE turn_queue SET payload = '{\"purged\":true}', last_error = NULL
                  WHERE session_id = ?1",
@@ -535,7 +536,10 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                     AND instr('.'||kv.k||'.','.'||r.id||'.')>0)",[c])?;
                 for prefix in EPHEMERAL_KEYS {
                     keys += tx.execute(
-                        "DELETE FROM kv WHERE ts IS NOT NULL AND ts < ?1 AND k LIKE ?2",
+                        "DELETE FROM kv WHERE ts IS NOT NULL AND ts < ?1 AND k LIKE ?2
+                         AND NOT (k GLOB 'turn.intents.*' AND EXISTS(
+                            SELECT 1 FROM turn_queue q WHERE q.id=substr(k,14)
+                            AND q.state IN ('pending','leased','merged')))",
                         params![c, format!("{prefix}%")],
                     )?;
                 }
@@ -566,11 +570,11 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE state IN ('completed','failed','cancelled') AND updated_at < ?1",
                     [c],
                 )?;
-                // #204 : même règle pour les jobs d'outils que pour les tâches MCP — un job
-                // encore en cours n'est jamais ramassé.
+                // Un résultat en attente de livraison reste utile, même si sa
+                // session a dormi au-delà de la fenêtre de rétention.
                 jobs = tx.execute(
-                    "DELETE FROM tool_jobs
-                     WHERE state IN ('completed','failed','cancelled') AND updated_at < ?1",
+                    "DELETE FROM tool_jobs WHERE state IN ('completed','failed','cancelled')
+                     AND delivered_at IS NOT NULL AND updated_at < ?1",
                     [c],
                 )?;
                 // #205 : un instantané de prompt suit la ligne d'`usage` qui le cite ; il

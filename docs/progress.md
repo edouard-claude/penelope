@@ -12,6 +12,27 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.131
+
+**Reprise des rappels et livraison des résultats de fond.**
+
+- Pour un rappel déclenché par le sujet d’un message, le compteur, le délai de
+  réutilisation, le contexte du tour et le journal changent dans la même transaction.
+  Le moteur revérifie l’éligibilité au moment d’écrire. Un rejeu retrouve le bloc
+  déjà composé, même vide. Un échec du journal annule toute la consommation.
+- Pour un job, l’accusé de livraison et la mise en file du résultat partagent une
+  transaction. La limite du lot s’applique aux parents disponibles. Le moteur vérifie
+  à nouveau la session, ses tours, les demandes en attente et la limite de réveils
+  avant de livrer. Une annulation explicite du tour reste respectée.
+- À la reprise, une tâche encore ouverte dont le registre d’effets contient déjà le
+  résultat récupère la valeur confirmée. Sa présentation peut différer du texte
+  initial. Une écriture incertaine garde les règles de la 1.0.130.
+- La rétention conserve les résultats non livrés et les rappels des tours en attente.
+  Ces données peuvent donc dépasser la durée habituelle. La purge explicite d’une
+  session supprime ses rappels de tour et efface les résultats de ses jobs.
+- Aucune migration. Les résultats marqués livrés avant cette mise à jour ne sont pas
+  renvoyés rétroactivement.
+
 ### 1.0.130
 
 **Fiabilité du moteur et suppression des chemins de reprise concurrents.**
