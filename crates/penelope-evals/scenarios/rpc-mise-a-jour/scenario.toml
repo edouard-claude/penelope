@@ -13,7 +13,7 @@ refusés sur un binaire de compilation, avec la sortie (`--switch`, `make deploy
 monde après : trois requêtes reçues, les trois listes ; aucun `upgrade.installed`,
 aucun redémarrage demandé."""
 pin_model = "main"
-masks = ["\\S*/target/(debug|release)/deps/scenarios-[0-9a-f]+"]
+masks = ["\\S*/target/(?:llvm-cov-target/)?(debug|release)/deps/scenarios-[0-9a-f]+"]
 
 [config]
 "upgrade.base_url" = "{{http}}/vides"

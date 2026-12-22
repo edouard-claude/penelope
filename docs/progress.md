@@ -12,6 +12,14 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.142
+
+**Éprouver les reprises sous SIGKILL (#505).**
+
+La suite Unix interrompt un processus enfant à seize points, puis vérifie deux
+redémarrages. Une campagne générée distincte exerce le ledger sur SQLite en mémoire.
+Les commandes de rejeu figurent dans le [guide des évaluations](../crates/penelope-evals/README.md).
+
 ### 1.0.141
 
 **Suspendre les décisions sur données illisibles (#504).**
