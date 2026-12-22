@@ -378,6 +378,18 @@ pub struct ScheduleStore {
     timezone: String,
 }
 
+fn baseline(
+    tx: &penelope_store::rusqlite::Transaction<'_>,
+    id: &str,
+) -> penelope_store::Result<()> {
+    let last: i64 = tx.query_row("SELECT COALESCE(MAX(id),0) FROM events", [], |r| r.get(0))?;
+    penelope_store::kv_set(tx, &event_key(id), &last.to_string())
+}
+
+pub fn event_key(id: &str) -> String {
+    format!("scheduler.event_cursor.{id}")
+}
+
 impl ScheduleStore {
     pub fn new(store: Store, clock: SharedClock, timezone: &str) -> Self {
         ScheduleStore {
@@ -433,6 +445,9 @@ impl ScheduleStore {
                         now
                     ],
                 )?;
+                if row.kind == TriggerKind::Event {
+                    baseline(tx, &row.id)?;
+                }
                 Ok(())
             })
             .await
@@ -733,6 +748,14 @@ impl ScheduleStore {
         let (id, state, now) = (id.to_string(), state.to_string(), self.clock.now_rfc3339());
         self.store
             .write(move |tx| {
+                if state == "active" && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?1 AND kind='event' AND state NOT IN ('active','deleted'))",
+                    [&id], |r| r.get::<_,bool>(0))? {
+                    baseline(tx, &id)?;
+                }
+                if state == "deleted" {
+                    tx.execute("DELETE FROM kv WHERE k=?1", [event_key(&id)])?;
+                }
                 let changed = tx.execute(
                     "UPDATE schedules SET state = ?2, updated_at = ?3
                      WHERE id = ?1 AND state != 'deleted'",

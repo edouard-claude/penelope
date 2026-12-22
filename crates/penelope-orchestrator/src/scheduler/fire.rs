@@ -75,11 +75,13 @@ pub(super) async fn fire(
                 None => substitute(template, &vars),
             };
             if let (Some(short), Some(batch)) = (&held, batch) {
-                batch.push(
-                    origin.clone(),
-                    format!("{body}\n({short})"),
-                    Some((sched.id.clone(), items.len())),
-                );
+                let text = format!("{body}\n({short})");
+                if sched.kind == TriggerKind::Event {
+                    penelope_app::quiet::hold(s, &format!("event:{}", sched.id), &origin, &text)
+                        .await?;
+                } else {
+                    batch.push(origin.clone(), text, Some((sched.id.clone(), items.len())));
+                }
             } else {
                 if let Some(note) = &late {
                     body = format!("{note}\n\n{body}");
@@ -160,6 +162,7 @@ pub(super) async fn fire(
                 sched.next_run.clone().unwrap_or_default(),
                 vars.get(MANUAL)
                     .or_else(|| vars.get(DELIVERY))
+                    .or_else(|| vars.get("event_id"))
                     .map(|n| format!(":{n}"))
                     .unwrap_or_default(),
                 items

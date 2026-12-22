@@ -12,6 +12,16 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.127
+
+**Déclencheurs événementiels persistants.**
+
+- Entre les passages périodiques, les événements publiés réveillent l’ordonnanceur. La lecture par type et par identifiant utilise l’index SQLite existant. Les événements internes `schedule.*` restent sur le passage périodique pour éviter une boucle rapide.
+- Chaque règle `event` mémorise sa position dès sa création. Une règle antérieure hérite du curseur global ou de celui des heures calmes. Une erreur de livraison directe laisse l’événement disponible au prochain passage. Une réactivation ignore la période de pause.
+- Deux événements distincts donnent deux clés de tour. Une règle `once` ne traite que le premier événement. Les notifications groupées des règles événementielles passent par la file persistante avant envoi.
+- La création d’un tour ou le lancement d’un workflow vaut prise en charge. La fin de son exécution reste suivie par le mécanisme de résultat existant. Une panne entre un effet externe et la sauvegarde du curseur peut répéter cet effet.
+- Tests de reprise sur disque, saturation du canal, échec de livraison, rafale, pause, tir unique et sortie des heures calmes sans messagerie.
+
 ### 1.0.126
 
 **Reprise des workflows, annulation et relance explicite.**

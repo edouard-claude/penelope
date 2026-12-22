@@ -286,6 +286,27 @@ impl EventLog {
             .await?)
     }
 
+    /// One committed page for a single rule, bounded by the current dispatch horizon.
+    pub async fn matching(
+        &self,
+        kind: String,
+        after: i64,
+        through: i64,
+        limit: u32,
+    ) -> Result<Vec<Event>> {
+        Ok(self
+            .store
+            .read(move |c| {
+                let mut query = c.prepare(
+                    "SELECT id, session_id, run_id, seq, ts, kind, payload, hash, prev_hash
+                 FROM events WHERE kind=?1 AND id>?2 AND id<=?3 ORDER BY id LIMIT ?4",
+                )?;
+                let rows = query.query_map(params![kind, after, through, limit], row_to_event)?;
+                Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            })
+            .await?)
+    }
+
     /// Rejoue la chaîne entière (§4.1, CA 4).
     pub async fn verify(&self) -> Result<VerifyReport> {
         self.store

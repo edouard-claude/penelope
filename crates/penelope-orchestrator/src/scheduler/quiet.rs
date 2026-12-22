@@ -249,14 +249,19 @@ pub(super) async fn flush(
     let mut items = batch.items;
     if !queue::is_quiet(s) {
         for h in queue::held(s).await? {
+            let notified = h.kind.strip_prefix("event:").map(|id| (id.to_owned(), 0));
             items.push(Item {
                 origin: h.origin,
-                text: format!(
-                    "{}\n(reçu à {})",
-                    h.text,
-                    queue::local_hour(s, &h.created_at)
-                ),
-                notified: None,
+                text: if notified.is_some() {
+                    h.text
+                } else {
+                    format!(
+                        "{}\n(reçu à {})",
+                        h.text,
+                        queue::local_hour(s, &h.created_at)
+                    )
+                },
+                notified,
                 queued: Some(h.id),
             });
         }

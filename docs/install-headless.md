@@ -2434,6 +2434,21 @@ suivie par abonnement, voir ci-dessous), `watch_file` (un fichier modifié), `ev
 événement du journal, `run.done` par exemple) et `webhook` (un `POST` signé venu de
 l'extérieur, section suivante). La création passe par une approbation.
 
+**Réagir à un événement du journal.** Une règle `event` écoute un type exact,
+par exemple `{"event":"run.done"}`. Elle traite les événements postérieurs à sa
+création ou à sa réactivation. Le gabarit peut utiliser `{{event}}`, `{{payload}}`,
+`{{session}}` si elle existe, et `{{event_id}}` pour identifier chaque occurrence.
+Pour une action externe, associer `{{schedule}}` et `{{event_id}}` permet de dédupliquer
+une relance après incident. Un envoi peut se répéter si le daemon tombe juste après
+la livraison et avant la sauvegarde de sa position.
+
+Entre deux passages périodiques, le daemon regroupe les réveils pendant 50 ms.
+Cette durée ne garantit pas un délai de livraison. Un travail déjà en cours peut
+retarder la règle. Les événements manqués, les erreurs et les événements
+`schedule.*` sont repris au passage périodique. Les règles non urgentes respectent
+les heures calmes. Le journal reste local. Une cible `notify` ne sollicite aucun
+modèle, une cible `prompt` conserve le modèle configuré.
+
 **Réagir à un serveur MCP sans le sonder (`mcp_subscribe`, 1.0.37, #293).** Un serveur qui
 déclare `resources.subscribe` (un pont de messagerie, un tracker) prévient Pénélope quand
 une ressource change ; elle la relit alors et déclenche la cible pour ce qui est nouveau,

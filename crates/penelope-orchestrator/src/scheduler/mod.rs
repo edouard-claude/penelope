@@ -6,10 +6,11 @@
 //!   ├─ schedules dus (cron, interval) ─► cible
 //!   ├─ mcp_poll dus ──► outil MCP en lecture ─► éléments nouveaux ou modifiés ─► cible
 //!   ├─ watch_file ────► fichier modifié ────────────────────────────────────────► cible
-//!   ├─ event ─────────► événement du journal apparu depuis le dernier passage ──► cible
+//!   ├─ event ─────────► rattrapage des événements manqués ──► cible
 //!   └─ mcp_subscribe ─► ressource MCP abonnée, relue sur notification (fenêtre) ─► cible
 //!
 //! hors du battement
+//!   event ──► réveil après commit, relecture durable par règle ──► cible
 //!   webhook ─► POST signé reçu par `webhook_server` (127.0.0.1 par défaut, #294) ──► cible
 //!
 //! cible  prompt  ─► tour « déclencheur » dans une session neuve à chaque exécution, réponse
@@ -68,6 +69,7 @@ pub async fn scheduler_loop(d: Context, ports: Ports) {
     // retarder un rappel.
     let inbox_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut watch = WakeWatch::new(d.services.clock.now_ms());
+    let mut live = d.services.events.subscribe();
     while !d.handle.is_shutting_down() {
         // Au réveil, connexions vérifiées avant que rien ne parte (#228).
         wake_check(&d, &ports, &mut watch).await;
@@ -98,11 +100,7 @@ pub async fn scheduler_loop(d: Context, ports: Ports) {
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "ordonnanceur"),
         }
-        let mut waited = Duration::ZERO;
-        while waited < TICK && !d.handle.is_shutting_down() {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            waited += Duration::from_millis(500);
-        }
+        realtime::listen(&d, &ports, &mut live, TICK).await;
     }
 }
 
@@ -176,7 +174,12 @@ pub async fn tick_after(
     // pendant le passage soit vu au suivant plutôt que perdu.
     let from = event_cursor(d).await?;
     let to = last_event_id(d).await?;
-    let events = if to > from {
+    let schedules = s.schedules.list().await?;
+    let events = if to > from
+        && schedules
+            .iter()
+            .any(|r| r.state == "active" && r.kind == TriggerKind::McpSubscribe)
+    {
         events_between(d, from, to).await?
     } else {
         Vec::new()
@@ -189,7 +192,7 @@ pub async fn tick_after(
         .and_then(|v| v.parse::<i64>().ok());
     let mut catch_up: Option<Vec<penelope_kernel::event::Event>> = None;
     let mut still_held = false;
-    for sched in s.schedules.list().await? {
+    for sched in schedules {
         if sched.state != "active"
             || !matches!(
                 sched.kind,
@@ -217,16 +220,12 @@ pub async fn tick_after(
         let result = match sched.kind {
             TriggerKind::WatchFile => watch_file(d, ports, &sched, &vars, Some(&mut batch)).await,
             TriggerKind::Event => {
-                let window = match pushed_from {
-                    Some(start) if held && start < from => {
-                        if catch_up.is_none() {
-                            catch_up = Some(events_between(d, start, to).await?);
-                        }
-                        catch_up.as_deref().unwrap_or_default()
-                    }
-                    _ => &events,
+                let start = if held {
+                    pushed_from.unwrap_or(from)
+                } else {
+                    from
                 };
-                event(d, ports, &sched, window, &vars, Some(&mut batch)).await
+                realtime::dispatch(d, ports, &sched, start..=to, &vars, Some(&mut batch)).await
             }
             TriggerKind::McpSubscribe => {
                 let window = match pushed_from {
@@ -374,6 +373,7 @@ mod fire;
 mod origin;
 mod outcome;
 mod quiet;
+mod realtime;
 mod templating;
 mod triggers;
 mod wake;
