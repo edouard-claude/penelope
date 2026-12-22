@@ -216,6 +216,7 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
         .flatten()
         .map(|payload| Origin::from_payload(&payload))
         .unwrap_or_else(|| Origin::from_payload(&turn.payload));
+    let mission = generation.is_some();
     let stored =
         penelope_app::mission::continuation::close(&daemon.services, &turn, &outcome, generation)
             .await;
@@ -286,7 +287,7 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     daemon
         .bus
         .finish(turn.id.as_str(), &turn.session_id, &origin, outcome.clone());
-    if generation.is_some()
+    if mission
         && let Err(error) = penelope_app::mission::continuation::drive(
             &daemon.services,
             &crate::compaction::mission_ports(daemon),
