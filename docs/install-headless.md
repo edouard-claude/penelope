@@ -2315,8 +2315,18 @@ Un plugin au format Claude Code se dépose tel quel dans `{data}/plugins/<nom>/`
   - Le corps du fichier est sa consigne. Un sous-agent ne lance toujours pas de
     sous-agent.
 
-Pas encore servis : les hooks et le `.mcp.json` d'un plugin, qui attendent la politique
-du propriétaire, ni les marketplaces.
+Pour parcourir un registre, utilise `penelope plugin marketplace add <source>` puis
+`penelope plugin marketplace list`. Installe un plugin avec
+`penelope plugin install <plugin>@<marketplace>`. Pour reprendre des installations
+existantes, `penelope plugin import` lit le registre utilisateur de Claude Code.
+Vérifie le résultat avec `penelope plugin list` puis `penelope plugin show <nom>`.
+
+Les serveurs de `.mcp.json` et les hooks de `hooks/hooks.json` restent désactivés
+par défaut. Autorise chaque serveur dans `plugins.allowed_mcp_servers` et chaque
+événement dans `plugins.allowed_hooks`. Pour un plugin nommé `revue`, les valeurs
+`revue/tickets` et `revue/pre_tool` ciblent respectivement un serveur et un hook.
+Consulte `penelope doctor` pour les refus et le [guide des hooks](hooks.md) pour
+les contrôles applicables.
 
 ### Déposer une skill
 
@@ -2759,6 +2769,12 @@ même, et les coordonnées viennent en dernier :
 l'image reste une donnée, encadrée comme telle.
 
 ### Mémoire qui apprend
+
+Le wiki personnel est le dossier Markdown du vault. Pour explorer ses notes et leurs
+liens, lance `penelope vault atlas` puis ouvre `http://127.0.0.1:8082/` sur le Mac.
+Recharge la page après une modification. Pour contrôler les liens, utilise
+`penelope vault lint`. Le graphe montre les relations entre notes. Pour dater une
+décision, consulte plutôt les versions et leurs citations.
 
 Pour demander « Pourquoi avait-on choisi Orion pour Atlas il y a trois mois ? »,
 l’agent retrouve la décision actuelle avec `mem_search` puis appelle `mem_get` avec
@@ -3404,7 +3420,35 @@ fin, quelle que soit la fenêtre du modèle : un modèle à un million de tokens
 un résultat de 175 k entier. Une longue liste de fichiers (`fs_list` récursif) est
 résumée par dossier, la liste complète en artefact.
 
+### Missions de code
+
+Une mission poursuit un objectif dans un dépôt. Un [workflow](workflows.md) enchaîne
+des étapes connues et peut en confier une à une mission. Depuis la racine d’un dépôt
+Rust autorisé, sur un état déjà commité, tu peux lancer une intervention isolée.
+
+```bash
+penelope mission start "Corrige le test qui échoue et ajoute un cas de régression" --cwd "$PWD" --worktree --check "cargo test" --budget 5 --hours 1
+penelope mission status
+```
+
+`--worktree` ouvre un répertoire Git dédié. Choisis une vérification qui prouve
+réellement le résultat attendu. Un code de sortie nul indique seulement que cette
+commande a réussi. Sans `--check`, le résultat annoncé reste `reported` et un workflow
+attend un accord explicite. Utilise `penelope mission stop` pour arrêter la mission.
+
+Pour travailler sur un hôte distant, utilise `--host <alias-ssh>` avec `--cwd` suivi
+du chemin absolu sur cet hôte. Installe le binaire indiqué par `runners.remote_binary`
+sur la cible. L’archive Linux x86_64 des releases sert à cet usage. Les fichiers,
+commandes et tests sont distants. Le Mac garde le pilotage du modèle, la mémoire
+et les décisions d’approbation.
+
 ### Jobs d'outils
+
+Pour suivre un travail en arrière-plan, trouve son identifiant avec `penelope jobs`,
+puis lance `penelope job attach <id>`. Pour une commande démarrée avec `tty: true`,
+`--control` permet de prendre la main après confirmation. Ctrl-] la rend à l’agent.
+Dans l’autre sens, `penelope term` ouvre ton shell et te demande si Pénélope peut en
+lire la sortie. L’option `--share` donne cet accord dès l’ouverture.
 
 Un appel d'outil occupe le tour du début à la fin : pendant qu'une commande tourne, la
 conversation n'avance pas, et un message du propriétaire attend derrière elle — même pour
@@ -4185,12 +4229,14 @@ penelope approve <id> --effect done
 
 ## 11. Ce qui n'est pas encore branché
 
-Tout ce que décrit ce guide fonctionne. Restent : le mode webhook de Telegram
+Le mode webhook de Telegram reste indisponible
 (`telegram.mode = "webhook"`, refusé à la validation depuis la 1.0.37 ; les webhooks
-entrants de Pénélope sont une autre porte, section « Webhooks entrants »),
-l'interprétation de `.penelope/deploy.toml` (le déploiement passe par les cibles `make`),
-et l'OCR des pages scannées d'un PDF qui a aussi du texte. Le gate de production d'un
+entrants de Pénélope sont une autre porte, section « Webhooks entrants »).
+Deux autres limites concernent l'interprétation de `.penelope/deploy.toml` (le déploiement
+passe par les cibles `make`) et l'OCR des pages scannées d'un PDF qui a aussi du texte.
+Le gate de production d'un
 plan livré ne fusionne pas la PR et ne déploie rien : la fusion et le déploiement suivent
 la politique du projet ; et seule la CI du forgeur (GitHub ou GitLab) est lue, pas celle
-d'un autre système. Un portage Linux n'est pas prévu (issues #196 à #202, fermées le
-29 septembre 2026). Voir [progress.md](progress.md) pour l'état exact.
+d'un autre système. Le service personnel reste destiné à macOS. L’exécuteur Linux des
+[missions distantes](#missions-de-code) ne remplace pas ce service.
+Voir [progress.md](progress.md) pour l’historique.
