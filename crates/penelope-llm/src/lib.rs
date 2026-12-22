@@ -46,10 +46,16 @@ pub fn build_providers(
     catalog: Catalog,
     codex_access: Option<CodexAccess>,
 ) -> Result<ProviderSet> {
-    let openrouter = if cfg.providers.openrouter.enabled {
-        let key = secrets
-            .expand(&cfg.providers.openrouter.api_key)
-            .map_err(|e| LlmError::new(LlmErrorKind::Auth, e.to_string()))?;
+    let key = if cfg.providers.openrouter.enabled && !cfg.local_only() {
+        match secrets.expand(&cfg.providers.openrouter.api_key) {
+            Ok(k) => Some(k),
+            Err(_) if cfg.models.routing.hybrid.is_some() => None,
+            Err(e) => return Err(LlmError::new(LlmErrorKind::Auth, e.to_string())),
+        }
+    } else {
+        None
+    };
+    let openrouter = if let Some(key) = key {
         penelope_observe::register_secret(&key);
         Some(std::sync::Arc::new(
             OpenRouterProvider::new(&cfg.providers.openrouter.base_url, key, catalog.clone())?
@@ -65,7 +71,10 @@ pub fn build_providers(
         None
     };
 
-    let compat = if cfg.providers.local.enabled {
+    let permitted = |e: &penelope_kernel::config::LocalProvider| {
+        e.enabled && (!cfg.local_only() || penelope_kernel::config::loopback_url(&e.base_url))
+    };
+    let compat = if permitted(&cfg.providers.local) {
         Some(local_endpoint(&cfg.providers.local, secrets, &catalog)?)
     } else {
         None
@@ -73,13 +82,16 @@ pub fn build_providers(
     // Les endpoints supplémentaires, chacun pour les modèles qu'il liste : le serveur de
     // texte (mlx_lm.server) à côté de celui de la voix (mlx-audio) (#259).
     let mut extra = Vec::new();
-    for e in cfg.providers.extra.values().filter(|e| e.enabled) {
+    for e in cfg.providers.extra.values().filter(|e| permitted(e)) {
         extra.push((e.models.clone(), local_endpoint(e, secrets, &catalog)?));
     }
 
     // Codex : le daemon détient la connexion au compte ChatGPT (jetons, rotation,
     // verrou) ; ici, on ne branche que ce qu'il fournit (issue #142).
-    let codex = match (cfg.providers.codex.enabled, codex_access) {
+    let codex = match (
+        cfg.providers.codex.enabled && !cfg.local_only(),
+        codex_access,
+    ) {
         (true, Some(access)) => {
             let c = &cfg.providers.codex;
             Some(std::sync::Arc::new(

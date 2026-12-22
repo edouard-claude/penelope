@@ -12,6 +12,15 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.128
+
+**Routage hybride facultatif des conversations.**
+
+- `models.routing.hybrid` accepte `local_only` et `balanced`. Le premier refuse les fournisseurs distants du daemon. Le second tient compte du type de session, de la longueur du message, du délai HTTP local récent et du prix des deux catégories de jetons.
+- La sélection automatique ne sollicite pas le classifieur. Les replis des profils ne peuvent pas envoyer un échec local vers le cloud. Les épinglages manuels restent prioritaires en mode équilibré.
+- Le serveur local utilise une adresse numérique de boucle locale avec port, sans proxy système ni redirection. Telegram affiche la raison du dernier choix via `/model`.
+- Exemples et limites dans le guide d’installation. Le réglage n’isole pas les outils du réseau et les seuils ne sont pas calibrés sur le Mac du propriétaire.
+
 ### 1.0.127
 
 **Déclencheurs événementiels persistants.**

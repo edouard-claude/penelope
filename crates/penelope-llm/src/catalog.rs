@@ -173,6 +173,7 @@ impl ModelInfo {
 /// Catalogue publié par `ArcSwap` : rafraîchi à chaud sans interrompre les tours.
 #[derive(Clone)]
 pub struct Catalog {
+    local_timing: Arc<arc_swap::ArcSwapOption<LocalTiming>>,
     inner: Arc<ArcSwap<CatalogData>>,
 }
 
@@ -206,9 +207,32 @@ impl penelope_kernel::config::ModelCaps for Catalog {
     }
 }
 
+struct LocalTiming {
+    model: String,
+    at: std::time::Instant,
+    elapsed: std::time::Duration,
+}
+
 impl Catalog {
+    pub(crate) fn observe_local(&self, id: &str, elapsed: std::time::Duration) {
+        self.local_timing.store(Some(Arc::new(LocalTiming {
+            model: strip_provider(id).to_owned(),
+            at: std::time::Instant::now(),
+            elapsed,
+        })));
+    }
+
+    pub(crate) fn slow_local(&self, id: &str, limit_ms: u64) -> bool {
+        self.local_timing.load_full().is_some_and(|t| {
+            t.model == strip_provider(id)
+                && t.at.elapsed().as_secs() < 60
+                && t.elapsed > std::time::Duration::from_millis(limit_ms)
+        })
+    }
+
     pub fn new() -> Self {
         Catalog {
+            local_timing: Arc::default(),
             inner: Arc::new(ArcSwap::from_pointee(CatalogData::default())),
         }
     }

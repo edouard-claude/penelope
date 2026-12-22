@@ -202,6 +202,26 @@ impl Config {
 
     /// Rôles, routage et replis : chaque alias cité existe, chaque identifiant se lit.
     fn validate_models(&self) -> Result<()> {
+        if let Some(h) = &self.models.routing.hybrid {
+            if !self.loopback_model(&h.local) || check_model_id(&h.local).is_err() {
+                return Err(KernelError::config(
+                    "models.routing.hybrid.local exige un modèle local actif sur 127.0.0.1 ou [::1] avec port",
+                ));
+            }
+            if h.mode == HybridMode::Balanced
+                && (!h.cloud.starts_with("openrouter:")
+                    || check_model_id(&h.cloud).is_err()
+                    || !self.providers.openrouter.enabled
+                    || !h.max_usd_per_million.is_finite()
+                    || h.max_usd_per_million <= 0.0
+                    || h.local_chars == 0
+                    || h.local_ms == 0)
+            {
+                return Err(KernelError::config(
+                    "models.routing.hybrid exige OpenRouter actif, cloud explicite et seuils positifs",
+                ));
+            }
+        }
         for (role, alias) in &self.models.roles {
             if !self.models.aliases.contains_key(alias) {
                 return Err(KernelError::config(format!(

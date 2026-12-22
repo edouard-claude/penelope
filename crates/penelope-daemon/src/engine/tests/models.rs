@@ -268,3 +268,41 @@ fn classifications_are_parsed_even_with_surrounding_text() {
     // #130 : une `}` avant la première `{` ne fait pas paniquer.
     assert!(parse_classification("fin} puis début {\"complexity\": \"hi").is_none());
 }
+
+#[tokio::test]
+async fn local_only_skips_classifier_and_refuses_cloud_even_before_provider_override() {
+    let (_dir, d, p) = daemon().await;
+    d.services
+        .publish_config("test", |cfg| {
+            cfg.providers.local.enabled = true;
+            cfg.models.routing.hybrid = Some(
+                serde_json::from_value(json!({"mode":"local_only","local":"local:assistant"}))
+                    .unwrap(),
+            );
+            Ok(vec![
+                "models.routing.hybrid".into(),
+                "providers.local.enabled".into(),
+            ])
+        })
+        .unwrap();
+    assert!(d.provider_for("openrouter:vendor/think").await.is_err());
+    let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
+    d.services
+        .kv_set(&penelope_app::helpers::pin_key(&sid), "main")
+        .await
+        .unwrap();
+    p.reply("Voilà.");
+    d.enqueue_message(&sid, "Analyse ce document confidentiel", &Origin::Cli, None)
+        .await
+        .unwrap();
+    let turn = claim(&d).await;
+    let outcome = d.run_turn(&turn).await;
+    assert!(
+        matches!(outcome, TurnOutcome::Answered { .. }),
+        "{outcome:?}"
+    );
+    let requests = p.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].model, "local:assistant");
+    assert!(requests[0].fallback_models.is_empty());
+}

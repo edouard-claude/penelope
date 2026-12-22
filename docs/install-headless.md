@@ -410,6 +410,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `models.roles.memory_review` | `"fast"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.stt` | `"stt"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.tts` | `"tts"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
+| `models.routing.hybrid` | – | Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif. |
 | `models.routing.classifier` | `true` | Classer la complexité d'un message pour choisir l'étage du profil actif ; sans étage autre que le principal, aucun appel au classifieur. |
 | `models.routing.low` | `"fast"` | Alias d'un message simple (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.medium` | `"main"` | Alias d'un message moyen (clé d'avant les profils, lue pour `defaut`). |
@@ -1030,6 +1031,61 @@ Codex épuisés … Retour prévu à 17 h 40 » avec ▶️ Reprendre ; un run d
 `paused` au prochain point sûr, prévient une fois dans son sujet, et reprend seul à l'heure
 de retour (`workflows.resume_on_quota`, vrai par défaut). Une fenêtre dont l'heure de remise
 à zéro est passée ne retient plus les appels. Voir [workflows.md](workflows.md#crédits-épuisés).
+
+### Routage hybride du chat (1.0.128)
+
+Sans la section `[models.routing.hybrid]`, les profils existants restent en vigueur.
+Pour essayer sur le Mac, démarrer un serveur OpenAI-compatible et adapter le nom exact
+du modèle. Modifier les tables existantes si elles sont déjà présentes, puis redémarrer
+le daemon une fois les tours en cours terminés.
+
+```toml
+[providers.local]
+enabled = true
+base_url = "http://127.0.0.1:8080/v1"
+
+[models.routing.hybrid]
+mode = "local_only"
+local = "local:mlx-community/Qwen3-8B-4bit"
+```
+
+Le mode `local_only` impose le modèle indiqué au chat, y compris si un ancien choix
+de session est épinglé. Les demandes de fournisseurs distants du daemon sont refusées,
+y compris celles des rôles secondaires. Configurer leurs équivalents locaux si nécessaire.
+Les redirections et le proxy système sont désactivés pour les adresses de boucle locale
+numériques avec port explicite. Le serveur local doit lui-même exécuter le modèle sur
+la machine. Ce réglage ne coupe ni Telegram, ni les outils, ni le réseau du système.
+
+Pour autoriser le cloud, remplacer uniquement la table du routeur par celle-ci et
+configurer le fournisseur OpenRouter. Les seuils de cet exemple sont à mesurer sur le Mac.
+
+```toml
+[models.routing.hybrid]
+mode = "balanced"
+local = "local:mlx-community/Qwen3-8B-4bit"
+cloud = "openrouter:deepseek/deepseek-v4-pro"
+local_chars = 1500
+local_ms = 1200
+max_usd_per_million = 5.0
+```
+
+Le choix automatique du chat ne sollicite pas le classifieur. Un message courant,
+une salutation ou un tour planifié reste local. Un message non trivial de plus de
+`local_chars` caractères ou un délai local supérieur à `local_ms` rend le cloud
+éligible. Le délai mesure la réception des en-têtes HTTP du dernier appel local
+réussi pour ce modèle pendant les 60 dernières secondes. Il ne mesure pas le premier
+jeton ni le temps de parole. Un choix manuel épinglé en mode équilibré prévaut.
+
+Les deux tarifs du catalogue, entrée et sortie, doivent être connus, strictement
+positifs et inférieurs ou égaux à `max_usd_per_million` dollars par million de jetons.
+Ce seuil ne limite pas la facture totale. Le cloud peut se replier sur le Mac.
+Un échec local ne provoque aucune escalade automatique. Dans Telegram, `/model`
+affiche le dernier choix du routeur et sa raison.
+
+Le mode équilibré autorise le partage du contexte de conversation avec le cloud.
+Il ne détecte pas les secrets. Les rôles auxiliaires, les outils et les étapes de
+workflow explicitement configurées gardent leurs propres fournisseurs. Retirer
+la section hybride rétablit le routage précédent.
 
 ### Inférence locale sur Mac
 

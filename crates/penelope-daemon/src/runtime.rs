@@ -100,6 +100,10 @@ impl penelope_app::ports::ProviderSource for Providers {
         &self,
         model_id: &str,
     ) -> Result<Arc<dyn penelope_llm::Provider>, String> {
+        let policy = self.services.config.config();
+        if policy.local_only() && !policy.loopback_model(model_id) {
+            return Err("local_only : fournisseur distant refusé".into());
+        }
         if let Some(p) = self.provider_override.read().ok().and_then(|g| g.clone()) {
             return Ok(p);
         }
@@ -109,7 +113,11 @@ impl penelope_app::ports::ProviderSource for Providers {
             let cfg = s.config.config();
             // Le fournisseur Codex ne vit que si un compte ChatGPT est connecté : c'est
             // le daemon qui tient les jetons et leur rotation (issue #142).
-            let codex = penelope_ops::codex_auth::access(s).await;
+            let codex = if cfg.local_only() {
+                None
+            } else {
+                penelope_ops::codex_auth::access(s).await
+            };
             let set = penelope_llm::build_providers(
                 &cfg,
                 s.platform.secrets.as_ref(),
@@ -125,6 +133,16 @@ impl penelope_app::ports::ProviderSource for Providers {
             *guard = Some(Arc::new(set));
         }
         let set = guard.as_ref().expect("providers construits");
+        if policy.local_only()
+            || policy
+                .models
+                .routing
+                .hybrid
+                .as_ref()
+                .is_some_and(|h| h.local == model_id)
+        {
+            return set.resolve_loopback(model_id);
+        }
         set.resolve(model_id)
     }
 

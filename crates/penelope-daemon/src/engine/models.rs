@@ -3,11 +3,7 @@
 
 use super::*;
 
-/// Frontière qui a fait reclasser le dernier message (#82), vide sinon.
-fn last_model_why_key(session_id: &str) -> String {
-    format!("session.model_last.why.{session_id}")
-}
-
+use penelope_app::model_route::last_model_why_key;
 /// Libellé d'une frontière, pour `/model`.
 fn boundary_label(b: &str) -> &'static str {
     match b {
@@ -65,7 +61,10 @@ impl Core {
             ..Default::default()
         };
 
-        let decision = match router.route_deterministic(&cfg, &input) {
+        let decision = match router
+            .hybrid(&cfg, &input, session.kind == SessionKind::Chat)
+            .or_else(|| router.route_deterministic(&cfg, &input))
+        {
             Some(d) => d,
             None => match self
                 .classify(text, session.id.as_str(), turn_id, cancel)
@@ -103,6 +102,19 @@ impl Core {
         }
         // Dernier choix, pour que `/model` dise qui a répondu en dernier, et pourquoi il
         // a pu changer.
+        if cfg.models.routing.hybrid.is_some() {
+            let why = match decision.reason {
+                RouteReason::LocalOnly => "mode local exclusif",
+                RouteReason::LocalTask => "tâche courante",
+                RouteReason::LocalPrice => "tarif cloud inconnu ou excessif",
+                RouteReason::CloudLength => "message long",
+                RouteReason::CloudLatency => "réponse locale lente",
+                _ => "choix explicite",
+            };
+            let _ = s
+                .kv_set(&format!("session.hybrid.{}", session.id), why)
+                .await;
+        }
         let _ = s
             .kv_set(&last_model_key(session.id.as_str()), &decision.alias)
             .await;
@@ -248,48 +260,9 @@ impl SessionModels for Core {
     }
 
     async fn pin_model(&self, session_id: &str, alias: Option<&str>) -> anyhow::Result<()> {
-        if let Some(a) = alias {
-            let cfg = self.services.config.config();
-            if cfg.alias_model(a).is_none() {
-                anyhow::bail!(
-                    "alias inconnu `{a}` ; alias disponibles : {}",
-                    conversation_aliases(&cfg).join(", ")
-                );
-            }
-        }
-        self.services
-            .kv_set(&pin_key(session_id), alias.unwrap_or(""))
-            .await
+        penelope_app::model_route::pin_model(&self.services, session_id, alias).await
     }
-
     async fn session_model_view(&self, session_id: &str) -> anyhow::Result<Value> {
-        let cfg = self.services.config.config();
-        let model_of = |a: &str| cfg.alias_model(a).map(String::from);
-        let pinned = self.pinned_model(session_id).await;
-        let last = self
-            .services
-            .kv_get(&last_model_key(session_id))
-            .await?
-            .filter(|a| !a.is_empty());
-        let why = self
-            .services
-            .kv_get(&last_model_why_key(session_id))
-            .await?
-            .filter(|a| !a.is_empty());
-        let choices: Vec<Value> = conversation_aliases(&cfg)
-            .into_iter()
-            .map(|a| json!({"alias": a, "model": model_of(&a)}))
-            .collect();
-        Ok(json!({
-            "session": session_id,
-            "mode": if pinned.is_some() { "épinglé" } else { "automatique" },
-            "pinned": pinned.as_ref().map(|p| p.alias.clone()),
-            "pinned_model": pinned.as_ref().map(|p| p.model_id.clone()),
-            "last_alias": last,
-            "last_model": last.as_deref().and_then(model_of),
-            "last_boundary": why,
-            "classifier": cfg.models.routing.classifier,
-            "choices": choices,
-        }))
+        penelope_app::model_route::session_model_view(&self.services, session_id).await
     }
 }

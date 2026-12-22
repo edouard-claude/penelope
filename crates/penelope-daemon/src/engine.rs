@@ -9,7 +9,7 @@ use penelope_agent::{AgentLoop, TurnOutcome, TurnSink, TurnSpec};
 use penelope_app::bus::{BusSink, Origin};
 use penelope_app::codex_scope;
 use penelope_app::engine::{SessionModels, Transcriber, TurnIntake};
-use penelope_app::helpers::{keep_awake, last_model_key, pin_key};
+use penelope_app::helpers::{keep_awake, last_model_key};
 use penelope_context::journal::{Provenance, UserSource};
 use penelope_conversation::{SessionConversation, TurnInbox, compaction};
 use penelope_executor::executor::default_workspaces;
@@ -531,14 +531,13 @@ impl Core {
 }
 
 mod admin;
-mod aliases;
 mod classify;
 mod intake;
 mod media;
 mod models;
-pub use aliases::conversation_aliases;
 use classify::classification_schema;
 pub use classify::parse_classification;
+pub use penelope_app::model_route::conversation_aliases;
 
 #[cfg(test)]
 mod tests;

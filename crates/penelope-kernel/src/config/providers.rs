@@ -414,6 +414,9 @@ impl Default for Models {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Routing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif.
+    pub hybrid: Option<HybridRouting>,
     /// Classer la complexité d'un message pour choisir l'étage du profil actif ; sans
     /// étage autre que le principal, aucun appel au classifieur.
     pub classifier: bool,
@@ -433,6 +436,7 @@ pub struct Routing {
 impl Default for Routing {
     fn default() -> Self {
         Routing {
+            hybrid: None,
             classifier: true,
             low: "fast".into(),
             medium: "main".into(),
@@ -446,4 +450,62 @@ impl Default for Routing {
             .collect(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HybridMode {
+    LocalOnly,
+    Balanced,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HybridRouting {
+    pub mode: HybridMode,
+    pub local: String,
+    #[serde(default)]
+    pub cloud: String,
+    #[serde(default = "local_chars")]
+    pub local_chars: usize,
+    #[serde(default = "local_ms")]
+    pub local_ms: u64,
+    #[serde(default)]
+    pub max_usd_per_million: f64,
+}
+
+fn local_chars() -> usize {
+    1500
+}
+fn local_ms() -> u64 {
+    1200
+}
+
+impl Config {
+    pub fn local_only(&self) -> bool {
+        self.models
+            .routing
+            .hybrid
+            .as_ref()
+            .is_some_and(|h| h.mode == HybridMode::LocalOnly)
+    }
+    pub fn loopback_model(&self, id: &str) -> bool {
+        let Some(("local" | "openai_compat", model)) = id.split_once(':') else {
+            return false;
+        };
+        let Some((_, endpoint)) = self.providers.local_endpoint(model) else {
+            return false;
+        };
+        !model.is_empty() && loopback_url(&endpoint.base_url)
+    }
+}
+
+pub fn loopback_url(url: &str) -> bool {
+    let Some(("http" | "https", tail)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = tail.split('/').next().unwrap_or_default();
+    authority
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
 }

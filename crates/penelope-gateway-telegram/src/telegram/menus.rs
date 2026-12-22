@@ -95,6 +95,12 @@ impl TelegramGateway {
                 "Épinglé sur `{alias}` · `{}` : tous les messages de la session l'utilisent.",
                 short_model(view["pinned_model"].as_str().unwrap_or("?"))
             ),
+            None if view["hybrid"].is_string() => format!(
+                "Routage `{}` · dernier choix `{}` ({})",
+                view["hybrid"].as_str().unwrap_or_default(),
+                view["last_model"].as_str().unwrap_or("aucun"),
+                view["route_reason"].as_str().unwrap_or("en attente")
+            ),
             None => {
                 let how = if view["classifier"].as_bool().unwrap_or(false) {
                     "le classifieur choisit à chaque message"
