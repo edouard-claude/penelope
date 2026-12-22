@@ -43,3 +43,33 @@ fn testing_a_product_is_not_adoption() {
         None
     );
 }
+
+use penelope_kernel::clock::TestClock;
+use penelope_memory::{Level, MemoryIndex, Provenance, index::simple_entry};
+fn fixture() -> (MemoryIndex, Provenance) {
+    (
+        MemoryIndex::new(
+            penelope_store::Store::open_memory().unwrap(),
+            std::sync::Arc::new(TestClock::default()),
+        ),
+        Provenance::owner("chat", "interactive", "2026-01-01T00:00:00Z"),
+    )
+}
+
+#[tokio::test]
+async fn correction_is_atomic_and_cannot_branch_from_retired_history() {
+    let (db, mut p) = fixture();
+    let old = simple_entry("a", "Orion quotidien", Level::Profil, "2026-01-01");
+    db.upsert(&old, &p).await.unwrap();
+    p.supersedes_uid = Some(old.uid.clone());
+    assert!(db.supersede(&old, &p).await.is_err());
+    assert_eq!(db.by_level(Level::Profil).await.unwrap().len(), 1);
+    let new = simple_entry("b", "Saturne quotidien", Level::Profil, "2026-02-01");
+    db.supersede(&new, &p).await.unwrap();
+    let stale = simple_entry("c", "Pluton quotidien", Level::Profil, "2026-03-01");
+    assert!(db.supersede(&stale, &p).await.is_err());
+    assert!(db.get("a").await.unwrap().unwrap().retired_at.is_some());
+    let live = db.by_level(Level::Profil).await.unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].uid, "b");
+}

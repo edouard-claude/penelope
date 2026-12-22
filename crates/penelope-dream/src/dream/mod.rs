@@ -770,8 +770,9 @@ mod procedures;
 mod runs;
 mod snapshot;
 
+pub(crate) use apply::apply;
 pub use apply::wiki_review;
-use apply::{append_dreams, apply, mutate, target_file, today};
+use apply::{append_dreams, mutate, target_file, today};
 use batches::{
     BatchSizer, LONE_WATCH, OWN_TIMEOUT, OutputBudget, REASONING_START, batch_event,
     consolidate_retrying, output_cap, reasoning_fallback, write_batch,

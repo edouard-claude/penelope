@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.133
+
+**Unifier les corrections de souvenirs et conserver leur filiation.**
+
+Les décisions de remplacement utilisent SupersedeEntry. Les nouvelles cartes portent une empreinte et les erreurs ne valent plus promotion. L’index retire et insère dans une transaction SQLite, distincte de l’écriture Markdown. Les instantanés sont invalidés.
+
 ### 1.0.132
 
 **Distinguer preuve, essai et changement de sujet.**

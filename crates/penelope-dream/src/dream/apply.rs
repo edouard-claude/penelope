@@ -31,7 +31,7 @@ pub(super) fn today(s: &Services) -> String {
 }
 
 /// Applique une opération validée ; renvoie le fichier touché.
-pub(super) async fn apply(
+pub(crate) async fn apply(
     d: &Context,
     vault: &Path,
     op: &Operation,
@@ -227,6 +227,10 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("uid inconnu de l'index : {uid}"))?;
+    crate::vault_ops::size_filter(old.level, text)?;
+    if old.retired_at.is_some() {
+        return Err("souvenir déjà retiré".into());
+    }
     let file = old.file.clone();
     if !WRITABLE_FILES.contains(&file.as_str()) {
         return Err(format!(
@@ -260,7 +264,6 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         },
     )
     .await?;
-    s.memory.retire(uid).await.map_err(|e| e.to_string())?;
     let mut entry = old.clone();
     entry.uid = new_uid.clone();
     entry.text = text.trim().to_string();
@@ -274,7 +277,7 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         ..prov.clone()
     };
     s.memory
-        .upsert(&entry, &prov)
+        .supersede(&entry, &prov)
         .await
         .map_err(|e| e.to_string())?;
     Ok(file)

@@ -353,10 +353,44 @@ impl MemoryIndex {
     /// Insère ou met à jour une entrée, avec sa provenance. `maj` n'avance que si le
     /// contenu a changé (`freshness::UPSERT`).
     pub async fn upsert(&self, e: &IndexedEntry, prov: &Provenance) -> penelope_store::Result<()> {
+        self.persist(e, prov, None).await
+    }
+
+    /// Retrait et insertion partagent la transaction, y compris les index de recherche.
+    pub async fn supersede(
+        &self,
+        e: &IndexedEntry,
+        prov: &Provenance,
+    ) -> penelope_store::Result<()> {
+        self.persist(
+            e,
+            prov,
+            Some(prov.supersedes_uid.clone().unwrap_or_default()),
+        )
+        .await
+    }
+
+    async fn persist(
+        &self,
+        e: &IndexedEntry,
+        prov: &Provenance,
+        previous: Option<String>,
+    ) -> penelope_store::Result<()> {
         let row = e.clone();
         let p = prov.clone();
         self.store
             .write(move |tx| {
+                if let Some(old) = previous {
+                    if old.is_empty() || old == row.uid || tx.execute(
+                        "UPDATE mem_entries SET statut='retiree', retired_at=?2 WHERE uid=?1 AND statut != 'retiree'
+                         AND NOT EXISTS (SELECT 1 FROM mem_entries WHERE uid=?3)",
+                        params![old, p.observed_at, row.uid],
+                    )? != 1 {
+                        return Err(penelope_store::rusqlite::Error::QueryReturnedNoRows.into());
+                    }
+                    tx.execute("DELETE FROM mem_fts WHERE uid=?1", [&old])?;
+                    tx.execute("DELETE FROM kv WHERE k GLOB 't2.snapshot.*'", [])?;
+                }
                 tx.execute(
                     freshness::UPSERT,
                     params![
