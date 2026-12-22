@@ -883,18 +883,25 @@ async fn a_deny_rule_still_applies_under_a_double_confirmation() {
 
 #[tokio::test]
 async fn unreadable_rule_cannot_widen_permission() {
-    let e = engine();
-    e.store
-        .write(|tx| {
-            tx.execute(
-                "INSERT INTO policies(id,scope,tool,arg_match,decision,created_at)
-        VALUES('test','tool','example','secret-invalide','auto','2026-01-01')",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let error = e.active_rules().await.unwrap_err();
-    assert!(!error.to_string().contains("secret-invalide"));
+    for field in ["scope", "arg_match", "decision", "window"] {
+        let e = engine();
+        e.store
+            .write(move |tx| {
+                tx.execute(
+                    "INSERT INTO policies(id,scope,tool,arg_match,decision,created_at)
+                 VALUES('test','tool','example','{}','auto','2026-01-01')",
+                    [],
+                )?;
+                tx.execute(
+                    &format!("UPDATE policies SET {field}=?1"),
+                    ["secret-invalide"],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let error = e.active_rules().await.unwrap_err().to_string();
+        assert!(error.contains(field), "{field} : {error}");
+        assert!(!error.contains("secret-invalide"));
+    }
 }

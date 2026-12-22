@@ -829,6 +829,27 @@ async fn an_approval_receipt_cannot_block_the_owners_reply() {
 }
 
 #[tokio::test]
+async fn a_stale_stop_cannot_park_or_replace_a_new_mission() {
+    let (_dir, s) = services().await;
+    started(&s, None).await;
+    let mut stale = stop(&s, "s1").await.unwrap();
+    assert_eq!(decide(&s, &mut stale, &exhausted()).await, Next::Ignore);
+    let replacement = started(&s, None).await;
+    assert_ne!(stale.generation, replacement.generation);
+    assert!(!advance(&s, &mut stale).await.unwrap());
+    assert!(
+        hold::park(&s, "s1", Some("ancienne suite".into()))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let live = load(&s, "s1").await.unwrap();
+    assert_eq!(live.generation, replacement.generation);
+    assert_eq!(live.state, State::Running);
+    assert!(live.hold.is_none());
+}
+
+#[tokio::test]
 async fn unreadable_mission_cost_is_not_zero() {
     let (_dir, s) = services().await;
     let mut m = started(&s, None).await;
