@@ -20,6 +20,9 @@ La clôture réserve la suite sous le bail du tour. Le moteur publie ensemble le
 et le tour suivant. Une vérification interrompue ou une ancienne mission sans travail
 identifiable attend une décision explicite. Une clôture refusée ne fait plus avancer la mission.
 
+Si la publication échoue après la clôture, le redémarrage reprend la suite sans rejouer
+le tour. Un reçu incohérent d’approbation ne verrouille plus la réponse du propriétaire.
+
 ### 1.0.139
 
 **Remplacer Chrono par Jiff et mettre à jour les dépendances signalées par la CI.**

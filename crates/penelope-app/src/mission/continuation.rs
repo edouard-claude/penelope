@@ -101,6 +101,10 @@ pub async fn drive(s: &Services, ports: &dyn MissionPorts, sid: &str) -> anyhow:
     Ok(())
 }
 
+fn consume(tx: &Transaction<'_>, sid: &str, raw: String) -> penelope_store::Result<bool> {
+    Ok(tx.execute("DELETE FROM kv WHERE k=?1 AND v=?2", [slot(sid), raw])? == 1)
+}
+
 async fn apply(
     s: &Services,
     ports: &dyn MissionPorts,
@@ -110,8 +114,15 @@ async fn apply(
     raw: String,
 ) -> anyhow::Result<()> {
     let previous = m.turns;
-    let (next, report) = match decide(s, &mut m, outcome).await {
-        Next::Ignore => return Ok(()),
+    let next = match decide(s, &mut m, outcome).await {
+        // Un reçu ignoré ne doit pas réserver la session indéfiniment.
+        // Ne retirer que la version lue, sans publier le compteur de decide.
+        Next::Ignore => {
+            s.store
+                .write(move |tx| consume(tx, &m.session_id, raw))
+                .await?;
+            return Ok(());
+        }
         Next::Continue(text) => {
             m.note = text
                 .lines()
@@ -125,12 +136,12 @@ async fn apply(
                 m.session_id, m.turns, m.generation
             );
             let payload = with_relay(s, &m, text.clone());
-            (Some((text, payload, dedup)), None)
+            Some((text, payload, dedup))
         }
         Next::Finish(state, report) => {
             m.state = state;
-            m.note = report.clone();
-            (None, Some(report))
+            m.note = report;
+            None
         }
     };
     let queue = s.turns.clone();
@@ -138,7 +149,7 @@ async fn apply(
         .store
         .write(move |tx| {
             let sid = &m.session_id;
-            if tx.execute("DELETE FROM kv WHERE k=?1 AND v=?2", [slot(sid), raw])? != 1 {
+            if !consume(tx, sid, raw)? {
                 return Ok(None);
             }
             let Some(stored) = current(tx, sid)?.filter(|v| {
@@ -173,12 +184,16 @@ async fn apply(
     if let Some((m, queued)) = result {
         if let Some((text, dedup)) = queued {
             ports.queued(&text, dedup);
-        } else if let Some(report) = report {
-            finished(s, &m).await;
-            ports.notify(&m.origin(), &report).await;
         } else if let Some(h) = &m.hold {
             event(s, &m, "mission.held").await;
-            ports.notify(&m.origin(),&format!("⏸️ Mission en attente ({}) après {} tours : elle repart à la reprise de son run.",h.why,m.turns)).await;
+            let notice = format!(
+                "⏸️ Mission en attente ({}) après {} tours : elle repart à la reprise de son run.",
+                h.why, m.turns
+            );
+            ports.notify(&m.origin(), &notice).await;
+        } else {
+            finished(s, &m).await;
+            ports.notify(&m.origin(), &m.note).await;
         }
     }
     Ok(())
@@ -194,16 +209,14 @@ pub async fn recover(s: &Services, ports: &dyn MissionPorts) -> anyhow::Result<(
 }
 
 fn reconcile(tx: &Transaction<'_>) -> penelope_store::Result<Vec<String>> {
-    let keys = tx
-        .prepare("SELECT k FROM kv WHERE k GLOB 'mission.*'")?
-        .query_map([], |r| r.get::<_, String>(0))?
+    let missions = tx
+        .prepare("SELECT k, v FROM kv WHERE k GLOB 'mission.*'")?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     let mut ready = Vec::new();
-    for k in keys {
+    for (k, value) in missions {
         let sid = &k["mission.".len()..];
-        let Some(mut m) = current(tx, sid)? else {
-            continue;
-        };
+        let mut m: Mission = serde_json::from_str(&value)?;
         let receipt = kv_get(tx, &slot(sid))?
             .map(|v| serde_json::from_str::<Receipt>(&v))
             .transpose()?;
