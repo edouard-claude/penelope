@@ -185,6 +185,16 @@ impossible, toujours bloqué : … » avec la commande qui la relève, sans chan
 il n'annonce plus `running` pour se rebloquer la seconde d'après (#337). Relever le
 plafond de la session (`session budget`) ne relève pas celui d'un run.
 
+**Reprise entre deux tours de mission (#503).** La clôture du tour réserve sa suite
+dans la même transaction. Le moteur enregistre ensuite ensemble le compteur et le
+prochain tour, ou la décision de finir ou d’attendre. Après une coupure, il consomme
+la suite restante une seule fois. Si une commande de vérification avait pu démarrer,
+son résultat est incertain. La mission attend une vérification humaine, sans relancer
+la commande. Même précaution pour une ancienne mission en cours sans tour ni accord
+en attente. Consulter `penelope mission status` avant de relancer. Avant de revenir
+à une version antérieure, laisser finir les missions en cours car elle ignore les
+réservations de suite.
+
 **La mission d'une étape `mission` suit son run (#456).** Ses tours tournent dans sa
 propre session, mais c'est le run qui les paie : leur usage entre dans sa dépense, en
 dollars comme en tokens, et la mission garde en plus son budget à elle

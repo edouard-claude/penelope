@@ -12,6 +12,14 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.140
+
+**Reprendre une mission entre deux tours (#503).**
+
+La clôture réserve la suite sous le bail du tour. Le moteur publie ensemble le compteur
+et le tour suivant. Une vérification interrompue ou une ancienne mission sans travail
+identifiable attend une décision explicite. Une clôture refusée ne fait plus avancer la mission.
+
 ### 1.0.139
 
 **Remplacer Chrono par Jiff et mettre à jour les dépendances signalées par la CI.**

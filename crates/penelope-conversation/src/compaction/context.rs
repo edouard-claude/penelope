@@ -57,26 +57,13 @@ impl penelope_app::conversation::Compactor for OverflowCompactor {
 /// (#365), le compte rendu sur le canal de la mission.
 pub struct MissionPorts {
     pub context: Context,
-    pub intake: Arc<dyn penelope_app::engine::TurnIntake>,
     pub messenger: Option<Arc<dyn penelope_app::ports::Messenger>>,
 }
 
 #[async_trait::async_trait]
 impl penelope_app::mission::MissionPorts for MissionPorts {
-    async fn enqueue(
-        &self,
-        session_id: &str,
-        text: &str,
-        origin: &penelope_app::bus::Origin,
-        dedup: String,
-    ) {
-        if let Err(e) = self
-            .intake
-            .enqueue_message(session_id, text, origin, Some(dedup))
-            .await
-        {
-            tracing::error!(error = %e, session = session_id, "relance de mission non mise en file");
-        }
+    fn queued(&self, _text: &str, _dedup: String) {
+        self.context.bus.notify_enqueued();
     }
 
     async fn compact(&self, session_id: &str) {

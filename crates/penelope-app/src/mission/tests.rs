@@ -52,7 +52,7 @@ struct Ports {
 
 #[async_trait::async_trait]
 impl MissionPorts for Ports {
-    async fn enqueue(&self, _session_id: &str, text: &str, _origin: &Origin, dedup: String) {
+    fn queued(&self, text: &str, dedup: String) {
         self.queued.lock().unwrap().push((dedup, text.to_string()));
     }
     async fn compact(&self, _session_id: &str) {
@@ -75,7 +75,7 @@ async fn an_exhausted_turn_continues_the_mission_with_its_brief() {
     after_turn(&s, &ports, "s1", &exhausted()).await;
     let queued = ports.queued.lock().unwrap().clone();
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].0, "mission:s1:1");
+    assert!(queued[0].0.starts_with("mission:s1:1:"));
     // L'objectif revient en tête de chaque relance : il survit à la compaction.
     assert!(queued[0].1.contains("ajouter la commande rapport"));
     assert!(queued[0].1.contains("plafond d'appels"));
@@ -717,4 +717,45 @@ async fn audit_marker_in_negative_sentence() {
     )
     .await;
     assert_ne!(load(&s, "s1").await.unwrap().state, State::Done);
+}
+
+#[tokio::test]
+async fn one_receipt_survives_rollback_and_two_consumers() {
+    let (_dir, s) = services().await;
+    let m = started(&s, None).await;
+    turning(&s).await;
+    s.turns.recover_on_boot().await.unwrap();
+    let t = s.turns.claim("nouveau").await.unwrap().unwrap();
+    let ports = Ports::default();
+    continuation::close(&s, &t, &exhausted(), Some(m.generation.clone()))
+        .await
+        .unwrap();
+    assert!(
+        continuation::close(&s, &t, &exhausted(), Some(m.generation))
+            .await
+            .is_err()
+    );
+    s.store.write(|tx|{
+        tx.execute_batch("CREATE TRIGGER refuse_next BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'test'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(continuation::drive(&s, &ports, "s1").await.is_err());
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 0);
+    s.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER refuse_next")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        continuation::drive(&s, &ports, "s1"),
+        continuation::drive(&s, &ports, "s1")
+    );
+    a.unwrap();
+    b.unwrap();
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 1);
+    assert_eq!(ports.queued.lock().unwrap().len(), 1);
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
 }
