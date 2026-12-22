@@ -210,11 +210,9 @@ impl NativeToolExecutor {
                         .await
                         .map_err(ToolError::Other)?,
                     None => {
-                        let control = penelope_workflow::Control::parse(&op).ok_or_else(|| {
-                            ToolError::Invalid(format!("opération inconnue : {op}"))
-                        })?;
-                        let st = s.runs.control(&run_id, &control).await?;
-                        json!({"state": st.as_str()})
+                        return Err(ToolError::Denied(
+                            "pilotage indisponible sans orchestrateur".into(),
+                        ));
                     }
                 }
             }

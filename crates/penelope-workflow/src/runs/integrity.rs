@@ -19,10 +19,18 @@ impl Run {
 
 impl Visit {
     pub fn ensure_active(&self, tx: &penelope_store::rusqlite::Transaction<'_>) -> Result<()> {
+        self.ensure_visit(tx, false)
+    }
+    pub(super) fn ensure_visit(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        skip: bool,
+    ) -> Result<()> {
         let active: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM workflow_runs
-             WHERE id=?1 AND revision=?2 AND state='running' AND current_step IS NOT NULL)",
-            params![self.id, self.revision],
+             WHERE id=?1 AND revision=?2 AND (state='running' OR (?3 AND state IN ('paused','blocked'))) AND current_step IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM kv WHERE k='wf.held.'||?1))",
+            params![self.id, self.revision,skip],
             |row| row.get(0),
         )?;
         if active {
@@ -46,15 +54,15 @@ impl RunStore {
             .await
     }
 
-    pub(super) async fn cancel_tree(&self, id: &str) -> Result<()> {
-        let id = id.to_owned();
+    pub(super) async fn cancel_tree(&self, run: &Run) -> Result<()> {
+        let (id, revision) = (run.id.clone(), run.revision);
         let now = self.clock.now_rfc3339();
         self.store
             .write(move |tx| {
                 let active: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM workflow_runs
-                 WHERE id=?1 AND state IN ('running','paused','blocked'))",
-                    [&id],
+                 WHERE id=?1 AND revision=?2 AND state IN ('running','paused','blocked'))",
+                    params![id,revision],
                     |r| r.get(0),
                 )?;
                 if !active {

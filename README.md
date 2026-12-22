@@ -413,7 +413,7 @@ tables de référence correspondent au code.
 ## Principes qui ne se négocient pas
 
 1. Rien d'irréversible sans accord explicite, et l'accord est traçable.
-2. Un effet incertain ne se relance jamais tout seul : il devient une question.
+2. Un effet incertain demande une décision, même en mode autonome. Une mission sans contrôle automatique attend ta validation dans le workflow.
 3. Le savoir durable est un fichier Markdown que l'on peut lire et corriger en SSH.
 4. Les données rapportées par un outil ne sont jamais des instructions.
 5. Le chemin d'écriture de la mémoire est une frontière de sécurité, pas un cache.

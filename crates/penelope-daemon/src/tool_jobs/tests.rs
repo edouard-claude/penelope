@@ -565,7 +565,10 @@ async fn a_panicking_job_is_closed_not_left_dispatching() {
         })
         .await
         .unwrap();
-    assert_eq!(state, "failed", "l'effet ne reste pas `dispatching`");
+    assert_eq!(
+        state, "unknown",
+        "une panique après émission impose une décision"
+    );
 }
 
 /// #204 et #104 : lancer un job expose les outils de suivi à la session. Sans ça, le

@@ -148,6 +148,13 @@ async fn drive_claimed(
             metadata: &metadata,
         };
         let next = choose(&step.transitions, &eval);
+        let next = if step.kind == "mission"
+            && (result == StepResult::Blocked || (next == DONE && !result.is_ok()))
+        {
+            BLOCKED.to_string()
+        } else {
+            next
+        };
         // Un arrêt voulu par le workflow dit sa raison (tag de sa transition) : « limite de
         // reprises atteinte », « arrêt demandé par le propriétaire » (#191).
         let stop_reason = step
@@ -231,9 +238,11 @@ pub(super) async fn owner_wait_ms(s: &Services, run: &Run, wf: &Workflow) -> i64
         .await
         .unwrap_or(0);
     let current = match run.current_step.as_deref().and_then(|id| wf.step(id)) {
-        Some(step) if step.kind == "user" => asked_since(s, run, &step.id)
-            .await
-            .map_or(0, |at| (s.clock.now_ms() - at).max(0)),
+        Some(step) if matches!(step.kind.as_str(), "user" | "mission") => {
+            asked_since(s, run, &step.id)
+                .await
+                .map_or(0, |at| (s.clock.now_ms() - at).max(0))
+        }
         _ => 0,
     };
     answered + current
@@ -384,7 +393,7 @@ pub(super) async fn finish(
     // le run n'en a pas encore, l'est (#220).
     if current.map(|r| r.state) != Some(state) || (unexplained && !reason.is_empty()) {
         s.runs
-            .set_state(&run.id, state, (!reason.is_empty()).then_some(reason))
+            .transition(run, state, (!reason.is_empty()).then_some(reason))
             .await?;
     }
     let _ = s

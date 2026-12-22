@@ -19,7 +19,7 @@ async fn ask(
             kind,
             "shell_exec",
             penelope_kernel::risk::RiskClass::Write,
-            json!({"tool": "shell_exec"}),
+            json!({"tool":"shell_exec","effect_id":"test-effect"}),
             vec!["Autoriser".into(), "Refuser".into()],
             session,
             run,

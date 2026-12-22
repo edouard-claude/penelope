@@ -364,6 +364,45 @@ impl RunStore {
         next_step: &str,
         next_phase: Option<&str>,
     ) -> penelope_store::Result<Run> {
+        self.commit_visit(
+            expected,
+            step_id,
+            (result, output),
+            next_step,
+            next_phase,
+            false,
+        )
+        .await
+    }
+    pub async fn skip_visit(
+        &self,
+        expected: &Run,
+        step_id: &str,
+        next_step: &str,
+        next_phase: Option<&str>,
+    ) -> penelope_store::Result<Run> {
+        self.commit_visit(
+            expected,
+            step_id,
+            (
+                &StepResult::Choice("skipped".into()),
+                serde_json::json!({"skipped":true}),
+            ),
+            next_step,
+            next_phase,
+            true,
+        )
+        .await
+    }
+    async fn commit_visit(
+        &self,
+        expected: &Run,
+        step_id: &str,
+        (result, output): (&StepResult, Value),
+        next_step: &str,
+        next_phase: Option<&str>,
+        skip: bool,
+    ) -> penelope_store::Result<Run> {
         let run_id = &expected.id;
         let visit = expected.visit();
         let retryable = !matches!(result, StepResult::Choice(_));
@@ -378,7 +417,7 @@ impl RunStore {
         let now_ms = self.clock.now_ms();
         self.store
             .write(move |tx| {
-                visit.ensure_active(tx)?;
+                visit.ensure_visit(tx,skip)?;
                 tx.execute("DELETE FROM kv WHERE k='wf.checkpoint.'||?1", [&id])?;
                 let raw: String = tx.query_row(
                     "SELECT step_outputs FROM workflow_runs WHERE id=?1 AND current_step=?2",
@@ -414,7 +453,8 @@ impl RunStore {
                         updated_at = ?6, finished_at = CASE WHEN ?7 = 1 AND ?5 = 'done'
                             THEN ?6 ELSE finished_at END,
                         held_since_ms = CASE WHEN ?5 = 'blocked'
-                            THEN COALESCE(held_since_ms, ?8) ELSE held_since_ms END
+                            THEN COALESCE(held_since_ms, ?8) END,
+                        held_ms=held_ms+CASE WHEN ?5='blocked' THEN 0 ELSE MAX(?8-COALESCE(held_since_ms,?8),0) END, error=NULL
                      WHERE id = ?1",
                     params![
                         id,
@@ -512,6 +552,23 @@ impl RunStore {
         state: RunState,
         error: Option<&str>,
     ) -> penelope_store::Result<()> {
+        let run = self
+            .get(run_id)
+            .await?
+            .ok_or_else(|| penelope_store::StoreError::other("run absent"))?;
+        self.transition(&run, state, error).await
+    }
+    pub async fn transition(
+        &self,
+        run: &Run,
+        state: RunState,
+        error: Option<&str>,
+    ) -> penelope_store::Result<()> {
+        if state == RunState::Cancelled {
+            return self.cancel_tree(run).await;
+        }
+        let revision = run.revision;
+        let run_id = &run.id;
         let (id, s, e, now, now_ms) = (
             run_id.to_string(),
             state.as_str().to_string(),
@@ -532,9 +589,11 @@ impl RunStore {
                             THEN MAX(?5 - held_since_ms, 0) ELSE 0 END,
                         held_since_ms = CASE WHEN ?2 IN ('paused','blocked')
                             THEN COALESCE(held_since_ms, ?5) ELSE NULL END
-                     WHERE id = ?1 AND (state NOT IN ('done','cancelled','failed') OR state=?2)
-                       AND (?2!='running' OR current_step IS NOT NULL)",
-                    params![id, s, e, now, now_ms],
+                     WHERE id = ?1 AND revision=?6 AND state IN ('running','paused','blocked')
+                       AND (?2 NOT IN ('done','failed') OR state='running')
+                       AND (?2!='running' OR (state IN ('paused','blocked') AND current_step IS NOT NULL
+                         AND NOT EXISTS(SELECT 1 FROM kv WHERE k='wf.held.'||?1)))",
+                    params![id, s, e, now, now_ms,revision],
                 )?;
                 if tx.changes() == 0 {
                     return Err(penelope_store::StoreError::other(
@@ -548,6 +607,13 @@ impl RunStore {
 
     /// Applique une opération de contrôle.
     pub async fn control(&self, run_id: &str, op: &Control) -> penelope_store::Result<RunState> {
+        let run = self
+            .get(run_id)
+            .await?
+            .ok_or_else(|| penelope_store::StoreError::other("run absent"))?;
+        self.control_visit(&run, op).await
+    }
+    pub async fn control_visit(&self, run: &Run, op: &Control) -> penelope_store::Result<RunState> {
         let state = match op {
             Control::Pause => RunState::Paused,
             Control::Resume => RunState::Running,
@@ -555,20 +621,14 @@ impl RunStore {
             Control::RetryStep | Control::SkipStep | Control::Goto(_) => RunState::Running,
         };
         match op {
-            Control::Cancel => self.cancel_tree(run_id).await?,
-            Control::Goto(_) | Control::RetryStep => {
-                let current = self
-                    .get(run_id)
-                    .await?
-                    .ok_or_else(|| penelope_store::StoreError::other("run absent"))?;
-                let target = if let Control::Goto(step) = op {
-                    Some(step.clone())
-                } else {
-                    None
-                };
-                self.redirect(&current, target).await?;
+            Control::SkipStep => {
+                return Err(penelope_store::StoreError::other(
+                    "transition de saut requise",
+                ));
             }
-            _ => self.set_state(run_id, state, None).await?,
+            Control::Goto(step) => self.redirect(run, Some(step.clone())).await?,
+            Control::RetryStep => self.redirect(run, None).await?,
+            _ => self.transition(run, state, None).await?,
         }
         Ok(state)
     }

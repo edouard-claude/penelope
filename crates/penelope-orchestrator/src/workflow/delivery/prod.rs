@@ -159,14 +159,14 @@ pub(super) async fn pull_request(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
     .idempotent(true);
     let (id, judge) = match s.effects.plan(spec).await? {
         Planned::Replayed(pr) => return Ok(proposed(ctx, &bilan, pr).await),
+        Planned::Ignored => return Ok(blocked("livraison ignorée".into())),
         Planned::InFlight(_) => {
             return Ok(StepOutcome::Waiting("PR prod en cours d'ouverture".into()));
         }
         Planned::NeedsDecision(id) => {
-            s.effects
-                .resolve_unknown(&id, UnknownDecision::Retry)
-                .await?;
-            (id, false)
+            return Ok(StepOutcome::Waiting(format!(
+                "décision requise pour l'effet {id}"
+            )));
         }
         // Un envoi commencé puis interrompu (redémarrage : l'effet idempotent revient en
         // `planned`, sans erreur) : une vie antérieure a agi sur une approbation valide. On

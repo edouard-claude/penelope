@@ -255,8 +255,7 @@ impl Daemon {
         crate::history::seal_legacy(s).await?;
         let turns = s.turns.recover_on_boot().await?;
         crate::agent::close_interrupted_turns(s).await?;
-        // Avant les effets : un job dont le processus est mort devient `failed` sans être
-        // relancé, son effet aussi, et aucune carte `effect_unknown` (décision 0012).
+        // Un job perdu échoue. Son effet non idempotent attend un verdict.
         let lost_jobs = penelope_executor::jobs::store(s).recover_on_boot().await?;
         if !lost_jobs.is_empty() {
             tracing::warn!(
@@ -295,48 +294,7 @@ impl Daemon {
         // Une seule par effet, même après plusieurs redémarrages (#83) ; la passerelle
         // Telegram la pousse au propriétaire dès qu'elle est prête.
         for e in unknown_effects {
-            if s.approvals
-                .pending_for_effect(e.id.as_str())
-                .await?
-                .is_some()
-            {
-                continue;
-            }
-            let created = s
-                .approvals
-                .create(
-                    penelope_hitl::ApprovalKind::EffectUnknown,
-                    &e.tool
-                        .clone()
-                        .unwrap_or_else(|| e.kind.as_str().to_string()),
-                    penelope_kernel::risk::RiskClass::Unknown,
-                    serde_json::json!({
-                        "effect_id": e.id.as_str(),
-                        "request": e.request,
-                        "attempts": e.attempts,
-                        // L'appel de conversation qui l'a lancé : la reprise du tour
-                        // retrouve la décision par lui (`find_for_call`).
-                        "call_id": e.step_id,
-                    }),
-                    vec![
-                        penelope_agent::EFFECT_DONE.into(),
-                        penelope_agent::EFFECT_RETRY.into(),
-                        penelope_agent::EFFECT_IGNORE.into(),
-                    ],
-                    e.session_id.as_deref(),
-                    e.run_id.as_deref(),
-                    false,
-                )
-                .await;
-            // Run autonome (#346, #356) : l'appel coupé par le redémarrage est relancé
-            // sans demande ; le 12/10, une mise à jour a laissé une story 30 min en attente.
-            if let (Ok(a), Some(run)) = (&created, e.run_id.as_deref())
-                && penelope_app::autonomy::is_autonomous(s, run).await
-            {
-                let mut d = penelope_hitl::Decision::approve_once("autonomie");
-                d.choice = penelope_agent::EFFECT_RETRY.into();
-                let _ = crate::agent::decide_approval(s, a.id.as_str(), &d).await;
-            }
+            penelope_agent::request_resolution(&s.approvals, &e).await?;
         }
         Ok(report)
     }
@@ -568,10 +526,9 @@ mod tests {
         assert!(s.turns.claim("runner-neuf").await.unwrap().is_some());
     }
 
-    /// #356 : dans un run autonome, l'effet coupé par un redémarrage est relancé d'office ;
-    /// aucune demande ne reste en attente.
+    /// L'autonomie ne tranche pas un résultat inconnu.
     #[tokio::test]
-    async fn an_autonomous_run_retries_an_interrupted_call_without_asking() {
+    async fn an_autonomous_run_waits_for_an_uncertain_call() {
         let (_d, s) = services().await;
         let wf = penelope_workflow::Workflow::from_json(
             &serde_json::json!({
@@ -604,7 +561,7 @@ mod tests {
         s.effects.dispatching(&id).await.unwrap();
         let r = Daemon::from_services(s.clone()).recover().await.unwrap();
         assert_eq!(r.effects_unknown, 1);
-        assert!(s.approvals.pending(10).await.unwrap().is_empty());
+        assert_eq!(s.approvals.pending(10).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

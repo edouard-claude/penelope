@@ -162,7 +162,8 @@ pub async fn relocate(
 pub async fn pending_of_autonomous(s: &Services) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     for a in s.approvals.pending(500).await? {
-        if let Some(run) = a.run_id.as_deref()
+        if a.kind != penelope_hitl::ApprovalKind::EffectUnknown
+            && let Some(run) = a.run_id.as_deref()
             && penelope_app::autonomy::is_autonomous(s, run).await
         {
             out.push(a.id.to_string());

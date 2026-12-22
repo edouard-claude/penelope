@@ -37,12 +37,17 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     .attempt(ctx.attempt);
     let value = match s.effects.plan(effect).await? {
         Planned::Replayed(v) => v,
+        Planned::Ignored => {
+            return Ok(done(
+                StepResult::Blocked,
+                json!({"error":"action ignorée par le propriétaire"}),
+            ));
+        }
         Planned::InFlight(_) => return Ok(StepOutcome::Waiting("commande en cours".into())),
         Planned::NeedsDecision(id) => {
-            return Ok(done(
-                StepResult::Error,
-                json!({"error": format!("commande peut-être déjà exécutée (effet {id}) : décision requise")}),
-            ));
+            return Ok(StepOutcome::Waiting(format!(
+                "décision requise pour l'effet {id}"
+            )));
         }
         Planned::Fresh(id) => {
             s.effects.dispatching(&id).await?;
@@ -77,12 +82,30 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
                     v
                 }
                 Err(e) => {
-                    s.effects.fail(&id, e.to_string()).await?;
+                    if e.uncertain() {
+                        if penelope_agent::record_uncertain(
+                            &s.effects,
+                            &s.approvals,
+                            &id,
+                            &e.to_string(),
+                        )
+                        .await?
+                        {
+                            return Ok(StepOutcome::Waiting(format!(
+                                "décision requise pour l'effet {id}"
+                            )));
+                        }
+                    } else {
+                        s.effects.fail(&id, e.to_string()).await?;
+                    }
                     return Ok(done(StepResult::Failure, json!({"error": e.to_string()})));
                 }
             }
         }
     };
+    if value["statut"] == "fait" && value.get("exitCode").is_none() {
+        return Ok(done(StepResult::Success, value));
+    }
     let code = value["exitCode"].as_i64().unwrap_or(-1) as i32;
     let ok = step.success_exit_codes.contains(&code);
     let mut out = json!({"stdout": value["stdout"], "stderr": value["stderr"], "exitCode": code});
@@ -229,16 +252,32 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     .idempotent(info.idempotent);
     let (ok, value, text) = match s.effects.plan(effect).await? {
         Planned::Replayed(v) => (true, v, String::new()),
+        Planned::Ignored => {
+            return Ok(done(
+                StepResult::Blocked,
+                json!({"error":"action ignorée par le propriétaire"}),
+            ));
+        }
         Planned::InFlight(_) => return Ok(StepOutcome::Waiting("appel en cours".into())),
         Planned::NeedsDecision(id) => {
-            return Ok(done(
-                StepResult::Error,
-                json!({"error": format!("appel peut-être déjà passé (effet {id}) : décision requise")}),
-            ));
+            return Ok(StepOutcome::Waiting(format!(
+                "décision requise pour l'effet {id}"
+            )));
         }
         Planned::Fresh(id) => {
             s.effects.dispatching(&id).await?;
-            match exec.execute(&step.tool, &args).await {
+            let call = exec.execute(&step.tool, &args);
+            let outcome = match step.timeout_ms {
+                None => call.await,
+                Some(ms) => match tokio::time::timeout(Duration::from_millis(ms), call).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        ctx.cancel.cancel();
+                        Err(penelope_tools::ToolError::Timeout(ms))
+                    }
+                },
+            };
+            match outcome {
                 Ok(o) if !o.is_error => {
                     s.effects.complete(&id, o.value.clone()).await?;
                     (true, o.value, o.text)
@@ -248,7 +287,25 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
                     (false, o.value, o.text)
                 }
                 Err(e) => {
-                    s.effects.fail(&id, e.to_string()).await?;
+                    if e.uncertain() {
+                        if penelope_agent::record_uncertain(
+                            &s.effects,
+                            &s.approvals,
+                            &id,
+                            &e.to_string(),
+                        )
+                        .await?
+                        {
+                            return Ok(StepOutcome::Waiting(format!(
+                                "décision requise pour l'effet {id}"
+                            )));
+                        }
+                    } else {
+                        s.effects.fail(&id, e.to_string()).await?;
+                    }
+                    if matches!(e, penelope_tools::ToolError::Timeout(_)) {
+                        return Ok(done(StepResult::Timeout, json!({"error":e.to_string()})));
+                    }
                     (false, Value::Null, e.to_string())
                 }
             }

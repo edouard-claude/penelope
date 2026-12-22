@@ -290,7 +290,7 @@ async fn an_uncertain_effect_retried_runs_once() {
     assert_eq!(e.calls.load(Ordering::SeqCst), 1);
 }
 
-/// #83 : « Ignorer » laisse l'effet tel quel (`failed`) et le modèle l'apprend.
+/// #83 : « Ignorer » laisse l'effet tel quel (`ignored`) et le modèle l'apprend.
 #[tokio::test]
 async fn an_uncertain_effect_ignored_is_not_rerun() {
     let (_d, s, p, sid, conv, approval) = crashed_push().await;
@@ -309,7 +309,7 @@ async fn an_uncertain_effect_ignored_is_not_rerun() {
     assert!(result.contains("sans relance"), "{result}");
     assert_eq!(
         s.effects
-            .count_by_state(penelope_kernel::effects::EffectState::Failed)
+            .count_by_state(penelope_kernel::effects::EffectState::Ignored)
             .await
             .unwrap(),
         1
@@ -322,4 +322,54 @@ async fn an_uncertain_effect_ignored_is_not_rerun() {
     assert!(e2.to_string().contains("--effect"), "{e2}");
     assert_eq!(s2.approvals.pending(10).await.unwrap().len(), 1);
     drop(p2);
+}
+
+#[tokio::test]
+async fn effect_and_decision_are_indivisible() {
+    let (_d, s, _p, _sid, _conv, approval) = crashed_push().await;
+    let d = Decision {
+        choice: EFFECT_DONE.into(),
+        ..Decision::approve_always("telegram")
+    };
+    assert!(s.approvals.decide(&approval, &d).await.is_err());
+    let wrong = penelope_kernel::effects::EffectSpec::new(
+        effect_kind("shell_exec"),
+        "shell_exec",
+        json!({"command":"unrelated"}),
+    );
+    let Planned::Fresh(id) = s.effects.plan(wrong).await.unwrap() else {
+        panic!()
+    };
+    assert!(
+        s.approvals
+            .decide_with_effect(
+                &approval,
+                &d,
+                Some((id, penelope_kernel::effects::UnknownDecision::Retry))
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(s.approvals.pending(10).await.unwrap()[0].id.0, approval);
+}
+
+#[tokio::test]
+async fn expiry_renews_the_decision_without_dispatching() {
+    let (_d, s, _p, _sid, _conv, approval) = crashed_push().await;
+    s.store.write(|tx|{
+        tx.execute("UPDATE approval_requests SET expires_at='2000-01-01T00:00:00Z' WHERE kind='effect_unknown'",[])?;
+        Ok(())
+    }).await.unwrap();
+    let daemon = crate::runtime::Daemon::from_services(s.clone());
+    crate::supervisor::maintenance_pass(&daemon).await.unwrap();
+    let pending = s.approvals.pending(10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_ne!(pending[0].id.0, approval);
+    assert_eq!(
+        s.effects
+            .count_by_state(penelope_kernel::effects::EffectState::Unknown)
+            .await
+            .unwrap(),
+        1
+    );
 }

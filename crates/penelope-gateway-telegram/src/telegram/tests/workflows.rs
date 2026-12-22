@@ -326,7 +326,7 @@ async fn workflow_budget_and_destructive_cards_keep_the_topic() {
             penelope_hitl::ApprovalKind::EffectUnknown,
             "git_push",
             penelope_kernel::risk::RiskClass::External,
-            json!({"request": {"branch": "fix/165"}}),
+            json!({"effect_id":"test-push","request": {"branch": "fix/165"}}),
             vec!["C'est fait".into(), "Relancer".into(), "Ignorer".into()],
             Some(&run.session_id),
             Some(&run.id),

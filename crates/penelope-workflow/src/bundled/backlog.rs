@@ -84,7 +84,6 @@ pub fn backlog() -> Workflow {
                 item_label: "{{item.title}}".into(),
                 transitions: vec![
                     Transition::on_result(DONE, "success"),
-                    Transition::on_result(DONE, "partial"),
                     Transition {
                         goto: BLOCKED.into(),
                         condition: json!({"type":"always"}),

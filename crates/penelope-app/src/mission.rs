@@ -49,6 +49,7 @@ pub const DEFAULT_HOURS: f64 = 8.0;
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
+    Reported,
     Done,
     Blocked,
     /// Budget ou échéance dépassés.
@@ -65,6 +66,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Running => "en cours",
+            State::Reported => "annoncée, à vérifier",
             State::Done => "terminée",
             State::Blocked => "bloquée",
             State::Budget => "budget atteint",
@@ -210,7 +212,7 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
         .write(move |tx| {
             let Some(stored) = penelope_store::kv_get(tx, &k)?
                 .and_then(|raw| serde_json::from_str::<Mission>(&raw).ok())
-                .filter(Mission::live)
+                .filter(|m| m.live() && m.started_ms == next.started_ms)
             else {
                 return Ok(None);
             };
@@ -489,6 +491,11 @@ pub fn brief(m: &Mission, why: Option<&str>) -> String {
              la fin.\n"
         ));
     }
+    if m.check.is_none() {
+        out.push_str(
+            "Sans commande de vérification, ton bilan reste à valider par le propriétaire.\n",
+        );
+    }
     out.push_str(&format!(
         "Tiens ton plan dans `{dir}/plan.md` (plan, fait, prochaine étape), le dernier \
          verdict de revue dans `revue.md` et celui des tests dans `tests.md`, à côté : ces \
@@ -548,9 +555,15 @@ pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Nex
         TurnOutcome::Answered { text, .. } if verdict(text, DONE) => {
             m.idle = 0;
             m.failures = 0;
-            let Some(check) = m.check.clone() else {
+            let Some(check) = m.check.clone().filter(|c| !c.trim().is_empty()) else {
                 m.red = 0;
-                return Next::Finish(State::Done, format!("🏁 Mission terminée : {}", m.goal));
+                return Next::Finish(
+                    State::Reported,
+                    format!(
+                        "Résultat annoncé sans vérification indépendante. Validation nécessaire pour « {} ».",
+                        m.goal
+                    ),
+                );
             };
             match check::verify(s, m, &check).await {
                 // `/stop` ou l'arrêt du daemon : la mission s'arrête, comme pour un tour

@@ -225,12 +225,18 @@ pub(super) async fn execute_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
             StepKind::Mission => super::step_mission::mission_step(ctx).await,
         }
     };
-    // Une attente se mesure elle-même ; les autres étapes sont bornées ici.
+    // Shell et outil bornent l'appel entre l'envoi et l'écriture du verdict.
+    // Interrompre la transaction ici laisserait l'effet en cours jusqu'au redémarrage.
     match timeout {
         Some(t)
             if !matches!(
                 kind,
-                StepKind::Wait | StepKind::User | StepKind::Workflow | StepKind::ForEach
+                StepKind::Wait
+                    | StepKind::User
+                    | StepKind::Workflow
+                    | StepKind::ForEach
+                    | StepKind::Shell
+                    | StepKind::Tool
             ) =>
         {
             match tokio::time::timeout(t, fut).await {

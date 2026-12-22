@@ -315,7 +315,7 @@ impl NativeToolExecutor {
         let mut v = gw
             .call_tool(qualified, args, self.elicitation_destination())
             .await
-            .map_err(ToolError::Other)?;
+            .map_err(ToolError::Uncertain)?;
         // Une image ou un son du serveur est posé sur disque, le texte garde le chemin (#304).
         crate::mcp_media::store(&mut v, &self.mcp_media_dir());
         let is_error = v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false);

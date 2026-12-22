@@ -68,7 +68,7 @@ pub async fn control_at(
     }
     let state = match op {
         Control::Pause | Control::Cancel => {
-            let st = s.runs.control(run_id, op).await?;
+            let st = s.runs.control_visit(&run, op).await?;
             d.workflows.interrupt(run_id);
             if *op == Control::Cancel {
                 super::step_mission::stop_current(d, run_id).await;
@@ -100,11 +100,6 @@ pub async fn control_at(
             let step = wf
                 .step(&step_id)
                 .ok_or_else(|| anyhow::anyhow!("étape `{step_id}` absente"))?;
-            // Passer une étape `mission` arrête sa mission, en cours ou rangée (#456) :
-            // plus rien n'attendrait son résultat, ni ne la relancerait.
-            if step.kind == "mission" {
-                super::step_mission::stop_own(s, run_id).await;
-            }
             let result = StepResult::Choice("skipped".into());
             let output = json!({"skipped": true});
             let metadata = session_metadata(s, &run.session_id).await;
@@ -116,29 +111,19 @@ pub async fn control_at(
                     metadata: &metadata,
                 },
             );
-            if run.state != RunState::Running {
-                s.runs.set_state(run_id, RunState::Running, None).await?;
-            }
-            let current = s
-                .runs
-                .get(run_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("run absent"))?;
-            anyhow::ensure!(
-                current.iterations == run.iterations && current.current_step == run.current_step,
-                "étape périmée"
-            );
             let phase = wf.step(&next).map(|n| n.phase.as_str());
-            let advanced = s
-                .runs
-                .advance_visit(&current, &step_id, &result, output, &next, phase)
-                .await?;
+            let advanced = s.runs.skip_visit(&run, &step_id, &next, phase).await?;
+            d.workflows.interrupt(run_id);
+            if step.kind == "mission" {
+                super::step_mission::stop_own(s, run_id).await;
+            }
             advanced.state
         }
         Control::Resume => {
             // Une reprise à la main lève la pause faute de crédits (#339).
+            let st = s.runs.control_visit(&run, op).await?;
             credits::forget(s, run_id).await?;
-            s.runs.control(run_id, op).await?
+            st
         }
         Control::Goto(target) => {
             s.runs.redirect(&run, Some(target.clone())).await?;
@@ -197,7 +182,12 @@ pub async fn answer(
     let def = wf
         .step(&step)
         .ok_or_else(|| anyhow::anyhow!("étape `{step}` absente"))?;
-    if def.kind != "user" {
+    let review = def.kind == "mission";
+    let mut def = def.clone();
+    if review {
+        def.choices = super::step_mission::review_choices();
+        def.input.clear();
+    } else if def.kind != "user" {
         anyhow::bail!("l'étape `{step}` n'attend pas de réponse");
     }
     if !def.choices.is_empty() && !def.choices.iter().any(|c| c == choice) {
@@ -231,6 +221,11 @@ pub async fn answer(
     s.store
         .write(move |tx| {
             run.visit().ensure_active(tx)?;
+            if review && penelope_store::kv_get(tx, &visit_key("asked", &run, &step))?.is_none() {
+                return Err(penelope_store::StoreError::other(
+                    "aucune validation de mission en attente",
+                ));
+            }
             let n = penelope_store::kv_get(tx, &attempt)?;
             if question_token(&run, &step, n.as_deref()) != expected {
                 return Err(penelope_store::StoreError::other("question périmée"));

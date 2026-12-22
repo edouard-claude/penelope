@@ -4,6 +4,13 @@ use super::*;
 
 /// `user` : question au propriétaire ; le choix devient le résultat.
 pub(super) async fn user_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> {
+    question(ctx, None).await
+}
+
+pub(super) async fn question(
+    ctx: &StepCtx<'_>,
+    prompt: Option<String>,
+) -> anyhow::Result<StepOutcome> {
     let s = ctx.s();
     let (run, step) = (ctx.run, ctx.step);
     if let Some(raw) = s.kv_get(&visit_key("answer", run, &step.id)).await? {
@@ -22,7 +29,10 @@ pub(super) async fn user_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     }
     let asked_key = visit_key("asked", run, &step.id);
     if s.kv_get(&asked_key).await?.is_none() {
-        let text = question_text(ctx).await;
+        let text = match prompt {
+            Some(text) => text,
+            None => question_text(ctx).await,
+        };
         let visit = super::control::question_id(s, run, &step.id).await?;
         let wants_input = step.input != "none" && !step.input.is_empty();
         let form = step
@@ -42,6 +52,10 @@ pub(super) async fn user_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
             )
             .await
             .map_err(anyhow::Error::msg)?;
+        } else if step.kind == "mission" {
+            return Ok(StepOutcome::Waiting(
+                "canal de validation indisponible".into(),
+            ));
         }
         s.kv_set(&asked_key, "1").await?;
         s.kv_set(

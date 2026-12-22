@@ -65,7 +65,6 @@ const EPHEMERAL_KEYS: &[&str] = &[
     "ingest.sha.",
     "memory_proposal.applied.",
     "episode.ingested.",
-    "wf.",
 ];
 
 /// Clés que plus rien n'écrit ni ne lit, effacées quel que soit leur âge : le journal
@@ -528,6 +527,12 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE processed <> 2 AND received_at < ?1 AND payload <> '{}'",
                     [c],
                 )?;
+                // Un run suspendu peut rester sans activité plus longtemps que la rétention.
+                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%'
+                    AND EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('done','failed','cancelled')
+                    AND r.finished_at<?1 AND instr('.'||kv.k||'.','.'||r.id||'.')>0)
+                    AND NOT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('running','paused','blocked')
+                    AND instr('.'||kv.k||'.','.'||r.id||'.')>0)",[c])?;
                 for prefix in EPHEMERAL_KEYS {
                     keys += tx.execute(
                         "DELETE FROM kv WHERE ts IS NOT NULL AND ts < ?1 AND k LIKE ?2",
@@ -541,7 +546,7 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                 // décision : il garde tout. La ligne d'un effet reste pour l'idempotence.
                 effects = tx.execute(
                     "UPDATE effects SET request = '{}', result = NULL, error = NULL
-                     WHERE state IN ('completed','failed') AND updated_at < ?1
+                     WHERE state IN ('completed','failed','ignored') AND updated_at < ?1
                        AND (request <> '{}' OR result IS NOT NULL OR error IS NOT NULL)",
                     [c],
                 )?;

@@ -301,12 +301,8 @@ impl JobStore {
 
     /// Au démarrage : le processus qui portait le job est mort avec le daemon.
     ///
-    /// Aucun retry d'office, même pour un outil déclaré idempotent (décision 0012) : le
-    /// job devient `failed`, **et son effet aussi**, dans la même transaction et avant
-    /// que le ledger ne passe ses `dispatching` en `unknown`. Un job est observable (son
-    /// processus est mort avec le daemon) : sa complétion n'est pas inconnaissable, la
-    /// carte `effect_unknown` de #83 n'a pas à la poser. La livraison dira au modèle que
-    /// le job est mort, pour qu'il cesse de l'attendre et propose la reprise lui-même.
+    /// Le processus perdu échoue. Une écriture déjà partie peut lui survivre.
+    /// Le ledger classe alors son effet incertain lors de la reprise du daemon.
     pub async fn recover_on_boot(&self) -> anyhow::Result<Vec<ToolJob>> {
         let ts = self.clock.now_rfc3339();
         // Un job servi par un enfant encore vivant, ou fini avec un résultat écrit, reste
@@ -345,7 +341,7 @@ impl JobStore {
                 tx.execute(
                     &format!(
                         "UPDATE effects SET state = 'failed', error = ?1, updated_at = ?2
-                         WHERE state = 'dispatching'
+                         WHERE state = 'dispatching' AND idempotent=1
                            AND id IN (SELECT effect_id FROM tool_jobs WHERE {live})"
                     ),
                     params![LOST_ON_BOOT, ts],

@@ -49,7 +49,10 @@ mod turn_log;
 
 use attempts::Attempts;
 pub use attempts::{EMPTY_RETRY_PROMPT, MAX_ATTEMPTS_PER_TURN};
-pub use decisions::{Decided, EFFECT_DONE, EFFECT_IGNORE, EFFECT_RETRY, decide_approval};
+pub use decisions::{
+    Decided, EFFECT_DONE, EFFECT_IGNORE, EFFECT_RETRY, decide_approval, record_uncertain,
+    request_resolution,
+};
 pub use events::TurnEventKind;
 pub use guards::budget_exceeded_text;
 use guards::{TurnContext, default_chain, run_guards};

@@ -154,17 +154,49 @@ pub(super) async fn mission_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
         }
         return Ok(StepOutcome::Waiting(format!("mission {session} en cours")));
     }
+    let mut proof = Value::Null;
+    let mut passed = m.state == State::Done;
+    if m.state == State::Reported
+        || (passed && m.check.as_deref().is_none_or(|v| v.trim().is_empty()))
+    {
+        let prompt = format!(
+            "Mission annoncée sans contrôle automatique. Vérifie le résultat avant de poursuivre.\n{}\nSession {}",
+            m.goal, session
+        );
+        let mut step = ctx.step.clone();
+        step.input.clear();
+        step.choices = review_choices();
+        let review = StepCtx {
+            step: &step,
+            ..*ctx
+        };
+        match super::step_user::question(&review, Some(prompt)).await? {
+            StepOutcome::Done {
+                result: StepResult::Choice(choice),
+                ..
+            } => {
+                passed = choice == ACCEPT;
+                proof = json!({"owner":choice});
+            }
+            waiting => return Ok(waiting),
+        }
+    } else if passed {
+        proof = json!({"check":m.check,"passed":true});
+    }
     let _ = s.kv_delete(&current_key(&ctx.run.id)).await;
     let spent = s.budget.spent_session(&session).await.unwrap_or(0.0);
     let output = json!({
         "session": session,
         "state": m.state.as_str(),
+        "proof":proof,
         "content": m.summary(spent, s.clock.now_ms()),
         "spent_usd": spent,
     });
     Ok(done(
-        if m.state == State::Done {
+        if passed {
             StepResult::Success
+        } else if !output["proof"].is_null() {
+            StepResult::Blocked
         } else {
             StepResult::Failure
         },
@@ -340,4 +372,9 @@ pub(super) async fn retired_report(s: &Services) -> Vec<String> {
         tracing::warn!("{line}");
     }
     out
+}
+
+const ACCEPT: &str = "Résultat vérifié";
+pub(super) fn review_choices() -> Vec<String> {
+    vec![ACCEPT.into(), "Refuser".into()]
 }

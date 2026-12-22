@@ -7,6 +7,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ToolError {
+    #[error("résultat distant inconnu après émission : {0}")]
+    Uncertain(String),
     #[error("arguments invalides : {0}")]
     Invalid(String),
 
@@ -93,6 +95,13 @@ impl ToolError {
             ToolError::Cancelled => "Appel annulé.".into(),
             other => format!("Erreur : {other}"),
         }
+    }
+
+    pub fn uncertain(&self) -> bool {
+        matches!(
+            self,
+            Self::Uncertain(_) | Self::Network(_) | Self::Timeout(_) | Self::Cancelled
+        )
     }
 
     /// Vrai si une nouvelle tentative identique a une chance d'aboutir.

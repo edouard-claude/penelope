@@ -327,7 +327,7 @@ async fn breakpoint(ctx: &StepCtx<'_>, it: &Item) -> anyhow::Result<bool> {
     }
     let reason = format!("point d'arrêt après {} : {}", it.label, tally.line());
     s.runs
-        .set_state(&run.id, RunState::Paused, Some(&reason))
+        .transition(run, RunState::Paused, Some(&reason))
         .await?;
     let _ = s
         .events

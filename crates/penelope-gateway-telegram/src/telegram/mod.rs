@@ -279,6 +279,9 @@ impl TelegramGateway {
     /// Jetons de boutons expirés, retirés chaque minute (ex-maintenance du daemon, T36).
     async fn maintenance_loop(self: Arc<Self>) {
         while !self.shutting_down() {
+            if let Err(e) = self.announce_uncertain_effects().await {
+                tracing::warn!(error=%e,"effets incertains non annoncés");
+            }
             if let Err(e) = self.actions.purge_expired().await {
                 tracing::warn!(error = %e, "jetons de boutons expirés");
             }

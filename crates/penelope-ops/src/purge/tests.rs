@@ -461,6 +461,9 @@ async fn retention_removes_what_is_past_its_age_only() {
                 "INSERT INTO kv(k, v, ts) VALUES('turn.intents.x','1',?1)",
                 p,
             )?;
+            tx.execute("INSERT INTO workflow_runs(id,workflow_id,session_id,state,started_at,updated_at,finished_at)
+                VALUES('w1','wf','s','paused',?1,?1,NULL),('w10','wf','s','done',?1,?1,?1)",p)?;
+            tx.execute("INSERT INTO kv(k,v,ts) VALUES('wf.checkpoint.w1','1',?1),('wf.checkpoint.w10','1',?1)",p)?;
             // T16 : une clé retirée part quel que soit son âge.
             tx.execute(
                 "INSERT INTO kv(k, v, ts)
@@ -524,6 +527,8 @@ async fn retention_removes_what_is_past_its_age_only() {
         .unwrap();
 
     let report = retention(&s).await.unwrap();
+    assert!(s.kv_get("wf.checkpoint.w1").await.unwrap().is_some());
+    assert!(s.kv_get("wf.checkpoint.w10").await.unwrap().is_none());
     assert_eq!(report["effects"], 1, "{report}");
     assert_eq!(report["tg_outbox"], 1);
     assert_eq!(report["approvals"], 1);
@@ -563,8 +568,8 @@ async fn retention_removes_what_is_past_its_age_only() {
     assert_eq!(report["tg_updates"], 2, "traité et en échec, pas le retenu");
     assert_eq!(report["mem_history"], 1);
     assert_eq!(
-        report["kv"], 2,
-        "une clé de travail ancienne, une clé retirée récente"
+        report["kv"], 3,
+        "une clé de travail, une clé retirée et le point de reprise du run terminé"
     );
 
     let (turns, keys): (i64, i64) = s

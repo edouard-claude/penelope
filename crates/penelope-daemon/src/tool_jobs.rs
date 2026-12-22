@@ -180,7 +180,7 @@ pub async fn maybe_spawn(
             Err(payload) => {
                 let message = penelope_app::tasks::panic_text(payload.as_ref());
                 tracing::error!(job = %id, tool = %name, %message, "job en panique");
-                Err(penelope_tools::ToolError::Other(format!(
+                Err(penelope_tools::ToolError::Uncertain(format!(
                     "l'outil a paniqué : {message}"
                 )))
             }
@@ -239,6 +239,9 @@ async fn conclude(
     match &error {
         _ if !open.is_some_and(|e| e.state == EffectState::Dispatching) => {}
         None => s.effects.complete(effect, result.clone()).await?,
+        Some(e) if cancelled || outcome.as_ref().is_err_and(|e| e.uncertain()) => {
+            penelope_agent::record_uncertain(&s.effects, &s.approvals, effect, e).await?;
+        }
         Some(e) => s.effects.fail(effect, e.clone()).await?,
     }
     let text = match &outcome {

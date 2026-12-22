@@ -129,6 +129,10 @@ medium = "main"
 high = "reasoning"
 sticky = true
 
+[models.routing.hybrid]
+mode = "local_only"
+local = "local:mlx-community/Qwen3-8B-4bit"
+
 [models.routing.fallback]
 main = ["fast"]
 reasoning = ["main"]

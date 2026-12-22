@@ -455,3 +455,28 @@ async fn stale_attempt_cannot_finish_after_pause_and_resume() {
         RunState::Running
     );
 }
+
+#[tokio::test]
+async fn stale_controls_cannot_override_a_new_pause() {
+    let rs = runs(TestClock::default()).await;
+    let run = rs
+        .create(&workflow(), "s1", json!({}), None, None, 0)
+        .await
+        .unwrap();
+    rs.control_visit(&run, &Control::Pause).await.unwrap();
+    let paused = rs.get(&run.id).await.unwrap().unwrap();
+    rs.control_visit(&paused, &Control::Resume).await.unwrap();
+    rs.control(&run.id, &Control::Pause).await.unwrap();
+    for op in [Control::Cancel, Control::Resume, Control::SkipStep] {
+        assert!(rs.control_visit(&paused, &op).await.is_err());
+    }
+    assert!(rs.transition(&run, RunState::Failed, None).await.is_err());
+    assert!(rs.skip_visit(&paused, "un", "deux", None).await.is_err());
+    let latest = rs.get(&run.id).await.unwrap().unwrap();
+    assert_eq!(latest.state, RunState::Paused);
+    let next = rs.skip_visit(&latest, "un", "deux", None).await.unwrap();
+    assert_eq!(next.revision, latest.revision + 1);
+    assert_eq!(next.state, RunState::Running);
+    assert_eq!(next.current_step.as_deref(), Some("deux"));
+    assert_eq!(rs.trace(&run.id).await.unwrap().len(), 1);
+}

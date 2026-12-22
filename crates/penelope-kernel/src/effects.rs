@@ -11,7 +11,7 @@ use crate::clock::SharedClock;
 use crate::error::{KernelError, Result};
 use crate::ids::EffectId;
 use penelope_store::Store;
-use penelope_store::rusqlite::{self, params};
+use penelope_store::rusqlite::{self, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -23,6 +23,7 @@ pub enum EffectState {
     Dispatching,
     Completed,
     Failed,
+    Ignored,
     Unknown,
 }
 
@@ -33,6 +34,7 @@ impl EffectState {
             EffectState::Dispatching => "dispatching",
             EffectState::Completed => "completed",
             EffectState::Failed => "failed",
+            EffectState::Ignored => "ignored",
             EffectState::Unknown => "unknown",
         }
     }
@@ -42,6 +44,7 @@ impl EffectState {
             "dispatching" => EffectState::Dispatching,
             "completed" => EffectState::Completed,
             "failed" => EffectState::Failed,
+            "ignored" => EffectState::Ignored,
             "unknown" => EffectState::Unknown,
             _ => return None,
         })
@@ -175,6 +178,7 @@ pub enum Planned {
     NeedsDecision(EffectId),
     /// Effet déjà en cours dans ce processus (double planification).
     InFlight(EffectId),
+    Ignored,
 }
 
 #[derive(Clone)]
@@ -202,7 +206,7 @@ impl EffectLedger {
                         [&key],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
-                    .ok();
+                    .optional()?;
 
                 if let Some((eid, state, result, _attempts)) = existing {
                     let state = EffectState::parse(&state).unwrap_or(EffectState::Unknown);
@@ -216,7 +220,11 @@ impl EffectLedger {
                         }
                         EffectState::Unknown => Planned::NeedsDecision(EffectId(eid)),
                         EffectState::Dispatching => Planned::InFlight(EffectId(eid)),
+                        EffectState::Ignored => Planned::Ignored,
                         EffectState::Planned | EffectState::Failed => {
+                            if let Some(other) = unresolved(tx, &spec)? {
+                                return Ok(other);
+                            }
                             tx.execute(
                                 "UPDATE effects SET state='planned', updated_at=?2 WHERE id=?1",
                                 params![eid, ts],
@@ -226,6 +234,9 @@ impl EffectLedger {
                     });
                 }
 
+                if let Some(other) = unresolved(tx, &spec)? {
+                    return Ok(other);
+                }
                 tx.execute(
                     "INSERT INTO effects(id, run_id, session_id, step_id, idem_key, kind, tool,
                         request, state, attempts, idempotent, created_at, updated_at)
@@ -295,7 +306,7 @@ impl EffectLedger {
             .transition(id, move |tx| {
                 Ok(tx.execute(
                     "UPDATE effects SET state='dispatching', attempts = attempts + 1, updated_at=?2
-                     WHERE id=?1 AND state='planned'",
+                     WHERE id=?1 AND state='planned' AND NOT EXISTS (SELECT 1 FROM effects u WHERE u.state='unknown' AND u.idempotent=0 AND u.tool IS effects.tool AND u.request=effects.request)",
                     params![id_s, ts],
                 )?)
             })
@@ -311,33 +322,44 @@ impl EffectLedger {
     /// `→ completed`, durable pour un effet non idempotent (#75) : un résultat perdu
     /// ferait reposer la question d'un effet déjà fait.
     pub async fn complete(&self, id: &EffectId, result: Value) -> Result<()> {
-        let id_s = id.0.clone();
-        let ts = self.clock.now_rfc3339();
-        self.transition(id, move |tx| {
-            tx.execute(
-                "UPDATE effects SET state='completed', result=?2, error=NULL, updated_at=?3
-                 WHERE id=?1",
-                params![id_s, canonical_json(&result), ts],
-            )?;
-            Ok(())
-        })
-        .await
+        self.close(id, Some(canonical_json(&result)), None, false)
+            .await
+            .map(|_| ())
     }
 
     pub async fn fail(&self, id: &EffectId, error: impl Into<String>) -> Result<()> {
-        let id = id.0.clone();
-        let err = error.into();
-        let ts = self.clock.now_rfc3339();
-        self.store
-            .write(move |tx| {
-                tx.execute(
-                    "UPDATE effects SET state='failed', error=?2, updated_at=?3 WHERE id=?1",
-                    params![id, err, ts],
-                )?;
-                Ok(())
-            })
-            .await?;
-        Ok(())
+        self.close(id, None, Some(error.into()), false)
+            .await
+            .map(|_| ())
+    }
+
+    /// Une erreur de transport après émission ne prouve pas l'absence d'effet.
+    pub async fn uncertain(&self, id: &EffectId, error: impl Into<String>) -> Result<bool> {
+        self.close(id, None, Some(error.into()), true).await
+    }
+
+    async fn close(
+        &self,
+        id: &EffectId,
+        result: Option<String>,
+        error: Option<String>,
+        ambiguous: bool,
+    ) -> Result<bool> {
+        let key = id.0.clone();
+        let now = self.clock.now_rfc3339();
+        self.transition(id, move |tx| {
+            let state: String = tx.query_row(
+                "UPDATE effects SET state=CASE WHEN ?2 IS NOT NULL THEN 'completed'
+                WHEN ?4 AND idempotent=0 THEN 'unknown' ELSE 'failed' END,
+                result=?2,error=?3,updated_at=?5
+                WHERE id=?1 AND (state='dispatching' OR (state='planned' AND ?2 IS NULL AND NOT ?4))
+                RETURNING state",
+                params![key, result, error, ambiguous, now],
+                |r| r.get(0),
+            )?;
+            Ok(state == "unknown")
+        })
+        .await
     }
 
     /// Au démarrage : tout `dispatching` devient `unknown`. Renvoie les effets qui
@@ -374,36 +396,27 @@ impl EffectLedger {
 
     /// Décision humaine sur un effet `unknown`.
     pub async fn resolve_unknown(&self, id: &EffectId, decision: UnknownDecision) -> Result<()> {
-        let id_s = id.0.clone();
-        let ts = self.clock.now_rfc3339();
-        match decision {
-            UnknownDecision::Retry => {
-                self.store
-                    .write(move |tx| {
-                        tx.execute(
-                            "UPDATE effects SET state='planned', updated_at=?2
-                             WHERE id=?1 AND state='unknown'",
-                            params![id_s, ts],
-                        )?;
-                        Ok(())
-                    })
-                    .await?;
-            }
-            UnknownDecision::Ignore => {
-                self.store
-                    .write(move |tx| {
-                        tx.execute(
-                            "UPDATE effects SET state='failed', error='ignoré par le propriétaire',
-                             updated_at=?2 WHERE id=?1 AND state='unknown'",
-                            params![id_s, ts],
-                        )?;
-                        Ok(())
-                    })
-                    .await?;
-            }
-            UnknownDecision::MarkCompleted(v) => {
-                self.complete(id, v).await?;
-            }
+        let id = id.clone();
+        let now = self.clock.now_rfc3339();
+        self.store
+            .write_durable(move |tx| Self::resolve_in(tx, &id, decision, &now))
+            .await?;
+        Ok(())
+    }
+
+    pub fn resolve_in(
+        tx: &rusqlite::Transaction<'_>,
+        id: &EffectId,
+        decision: UnknownDecision,
+        now: &str,
+    ) -> penelope_store::Result<()> {
+        let (state, result) = match decision {
+            UnknownDecision::Retry => ("planned", None),
+            UnknownDecision::Ignore => ("ignored", None),
+            UnknownDecision::MarkCompleted(v) => ("completed", Some(canonical_json(&v))),
+        };
+        if tx.execute("UPDATE effects SET state=?2,result=?3,error=NULL,updated_at=?4 WHERE id=?1 AND state='unknown'",params![id.as_str(),state,result,now])?!=1{
+            return Err(penelope_store::StoreError::other("effet absent ou déjà tranché"));
         }
         Ok(())
     }
@@ -450,6 +463,16 @@ pub enum UnknownDecision {
     Ignore,
     /// « Vérifier » a montré que l'effet a bien eu lieu : on enregistre son résultat.
     MarkCompleted(Value),
+}
+
+// Une nouvelle identité de tour ou de tentative ne lève pas le doute.
+fn unresolved(
+    tx: &rusqlite::Transaction<'_>,
+    spec: &EffectSpec,
+) -> penelope_store::Result<Option<Planned>> {
+    let id:Option<String>=tx.query_row("SELECT id FROM effects WHERE state='unknown' AND idempotent=0 AND tool IS ?1 AND request=?2 LIMIT 1",
+        params![spec.tool, canonical_json(&spec.request)],|r|r.get(0)).optional()?;
+    Ok(id.map(|id| Planned::NeedsDecision(EffectId(id))))
 }
 
 fn row_to_effect(r: &rusqlite::Row<'_>) -> rusqlite::Result<Effect> {
@@ -638,5 +661,45 @@ mod tests {
             Planned::Replayed(v) => assert_eq!(v, json!({"pr": 7})),
             o => panic!("{o:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_stays_uncertain_across_calls_and_restarts() {
+        let store = Store::open_memory().unwrap();
+        let l = ledger(store.clone());
+        let Planned::Fresh(id) = l.plan(spec()).await.unwrap() else {
+            panic!()
+        };
+        l.dispatching(&id).await.unwrap();
+        assert!(l.uncertain(&id, "réponse perdue").await.unwrap());
+        assert!(l.fail(&id, "tardif").await.is_err());
+        assert!(l.complete(&id, json!({})).await.is_err());
+        let l = ledger(store);
+        assert_eq!(l.recover_on_boot().await.unwrap().len(), 1);
+        assert!(
+            matches!(l.plan(spec().step("autre").attempt(2)).await.unwrap(),Planned::NeedsDecision(k) if k==id)
+        );
+        l.resolve_unknown(&id, UnknownDecision::Ignore)
+            .await
+            .unwrap();
+        assert!(
+            l.resolve_unknown(&id, UnknownDecision::Retry)
+                .await
+                .is_err()
+        );
+        assert!(matches!(l.plan(spec()).await.unwrap(), Planned::Ignored));
+    }
+    #[tokio::test]
+    async fn a_lost_read_can_be_retried() {
+        let l = ledger(Store::open_memory().unwrap());
+        let Planned::Fresh(id) = l.plan(spec().idempotent(true)).await.unwrap() else {
+            panic!()
+        };
+        l.dispatching(&id).await.unwrap();
+        assert!(!l.uncertain(&id, "lecture interrompue").await.unwrap());
+        assert!(matches!(
+            l.plan(spec().idempotent(true)).await.unwrap(),
+            Planned::Fresh(_)
+        ));
     }
 }

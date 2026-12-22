@@ -12,6 +12,27 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.130
+
+**Fiabilité du moteur et suppression des chemins de reprise concurrents.**
+
+- Une réponse perdue après émission d’une action non idempotente exige une décision,
+  y compris en autonomie. Un processus mort ne démontre rien sur ses écritures externes.
+  La décision et le changement d’état de l’effet sont validés ensemble. Le contrôle
+  d’une requête identique porte sur le nom de l’outil et le JSON canonique, toutes
+  sessions confondues. Il ne couvre ni les requêtes reformulées ni les actions déjà
+  parties en parallèle.
+- Une mission sans vérification passe en `reported`. Un workflow attend un accord
+  explicite avant de valider cette étape. La sortie indique la preuve retenue.
+  Le banc strict exige les trois histoires distinctes. La liste livrée ne transforme
+  plus un résultat partiel en succès par une transition dédiée.
+- Les commandes de workflow comparent la révision dans la transaction d’écriture.
+  Passer une étape suspendue inscrit directement la visite suivante. Une commande
+  d’outil sans orchestrateur échoue. La rétention préserve les points de reprise des
+  runs actifs. Aucun changement de schéma.
+- Tests de reprise après deux démarrages, de décision concurrente, de délai pendant
+  une commande parallèle, de révision périmée et de validation en autonomie.
+
 ### 1.0.129
 
 **Dialogue continu, reprise des étapes et apprentissage des habitudes.**

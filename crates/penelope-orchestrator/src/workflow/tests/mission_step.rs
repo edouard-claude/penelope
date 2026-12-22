@@ -75,6 +75,10 @@ async fn missions(s: &Services) -> Vec<(String, String, State)> {
 
 async fn finish(s: &Services, session: &str, state: State) {
     let mut m = mission::load(s, session).await.unwrap();
+    // Les tests du pilote simulent un verdict fourni par le vérificateur.
+    if state == State::Done {
+        m.check = Some("test -f recette".into());
+    }
     m.state = state;
     mission::save(s, &m).await.unwrap();
 }
@@ -435,4 +439,30 @@ async fn retry_only_the_failed_story_and_complete_the_list() {
     pump(&e.d).await;
     assert_eq!(state_of(s, &run).await, RunState::Done);
     assert_eq!(missions(s).await.len(), 3);
+}
+
+#[tokio::test]
+async fn an_unverified_mission_waits_for_a_real_review_even_when_autonomous() {
+    for (choice, expected) in [
+        ("Résultat vérifié", RunState::Done),
+        ("Refuser", RunState::Blocked),
+    ] {
+        let e = env().await;
+        let s = &e.d.services;
+        let run = start_one(&e).await;
+        penelope_app::autonomy::set(s, &run.id, true).await.unwrap();
+        drive(&e.d, &run.id).await.unwrap();
+        let step = run.current_step.as_deref().unwrap();
+        let visit = super::super::control::question_id(s, &run, step)
+            .await
+            .unwrap();
+        assert!(answer(&e.d, &run.id, &visit, choice, None).await.is_err());
+        let session = missions(s).await[0].0.clone();
+        finish(s, &session, State::Reported).await;
+        assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+        answer(&e.d, &run.id, &visit, choice, None).await.unwrap();
+        assert_eq!(drive(&e.d, &run.id).await.unwrap(), expected);
+        let saved = s.runs.get(&run.id).await.unwrap().unwrap();
+        assert_eq!(saved.step_outputs[step]["proof"]["owner"], choice);
+    }
 }
