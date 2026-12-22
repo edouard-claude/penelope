@@ -117,6 +117,7 @@ pub async fn decide_approval(
     approval_id: &str,
     decision: &Decision,
 ) -> anyhow::Result<Decided> {
+    let mut session_scope = None;
     if let Some(a) = s.approvals.get(approval_id).await? {
         if a.kind == penelope_hitl::ApprovalKind::EffectUnknown {
             return decide_uncertain_effect(s, &a, decision).await;
@@ -144,6 +145,9 @@ pub async fn decide_approval(
                 ),
             }
         }
+        if decision.approved && decision.window == PolicyWindow::Session {
+            session_scope = s.policies.session_scope(a.session_id.as_deref()).await?;
+        }
     }
     match s.approvals.decide(approval_id, decision).await {
         Ok(a) => {
@@ -161,7 +165,7 @@ pub async fn decide_approval(
             let window_ref = match decision.window {
                 PolicyWindow::Run => a.run_id.clone().or_else(|| a.session_id.clone()),
                 // Une session de planification : la règle vaut pour la planification (#379).
-                PolicyWindow::Session => s.policies.session_scope(a.session_id.as_deref()).await,
+                PolicyWindow::Session => session_scope,
                 _ => None,
             };
             if decision.approved && decision.window != PolicyWindow::Once && rule_allowed {

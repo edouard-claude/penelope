@@ -3436,6 +3436,14 @@ réellement le résultat attendu. Un code de sortie nul indique seulement que ce
 commande a réussi. Sans `--check`, le résultat annoncé reste `reported` et un workflow
 attend un accord explicite. Utilise `penelope mission stop` pour arrêter la mission.
 
+Si la dépense de session est illisible ou incohérente à la fin du tour, la mission
+passe en attente. Aucun nouveau tour ni contrôle externe ne part. Vérifier le
+diagnostic de la base et les coûts avec `penelope doctor` et `penelope usage`.
+Après réparation, vérifier `penelope mission status` et relancer explicitement la
+mission une seule fois. Les coûts déjà enregistrés restent imputés à la session.
+Une règle active ou un accord illisible bloque la décision concernée. Une erreur
+de lecture ne doit jamais être corrigée en élargissant les permissions.
+
 Pour travailler sur un hôte distant, utilise `--host <alias-ssh>` avec `--cwd` suivi
 du chemin absolu sur cet hôte. Installe le binaire indiqué par `runners.remote_binary`
 sur la cible. L’archive Linux x86_64 des releases sert à cet usage. Les fichiers,

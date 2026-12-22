@@ -362,46 +362,44 @@ impl BudgetLedger {
         Ok(())
     }
 
-    pub async fn spent_today(&self) -> Result<f64> {
-        let day = self.today();
-        Ok(self
+    // SQLite additionne un texte non numérique comme zéro. Le compteur de lignes
+    // invalides distingue une base incohérente d'un historique réellement vide.
+    async fn spent(&self, scope: BudgetScope, reference: String) -> Result<f64> {
+        let column = match scope {
+            BudgetScope::Daily => "day",
+            BudgetScope::Session => "session_id",
+            BudgetScope::Run => "run_id",
+        };
+        let (cost, invalid): (f64, i64) = self
             .store
             .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT COALESCE(SUM(cost_usd), 0) FROM usage WHERE day = ?1",
-                    [day],
-                    |r| r.get(0),
-                )?)
+                let sql = format!(
+                    "SELECT COALESCE(SUM(cost_usd),0),
+                COUNT(*) FILTER (WHERE typeof(cost_usd) NOT IN ('real','integer') OR cost_usd < 0)
+                FROM usage WHERE {column}=?1"
+                );
+                Ok(c.query_row(&sql, [reference], |r| Ok((r.get(0)?, r.get(1)?)))?)
             })
-            .await?)
+            .await?;
+        if invalid != 0 || !cost.is_finite() {
+            return Err(crate::error::KernelError::invalid_state(
+                "dépense incohérente",
+            ));
+        }
+        Ok(cost)
+    }
+
+    pub async fn spent_today(&self) -> Result<f64> {
+        self.spent(BudgetScope::Daily, self.today()).await
     }
 
     pub async fn spent_session(&self, session_id: &str) -> Result<f64> {
-        let sid = session_id.to_string();
-        Ok(self
-            .store
-            .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT COALESCE(SUM(cost_usd), 0) FROM usage WHERE session_id = ?1",
-                    [sid],
-                    |r| r.get(0),
-                )?)
-            })
-            .await?)
+        self.spent(BudgetScope::Session, session_id.to_owned())
+            .await
     }
 
     pub async fn spent_run(&self, run_id: &str) -> Result<f64> {
-        let rid = run_id.to_string();
-        Ok(self
-            .store
-            .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT COALESCE(SUM(cost_usd), 0) FROM usage WHERE run_id = ?1",
-                    [rid],
-                    |r| r.get(0),
-                )?)
-            })
-            .await?)
+        self.spent(BudgetScope::Run, run_id.to_owned()).await
     }
 
     /// Le dernier appel de conversation de la session (issue #17) : l'empreinte à laquelle

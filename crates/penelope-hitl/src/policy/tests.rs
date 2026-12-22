@@ -537,16 +537,16 @@ async fn a_session_grant_in_a_scheduled_session_holds_for_the_schedule() {
             .unwrap();
     }
     assert_eq!(
-        e.session_scope(Some("relevé-1")).await.as_deref(),
+        e.session_scope(Some("relevé-1")).await.unwrap().as_deref(),
         Some("schedule:sch_raid")
     );
     assert_eq!(
-        e.session_scope(Some("libre")).await.as_deref(),
+        e.session_scope(Some("libre")).await.unwrap().as_deref(),
         Some("libre")
     );
 
     // La règle est écrite pour le périmètre de la session où l'accord a été donné.
-    let scope = e.session_scope(Some("relevé-1")).await;
+    let scope = e.session_scope(Some("relevé-1")).await.unwrap();
     e.create_rule(
         RuleScope::Tool,
         Some("mcp__camofox__create_tab"),
@@ -879,4 +879,22 @@ async fn a_deny_rule_still_applies_under_a_double_confirmation() {
         .unwrap();
     assert_eq!(v.decision, PolicyDecision::Deny);
     assert!(v.rule_id.is_some());
+}
+
+#[tokio::test]
+async fn unreadable_rule_cannot_widen_permission() {
+    let e = engine();
+    e.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO policies(id,scope,tool,arg_match,decision,created_at)
+        VALUES('test','tool','example','secret-invalide','auto','2026-01-01')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let error = e.active_rules().await.unwrap_err();
+    assert!(!error.to_string().contains("secret-invalide"));
 }
