@@ -91,10 +91,13 @@ Tu peux aussi télécharger un [binaire précompilé](https://github.com/edouard
 ```bash
 cargo test -p penelope-memory --test long_term
 cargo test -p penelope-evals --test scenarios
+cargo test -p penelope-evals --test crash_process
 cargo test --workspace
 ```
 
 Le premier test simule six mois de corrections et d’oublis sur 150 recherches lexicales par projet.
 Il mesure ce que l’index retrouve. Pour juger les réponses, teste aussi le modèle que tu comptes utiliser.
+
+Sur Unix, la [suite de reprise](crates/penelope-evals/README.md) interrompt un processus par `SIGKILL` et vérifie son état après deux redémarrages.
 
 [Architecture](docs/architecture.md) · [Commandes](docs/README.md#commandes-en-ligne) · [Historique des versions](docs/progress.md) · [Issues ouvertes](https://github.com/edouard-claude/penelope/issues)
