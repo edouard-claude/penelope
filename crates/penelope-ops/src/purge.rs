@@ -282,6 +282,7 @@ fn purge_session_work(
     // d'approbation, tâches MCP, sorties de workflows. Les lignes, leurs états et
     // les clés d'idempotence restent : un rejeu est toujours reconnu.
     const RUNS: &str = "SELECT id FROM workflow_runs WHERE session_id = ?1";
+    tx.execute("DELETE FROM kv WHERE k IN (SELECT 'wf.checkpoint.' || id FROM workflow_runs WHERE session_id=?1)", [sid])?;
     let effects = tx.execute(
         &format!(
             "UPDATE effects SET request = '{{}}', result = NULL, error = NULL

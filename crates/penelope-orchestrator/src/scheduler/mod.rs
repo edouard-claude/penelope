@@ -253,6 +253,9 @@ pub async fn tick_after(
     }
     s.kv_set("scheduler.event_cursor", &to.to_string()).await?;
     cancelled_triggers(d, ports).await?;
+    if let Err(error) = crate::workflow::vigilance::check(s, &ports.messenger).await {
+        tracing::warn!(%error, "surveillance des workflows");
+    }
     quiet::flush(d, ports, batch, &mut report).await?;
     Ok(report)
 }

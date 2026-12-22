@@ -1087,6 +1087,50 @@ Il ne détecte pas les secrets. Les rôles auxiliaires, les outils et les étape
 workflow explicitement configurées gardent leurs propres fournisseurs. Retirer
 la section hybride rétablit le routage précédent.
 
+### Parler à Pénélope sur le Mac
+
+Le daemon doit tourner. Installer FFmpeg avec `ffplay`, autoriser le microphone
+pour le terminal et brancher un casque. Vérifier les périphériques avec
+`ffmpeg -f avfoundation -list_devices true -i ""`. Renseigner `voice.stt` et
+`voice.tts` avec des modèles servis sur la boucle locale numérique, port explicite,
+compatibles avec `/v1/audio/transcriptions` et `/v1/audio/speech` (WAV).
+Le serveur de chat seul ne fournit pas nécessairement ces deux routes.
+
+Lancer `penelope voice --input 0 --threshold 650` avec le numéro du micro.
+Ajouter `--session ID` pour reprendre un fil précis. Le micro écoute immédiatement,
+sans mot de réveil. Toute personne audible peut déclencher une demande. Ctrl-C
+termine l'écoute. Le seuil RMS est exprimé sur 16 bits. Le monter en cas de bruit.
+
+Après 80 ms au-dessus du seuil, la nouvelle prise coupe le tour en cours ou la
+lecture. Cela ne défait pas les actions déjà réalisées. Une pause de 500 ms termine
+la phrase. Une prise continue de 30 s est écartée. La synthèse attend la réponse
+complète. Il n'y a pas d'annulation d'écho. L'audio passe par les services locaux.
+Le texte rejoint la conversation et peut être transmis au cloud avec `balanced`.
+Utiliser `local_only` pour imposer l'inférence locale du daemon.
+
+### Surveillance et apprentissage
+
+Dans le JSON du workflow, ajouter `"watchAfterMs": 300000` dans `settings` pour
+signaler un run racine encore actif après cinq minutes. Zéro ou absence désactive
+la surveillance. Le temps de pause comptabilisé est déduit. À partir de trois
+succès de la même définition, le seuil est le plus grand du minimum configuré
+et du double de la médiane des quinze derniers succès au maximum. Le champ
+`watch` de `workflow_status` donne les mesures. Le prochain passage hors heures
+calmes réévalue le retard. L'alerte part sur le canal du run. Un échec de livraison
+permet une relance après une minute. Une coupure entre livraison et confirmation
+en base peut produire un doublon.
+
+Le pilote relit le résultat enregistré avant de choisir la transition. Il respecte
+aussi l'échéance d'une relance après redémarrage. Pour les délais d'au moins une
+seconde, la reprise a lieu au prochain passage du pilote après échéance. Un effet
+externe interrompu avant enregistrement reste soumis aux garanties de son outil.
+
+La consolidation nocturne examine les 2 000 derniers événements. Une séquence de
+deux à six consultations réussies avec au moins deux outils différents, suivie
+d'une réponse dans deux sessions de chat distinctes, peut devenir une suggestion
+dans le rapport. Trois nouvelles propositions au maximum par passe. Les noms des
+outils seuls décrivent la séquence. Aucune compétence n'est installée automatiquement.
+
 ### Inférence locale sur Mac
 
 Sur un Mac Apple Silicon, un modèle peut tourner sur la machine elle-même, servi par

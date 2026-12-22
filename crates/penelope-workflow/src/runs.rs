@@ -379,6 +379,7 @@ impl RunStore {
         self.store
             .write(move |tx| {
                 visit.ensure_active(tx)?;
+                tx.execute("DELETE FROM kv WHERE k='wf.checkpoint.'||?1", [&id])?;
                 let raw: String = tx.query_row(
                     "SELECT step_outputs FROM workflow_runs WHERE id=?1 AND current_step=?2",
                     params![id, step],

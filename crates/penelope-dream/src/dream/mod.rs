@@ -169,6 +169,11 @@ async fn run_locked(d: &Context, dry_run: bool) -> anyhow::Result<DreamOutcome> 
                     .push(format!("rattrapage des relectures : {e}")),
             }
             harvest_decisions(s).await?;
+            if let Err(error) = procedures::harvest(s).await {
+                report
+                    .warnings
+                    .push(format!("observation des procédures : {error}"));
+            }
         }
         let candidates = s.candidates.pending(None).await?;
         report.candidates_seen = candidates.len() as u32;
@@ -761,6 +766,7 @@ mod consolidate;
 mod core_budget;
 mod digest;
 mod nightly;
+mod procedures;
 mod runs;
 mod snapshot;
 

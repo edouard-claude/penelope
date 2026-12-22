@@ -12,6 +12,20 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.129
+
+**Dialogue continu, reprise des étapes et apprentissage des habitudes.**
+
+- `penelope voice` capte le micro du Mac pendant le tour et la lecture. Une reprise
+  de parole coupe le flux et le lecteur. Transcription et synthèse sur boucle locale,
+  texte confié au daemon habituel. Essai matériel au casque encore nécessaire.
+- Le pilote conserve le résultat avant transition et l'échéance des relances avec
+  leur compteur. Avancer, rediriger ou annuler efface le point de reprise en transaction.
+- `settings.watchAfterMs` active la surveillance d'un run racine. Après trois succès,
+  le seuil tient compte de la médiane des durées de la même définition.
+- La consolidation propose des procédures de lecture observées dans deux conversations
+  distinctes. Les arguments et résultats restent hors de la proposition.
+
 ### 1.0.128
 
 **Routage hybride facultatif des conversations.**

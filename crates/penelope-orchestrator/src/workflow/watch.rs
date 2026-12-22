@@ -86,6 +86,9 @@ pub async fn run_status(s: &Services, run_id: &str) -> anyhow::Result<Value> {
         .await?
         .ok_or_else(|| anyhow::anyhow!("run {run_id} introuvable"))?;
     let mut v = serde_json::to_value(&run)?;
+    if let Some(stats) = vigilance::stats(s, &run).await? {
+        v["watch"] = serde_json::to_value(stats)?;
+    }
     v["budget"] = json!(budget::budget_view(s, &run).await);
     v["progress"] = json!(foreach::position_of(s, &run).await);
     let items = foreach::items_of(s)

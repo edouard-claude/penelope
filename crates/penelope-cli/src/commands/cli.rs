@@ -65,6 +65,17 @@ pub enum Command {
         #[arg(long, default_value_t = 200)]
         lines: usize,
     },
+    /// Dialogue vocal continu au casque (macOS, ffmpeg et ffplay). Ctrl-C pour terminer.
+    Voice {
+        #[arg(long)]
+        session: Option<String>,
+        /// Index du microphone AVFoundation.
+        #[arg(long, default_value = "0")]
+        input: u16,
+        /// Seuil RMS en PCM signé 16 bits.
+        #[arg(long, default_value_t=650, value_parser=clap::value_parser!(u16).range(1..=32767))]
+        threshold: u16,
+    },
     /// Converse avec Pénélope : un message, ou une session interactive sans argument.
     Chat {
         /// Session à utiliser (par défaut : la session courante de la CLI).

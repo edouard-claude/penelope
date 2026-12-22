@@ -258,6 +258,17 @@ async fn execute_with_retry(
     cancel: &CancelToken,
 ) -> anyhow::Result<StepOutcome> {
     let s = &d.services;
+    let checkpoint = format!("wf.checkpoint.{}", run.id);
+    if let Some(raw) = s.kv_get(&checkpoint).await? {
+        let saved: Checkpoint = serde_json::from_str(&raw)?;
+        match saved {
+            Checkpoint::Result { result, output } => return Ok(done(result, output)),
+            Checkpoint::Retry { due_ms } if due_ms > s.clock.now_ms() => {
+                return Ok(StepOutcome::Waiting("relance programmée".into()));
+            }
+            Checkpoint::Retry { .. } => {}
+        }
+    }
     let attempt_key = visit_key("attempt", run, &step.id);
     let mut attempt: u32 = s
         .kv_get(&attempt_key)
@@ -284,22 +295,77 @@ async fn execute_with_retry(
                     && attempt < retry.max =>
             {
                 attempt += 1;
-                s.kv_set(&attempt_key, &attempt.to_string()).await?;
-                let backoff = retry.backoff_ms.saturating_mul(1 << (attempt - 1).min(6));
+                let backoff = retry
+                    .backoff_ms
+                    .saturating_mul(1 << (attempt - 1).min(6))
+                    .min(300_000);
+                let due_ms = s.clock.now_ms().saturating_add(backoff as i64);
+                save_checkpoint(
+                    s,
+                    run,
+                    Checkpoint::Retry { due_ms },
+                    Some((attempt_key.clone(), attempt)),
+                )
+                .await?;
+                if backoff >= 1000 {
+                    return Ok(StepOutcome::Waiting("relance programmée".into()));
+                }
                 // L'attente écoute la pause et l'annulation : jusqu'à 300 s sans rien
                 // regarder, c'était un run qu'on ne pouvait plus arrêter (issue #57).
-                let deadline = tokio::time::Instant::now()
-                    + Duration::from_millis(backoff.min(300_000) as u64);
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(backoff);
                 while tokio::time::Instant::now() < deadline {
                     if cancel.is_cancelled() {
                         return Ok(outcome);
                     }
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    tokio::time::sleep_until(
+                        deadline.min(tokio::time::Instant::now() + Duration::from_millis(200)),
+                    )
+                    .await;
                 }
+            }
+            StepOutcome::Done { result, output } if !cancel.is_cancelled() => {
+                save_checkpoint(
+                    s,
+                    run,
+                    Checkpoint::Result {
+                        result: result.clone(),
+                        output: output.clone(),
+                    },
+                    None,
+                )
+                .await?;
+                return Ok(outcome);
             }
             _ => return Ok(outcome),
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Checkpoint {
+    Retry { due_ms: i64 },
+    Result { result: StepResult, output: Value },
+}
+
+async fn save_checkpoint(
+    s: &Services,
+    run: &Run,
+    state: Checkpoint,
+    attempt: Option<(String, u32)>,
+) -> anyhow::Result<()> {
+    let key = format!("wf.checkpoint.{}", run.id);
+    let value = serde_json::to_string(&state)?;
+    let visit = run.visit();
+    s.store
+        .write(move |tx| {
+            visit.ensure_active(tx)?;
+            if let Some((key, n)) = attempt {
+                penelope_store::kv_set(tx, &key, &n.to_string())?;
+            }
+            penelope_store::kv_set(tx, &key, &value)
+        })
+        .await?;
+    Ok(())
 }
 
 /// Termine un run : état, carte, réveil du parent.

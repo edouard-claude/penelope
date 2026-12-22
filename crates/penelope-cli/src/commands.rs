@@ -133,6 +133,11 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             lines,
         } => return logs(&cli, turn.as_deref(), session.as_deref(), *lines),
         Command::Upgrade { .. } => return upgrade(&cli).await,
+        Command::Voice {
+            session,
+            input,
+            threshold,
+        } => return voice::run(&cli, session.clone(), *input, *threshold).await,
         Command::Chat { session, message } => {
             return chat(&cli, session.clone(), message.clone()).await;
         }
@@ -334,3 +339,4 @@ mod term;
 #[cfg(test)]
 mod tests;
 mod upgrade;
+mod voice;

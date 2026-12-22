@@ -68,7 +68,7 @@ impl RunStore {
                 );
                 tx.execute(&cancel, params![id, now])?;
                 let clear =
-                    format!("{TREE} DELETE FROM kv WHERE k IN (SELECT 'wf.held.'||id FROM family)");
+                    format!("{TREE} DELETE FROM kv WHERE k IN (SELECT 'wf.held.'||id FROM family UNION ALL SELECT 'wf.checkpoint.'||id FROM family)");
                 tx.execute(&clear, [id])?;
                 Ok(())
             })
@@ -110,6 +110,7 @@ impl RunStore {
                 if changed != 1 {
                     return Err(StoreError::other("visite périmée ou étape non récupérable"));
                 }
+                tx.execute("DELETE FROM kv WHERE k='wf.checkpoint.'||?1", [&run.id])?;
                 if target.is_none() {
                     prepare_retry(tx, &run)?;
                 }

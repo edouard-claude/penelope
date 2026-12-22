@@ -86,6 +86,8 @@ pub const WORKTREE_REPO: &str = "repo";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(rename = "watchAfterMs", skip_serializing_if = "Option::is_none")]
+    pub watch_after_ms: Option<u64>,
     #[serde(rename = "maxIterations")]
     pub max_iterations: u32,
     pub budget: Budget,
@@ -116,6 +118,7 @@ impl Default for Settings {
             deploy_workflow: String::new(),
             forms: Default::default(),
             autonomous: false,
+            watch_after_ms: None,
         }
     }
 }
