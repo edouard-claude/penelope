@@ -600,3 +600,69 @@ fn blind_models_get_a_mention_instead_of_images() {
         "sans catalogue, on ne retire rien"
     );
 }
+
+/// Arrêt après écriture des appels, avant leur exécution. À la reprise, aucun
+/// outil du tour annulé ne doit partir, même si le transcript a survécu.
+#[tokio::test]
+async fn cancellation_after_recording_calls_leaves_no_work_to_replay() {
+    struct StopAfterCalls<'a> {
+        inner: MemoryConversation,
+        cancel: &'a CancelToken,
+    }
+
+    #[async_trait::async_trait]
+    impl Conversation for StopAfterCalls<'_> {
+        async fn request_messages(&self) -> anyhow::Result<Vec<ChatMessage>> {
+            self.inner.request_messages().await
+        }
+        async fn record(&self, message: &ChatMessage, eager: bool) -> anyhow::Result<()> {
+            self.inner.record(message, eager).await?;
+            if !message.tool_calls.is_empty() {
+                self.cancel.cancel();
+            }
+            Ok(())
+        }
+        async fn tail(&self) -> anyhow::Result<Vec<ChatMessage>> {
+            self.inner.tail().await
+        }
+        async fn pending_anchor(&self) -> anyhow::Result<Option<String>> {
+            self.inner.pending_anchor().await
+        }
+    }
+
+    let (_dir, s, p) = setup().await;
+    let sid = session(&s).await;
+    let first = spec(&sid);
+    let conv = StopAfterCalls {
+        inner: MemoryConversation::new("Tu es Pénélope.", "lis"),
+        cancel: &first.cancel,
+    };
+    p.push(Scripted::ToolCalls(
+        String::new(),
+        vec![call("c1", "fs_read", json!({"path":"a.rs"}))],
+    ));
+    p.reply("repris");
+    let agent = AgentLoop::new(s, p);
+    let e = exec(false);
+    let out = agent
+        .run_conversation(&first, &conv, &e, &NullSink)
+        .await
+        .unwrap();
+    assert_eq!(out, TurnOutcome::Cancelled);
+    let messages = conv.inner.messages();
+    assert!(pending_calls(&messages).is_empty());
+    let last = messages.last().unwrap();
+    assert_eq!(last.tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(last.text(), NOT_RUN_STOPPED);
+
+    conv.inner
+        .record(&ChatMessage::user("reprends"), false)
+        .await
+        .unwrap();
+    let resumed = agent
+        .run_conversation(&spec(&sid), &conv.inner, &e, &NullSink)
+        .await
+        .unwrap();
+    assert!(matches!(resumed, TurnOutcome::Answered { text, .. } if text == "repris"));
+    assert_eq!(e.calls.load(Ordering::SeqCst), 0);
+}

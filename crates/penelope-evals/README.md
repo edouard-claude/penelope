@@ -12,6 +12,14 @@ cargo test -p penelope-evals --test resilience --test crash_process
 PENELOPE_CRASH_POINT=8 cargo test -p penelope-evals --test crash_process kill_at_commit_boundaries -- --nocapture
 ```
 
+L’annulation entre l’écriture des appels d’outils et leur exécution se teste dans
+la boucle elle-même. Le transcript déclenche l’arrêt à l’écriture, sans minuterie.
+Le tour suivant doit retrouver les appels clos et ne rien exécuter.
+
+```sh
+cargo test -p penelope-agent cancellation_after_recording_calls
+```
+
 | Point | Dernière opération avant l’arrêt |
 |---|---|
 | 0, 1, 2 | Mise en file, bail, réponse du fournisseur |
