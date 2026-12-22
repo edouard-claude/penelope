@@ -390,9 +390,7 @@ async fn summarise(
 ) -> Result<Summary, String> {
     let s = &d.services;
     let cfg = s.config.config();
-    let model = cfg
-        .role_model("memory_review")
-        .ok_or_else(|| "aucun modèle pour le rôle `memory_review`".to_string())?;
+    let model = cfg.memory_model("memory_review", None)?;
     let provider = d.provider_for(&model).await?;
     let info = s.catalog.get(&model);
     let effort = info.as_ref().and_then(|i| i.lightest_effort());

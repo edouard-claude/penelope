@@ -372,8 +372,8 @@ pub async fn ingest(
     }
 
     let model = cfg
-        .role_model("memory_review")
-        .ok_or_else(|| anyhow::anyhow!("aucun modèle pour le rôle `memory_review`"))?;
+        .memory_model("memory_review", None)
+        .map_err(anyhow::Error::msg)?;
     let model = penelope_app::codex_scope::background(s, &model, "relecture d'épisode").await;
     let provider = providers
         .provider_for(&model)

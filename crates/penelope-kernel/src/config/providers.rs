@@ -482,6 +482,26 @@ fn local_ms() -> u64 {
 }
 
 impl Config {
+    /// La consolidation ne reprend jamais le repli distant d'un tour interactif.
+    pub fn memory_model(
+        &self,
+        role: &str,
+        alias: Option<&str>,
+    ) -> std::result::Result<String, String> {
+        if let Some(h) = &self.models.routing.hybrid {
+            if !self.loopback_model(&h.local) {
+                return Err("mémoire hybride : serveur local absent ou hors boucle locale".into());
+            }
+            return Ok(h.local.clone());
+        }
+        let label = alias
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.role_alias(role));
+        self.alias_model(&label)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("aucun modèle pour {label}, rôle {role}"))
+    }
+
     pub fn local_only(&self) -> bool {
         self.models
             .routing
@@ -508,4 +528,33 @@ pub fn loopback_url(url: &str) -> bool {
     authority
         .parse::<std::net::SocketAddr>()
         .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+}
+
+#[test]
+fn memory_stays_local_even_with_an_override() {
+    let mut cfg = Config::sample(42);
+    assert_eq!(
+        cfg.memory_model("dream", None).ok(),
+        cfg.role_model("dream")
+    );
+    cfg.providers.local.enabled = true;
+    for mode in [HybridMode::Balanced, HybridMode::LocalOnly] {
+        cfg.models.routing.hybrid = Some(HybridRouting {
+            mode,
+            local: "local:assistant".into(),
+            cloud: "openrouter:vendor/think".into(),
+            local_chars: 30,
+            local_ms: 1000,
+            max_usd_per_million: 3.0,
+        });
+        cfg.providers.local.base_url = "http://127.0.0.1:8080/v1".into();
+        for role in ["dream", "memory_review"] {
+            assert_eq!(
+                cfg.memory_model(role, Some("main")).unwrap(),
+                "local:assistant"
+            );
+        }
+        cfg.providers.local.base_url = "https://example.org:443/v1".into();
+        assert!(cfg.memory_model("dream", Some("main")).is_err());
+    }
 }

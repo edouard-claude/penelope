@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.136
+
+**Garder la consolidation sur la boucle locale en mode hybride.**
+
+Les modes balanced et local_only réservent les rôles dream et memory_review au modèle local, y compris les propositions de documents et le découpage. Le repli de raisonnement est désactivé pour ce travail. Hors hybride les rôles existants restent configurables. Les conversations et les embeddings gardent leur propre routage.
+
 ### 1.0.135
 
 **Retirer les propositions de procédure après un échec.**
