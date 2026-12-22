@@ -10,7 +10,7 @@ use std::sync::Mutex;
 pub const CALLS_EXHAUSTED: &str = "le tour n'a pas convergé";
 
 /// Issue d'un tour.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TurnOutcome {
     /// Réponse finale produite.
     Answered {

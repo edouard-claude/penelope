@@ -180,6 +180,9 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     };
 
     let beat = StopBeat(beat);
+    let generation = penelope_app::mission::load(&daemon.services, &turn.session_id)
+        .await
+        .map(|m| m.generation);
     // Une panique pendant le tour ne tue ni le runner ni le verrou de session : le tour
     // échoue, le propriétaire le sait, le bail est rendu (#84).
     penelope_app::tasks::install_panic_hook();
@@ -213,21 +216,21 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
         .flatten()
         .map(|payload| Origin::from_payload(&payload))
         .unwrap_or_else(|| Origin::from_payload(&turn.payload));
-    let stored = match &outcome {
-        TurnOutcome::Failed { error } => daemon.services.turns.fail(&turn, error).await,
-        TurnOutcome::Cancelled => daemon.services.turns.cancel_leased(&turn).await,
-        _ => daemon.services.turns.complete(&turn).await,
-    };
+    let mission = generation.is_some();
+    let stored =
+        penelope_app::mission::continuation::close(&daemon.services, &turn, &outcome, generation)
+            .await;
     let lost = lost.load(std::sync::atomic::Ordering::SeqCst)
-        || matches!(&stored, Err(e) if e.is_lease_lost());
-    if let Err(e) = stored {
-        tracing::error!(turn = %turn.id, error = %e, "fin de tour non enregistrée");
-    }
-    if lost {
-        // Le successeur livrera. Les attentes locales sont réveillées pour ne pas rester
-        // pendues, mais aucun message ne part.
+        || matches!(&stored,Err(e) if e.is_lease_lost());
+    if lost || stored.is_err() {
+        tracing::error!(turn=%turn.id, "clôture du tour refusée");
         let outcome = TurnOutcome::Failed {
-            error: "lease perdu : tour repris par un autre runner".into(),
+            error: if lost {
+                "lease perdu : tour repris par un autre runner"
+            } else {
+                "clôture du tour non enregistrée"
+            }
+            .into(),
         };
         daemon
             .bus
@@ -284,14 +287,16 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     daemon
         .bus
         .finish(turn.id.as_str(), &turn.session_id, &origin, outcome.clone());
-    // La suite d'une mission, dans ce runner : le tour suivant de la session ne pourrait
-    // pas partir avant, vérification comprise.
-    let ports = penelope_conversation::compaction::MissionPorts {
-        context: crate::compaction::context_of(&daemon.core),
-        intake: daemon.core.clone(),
-        messenger: daemon.slots.messenger(),
-    };
-    penelope_app::mission::after_turn(&daemon.services, &ports, &turn.session_id, &outcome).await;
+    if mission
+        && let Err(error) = penelope_app::mission::continuation::drive(
+            &daemon.services,
+            &crate::compaction::mission_ports(daemon),
+            &turn.session_id,
+        )
+        .await
+    {
+        tracing::error!(%error,"suite de mission à reprendre au démarrage");
+    }
     outcome
 }
 

@@ -42,6 +42,13 @@ pub enum TurnKind {
     Nudge,
 }
 
+/// Seules ces trois issues clôturent une entrée de file.
+pub enum Closure {
+    Done,
+    Failed(String),
+    Cancelled,
+}
+
 impl TurnKind {
     /// Personne n'attend la réponse devant son écran : une planification, la relance
     /// d'une tâche de fond. Une reprise (`Resume`) répond à un accord du propriétaire.
@@ -234,6 +241,22 @@ impl TurnQueue {
         self.enqueue_in(tx, session, TurnKind::Nudge, payload, Some(key), priority)
     }
 
+    /// Publie un message validé dans la transaction de son producteur.
+    pub fn message_in(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        session: &str,
+        text: &str,
+        origin: Value,
+        dedup: String,
+    ) -> penelope_store::Result<Option<TurnId>> {
+        let payload = serde_json::json!({"text": text, "origin": origin});
+        if is_empty_message(&payload) {
+            return Err(penelope_store::StoreError::Other("message vide".into()));
+        }
+        self.enqueue_in(tx, session, TurnKind::Message, payload, Some(dedup), 0)
+    }
+
     fn enqueue_in(
         &self,
         tx: &penelope_store::rusqlite::Transaction<'_>,
@@ -270,7 +293,6 @@ impl TurnQueue {
     /// couloir ne tourne, quelle que soit sa session.
     pub async fn claim(&self, holder: &str) -> Result<Option<Turn>> {
         let holder = holder.to_string();
-        let mine = holder.clone();
         let now_ms = self.clock.now_ms();
         let now = self.clock.now_rfc3339();
         let expires = ms_to_rfc3339(now_ms + self.lease_ttl_ms);
@@ -322,6 +344,7 @@ impl TurnQueue {
                         "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
                          FROM turn_queue q
                          WHERE q.state = 'pending'
+                           AND NOT EXISTS (SELECT 1 FROM kv WHERE k='turn.followup.' || q.session_id)
                            AND NOT EXISTS (SELECT 1 FROM leases l
                                            WHERE l.resource = 'session:' || q.session_id)
                            AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
@@ -396,6 +419,9 @@ impl TurnQueue {
                      WHERE id=?1",
                     params![id, now],
                 )?;
+                // Le nom du runner est réutilisé au redémarrage. Le jeton identifie
+                // une seule acquisition, y compris si le même runner reprend le même tour.
+                let holder=format!("{holder}:{id}:{}",attempts+1);
                 for resource in [format!("turn:{id}"), format!("session:{session_id}")] {
                     tx.execute(
                         "INSERT OR REPLACE INTO leases(resource, holder, acquired_at, expires_at,
@@ -411,7 +437,7 @@ impl TurnQueue {
                     payload: payload_value,
                     attempts: attempts + 1,
                     enqueued_at,
-                    holder: mine,
+                    holder,
                     merged_messages,
                 }))
             })
@@ -575,15 +601,17 @@ impl TurnQueue {
     }
 
     pub async fn complete(&self, turn: &Turn) -> Result<()> {
-        self.finish(turn, "done", None).await
+        self.finish_linked(turn, Closure::Done, |_| Ok(())).await
     }
 
     pub async fn cancel_leased(&self, turn: &Turn) -> Result<()> {
-        self.finish(turn, "cancelled", None).await
+        self.finish_linked(turn, Closure::Cancelled, |_| Ok(()))
+            .await
     }
 
     pub async fn fail(&self, turn: &Turn, error: &str) -> Result<()> {
-        self.finish(turn, "failed", Some(error.to_string())).await
+        self.finish_linked(turn, Closure::Failed(error.to_string()), |_| Ok(()))
+            .await
     }
 
     /// Annule les tours en attente d'une session (fermée ou détachée de son chat). Renvoie
@@ -648,34 +676,45 @@ impl TurnQueue {
 
     /// Clôt un tour. N'écrit que si le lease est encore au holder : un runner évincé
     /// repart en [`KernelError::LeaseLost`] sans toucher au tour de son successeur (#43).
-    async fn finish(&self, turn: &Turn, state: &str, error: Option<String>) -> Result<()> {
-        let (id, sid, holder, now, state) = (
+    /// La clôture et la suite métier partagent le contrôle de bail et le commit.
+    pub async fn finish_linked<F>(&self, turn: &Turn, closure: Closure, link: F) -> Result<()>
+    where
+        F: FnOnce(&penelope_store::rusqlite::Transaction<'_>) -> penelope_store::Result<()>
+            + Send
+            + 'static,
+    {
+        let (state, error) = match closure {
+            Closure::Done => ("done", None),
+            Closure::Failed(error) => ("failed", Some(error)),
+            Closure::Cancelled => ("cancelled", None),
+        };
+        let (id, sid, holder, now) = (
             turn.id.0.clone(),
             turn.session_id.clone(),
             turn.holder.clone(),
             self.clock.now_rfc3339(),
-            state.to_string(),
         );
         let held = self
             .store
             .write(move |tx| {
                 let (turn_res, session_res) = (format!("turn:{id}"), format!("session:{sid}"));
-                let owner: Option<String> = tx
-                    .query_row(
-                        "SELECT holder FROM leases WHERE resource=?1",
-                        [&turn_res],
-                        |r| r.get(0),
-                    )
-                    .ok();
-                if matches!(&owner, Some(o) if o != &holder) {
+                let held: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM leases WHERE resource=?1 AND holder=?2)",
+                    params![turn_res, holder],
+                    |r| r.get(0),
+                )?;
+                if !held {
                     return Ok(false);
                 }
-                // `state='leased'` : un tour annulé entre-temps garde son état.
-                tx.execute(
+                if tx.execute(
                     "UPDATE turn_queue SET state=?2, finished_at=?3, last_error=?4
                      WHERE id=?1 AND state='leased'",
                     params![id, state, now, error],
-                )?;
+                )? != 1
+                {
+                    return Ok(false);
+                }
+                link(tx)?;
                 if state == "cancelled" {
                     tx.execute(
                         "UPDATE turn_queue SET state='cancelled', finished_at=?2
@@ -689,9 +728,9 @@ impl TurnQueue {
                 )?;
                 Ok(true)
             })
-            .await?;
+            .await;
         self.forget(&turn.holder, turn.id.as_str());
-        if !held {
+        if !held? {
             return Err(KernelError::LeaseLost(format!(
                 "tour {} : clôture refusée, le lease est à un autre runner",
                 turn.id

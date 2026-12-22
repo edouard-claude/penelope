@@ -52,7 +52,7 @@ struct Ports {
 
 #[async_trait::async_trait]
 impl MissionPorts for Ports {
-    async fn enqueue(&self, _session_id: &str, text: &str, _origin: &Origin, dedup: String) {
+    fn queued(&self, text: &str, dedup: String) {
         self.queued.lock().unwrap().push((dedup, text.to_string()));
     }
     async fn compact(&self, _session_id: &str) {
@@ -75,7 +75,7 @@ async fn an_exhausted_turn_continues_the_mission_with_its_brief() {
     after_turn(&s, &ports, "s1", &exhausted()).await;
     let queued = ports.queued.lock().unwrap().clone();
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].0, "mission:s1:1");
+    assert!(queued[0].0.starts_with("mission:s1:1:"));
     // L'objectif revient en tête de chaque relance : il survit à la compaction.
     assert!(queued[0].1.contains("ajouter la commande rapport"));
     assert!(queued[0].1.contains("plafond d'appels"));
@@ -460,6 +460,9 @@ async fn a_stop_during_the_check_wins_and_kills_it() {
         while !noted.exists() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+        // Un second consommateur voit la vérification réservée et rend la main.
+        continuation::drive(&s, &ports, "s1").await.unwrap();
+        assert_eq!(load(&s, "s1").await.unwrap().turns, 0);
         assert_eq!(stop(&s, "s1").await.unwrap().state, State::Stopped);
     })
     .await;
@@ -717,4 +720,131 @@ async fn audit_marker_in_negative_sentence() {
     )
     .await;
     assert_ne!(load(&s, "s1").await.unwrap().state, State::Done);
+}
+
+#[tokio::test]
+async fn one_receipt_survives_rollback_and_two_consumers() {
+    let (_dir, s) = services().await;
+    let m = started(&s, None).await;
+    turning(&s).await;
+    s.turns.recover_on_boot().await.unwrap();
+    let t = s.turns.claim("nouveau").await.unwrap().unwrap();
+    let ports = Ports::default();
+    continuation::close(&s, &t, &exhausted(), Some(m.generation.clone()))
+        .await
+        .unwrap();
+    assert!(
+        continuation::close(&s, &t, &exhausted(), Some(m.generation))
+            .await
+            .is_err()
+    );
+    s.store.write(|tx|{
+        tx.execute_batch("CREATE TRIGGER refuse_next BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'test'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(continuation::drive(&s, &ports, "s1").await.is_err());
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 0);
+    s.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER refuse_next")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        continuation::drive(&s, &ports, "s1"),
+        continuation::drive(&s, &ports, "s1")
+    );
+    a.unwrap();
+    b.unwrap();
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 1);
+    assert_eq!(ports.queued.lock().unwrap().len(), 1);
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn unreadable_approvals_do_not_turn_a_mission_into_a_legacy_gap() {
+    let (_dir, s) = services().await;
+    started(&s, None).await;
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE approval_requests RENAME TO unavailable")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(continuation::recover(&s, &Ports::default()).await.is_err());
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Running);
+}
+
+#[tokio::test]
+async fn a_duplicate_followup_keeps_the_receipt_without_advancing() {
+    let (_dir, s) = services().await;
+    let m = started(&s, None).await;
+    turning(&s).await;
+    s.turns.recover_on_boot().await.unwrap();
+    let t = s.turns.claim("runner").await.unwrap().unwrap();
+    let dedup = format!("mission:s1:1:{}:{}", m.generation, t.id);
+    continuation::close(&s, &t, &exhausted(), Some(m.generation))
+        .await
+        .unwrap();
+    s.turns
+        .enqueue(
+            "s1",
+            penelope_kernel::turn::TurnKind::Message,
+            serde_json::json!({"text":"déjà en file"}),
+            Some(dedup),
+            0,
+        )
+        .await
+        .unwrap();
+    let ports = Ports::default();
+    let err = continuation::drive(&s, &ports, "s1").await.unwrap_err();
+    assert!(err.to_string().contains("suite déjà en file"), "{err}");
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 0);
+    assert!(s.kv_get("turn.followup.s1").await.unwrap().is_some());
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
+    assert!(ports.queued.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_approval_receipt_cannot_block_the_owners_reply() {
+    let (_dir, s) = services().await;
+    started(&s, None).await;
+    let ports = Ports::default();
+    // Simule un reçu incohérent sur disque. La clôture normale ne le crée jamais.
+    after_turn(
+        &s,
+        &ports,
+        "s1",
+        &TurnOutcome::AwaitingApproval {
+            approval_id: "a1".into(),
+        },
+    )
+    .await;
+    assert_eq!(load(&s, "s1").await.unwrap().turns, 0);
+    assert!(ports.queued.lock().unwrap().is_empty());
+    assert!(s.kv_get("turn.followup.s1").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_stale_stop_cannot_park_or_replace_a_new_mission() {
+    let (_dir, s) = services().await;
+    started(&s, None).await;
+    let mut stale = stop(&s, "s1").await.unwrap();
+    assert_eq!(decide(&s, &mut stale, &exhausted()).await, Next::Ignore);
+    let replacement = started(&s, None).await;
+    assert_ne!(stale.generation, replacement.generation);
+    assert!(!advance(&s, &mut stale).await.unwrap());
+    assert!(
+        hold::park(&s, "s1", Some("ancienne suite".into()))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let live = load(&s, "s1").await.unwrap();
+    assert_eq!(live.generation, replacement.generation);
+    assert_eq!(live.state, State::Running);
+    assert!(live.hold.is_none());
 }

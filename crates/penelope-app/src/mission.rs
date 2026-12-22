@@ -19,8 +19,8 @@
 //! qu'enchaîner les tours sans « Continuer », avec l'autonomie d'un run (aucune carte), son
 //! propre budget à la place de celui de la session, et une fin vérifiable.
 //!
-//! L'état vit dans `kv` (`mission.<session>`) : il survit au redémarrage, et le tour
-//! suivant est déjà dans la file quand le daemon tombe.
+//! L'état vit dans `kv` (`mission.<session>`) : il survit au redémarrage, la clôture réserve la suite.
+//! Le prochain tour et le compteur sont ensuite publiés ensemble.
 
 use crate::bus::Origin;
 use crate::outcome::{CALLS_EXHAUSTED, TurnOutcome};
@@ -105,6 +105,9 @@ pub struct Request {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mission {
+    /// Identité indépendante de l’horloge. Les anciennes missions gardent la génération vide.
+    #[serde(default)]
+    pub generation: String,
     pub session_id: String,
     pub goal: String,
     pub check: Option<String>,
@@ -212,7 +215,7 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
         .write(move |tx| {
             let Some(stored) = penelope_store::kv_get(tx, &k)?
                 .and_then(|raw| serde_json::from_str::<Mission>(&raw).ok())
-                .filter(|m| m.live() && m.started_ms == next.started_ms)
+                .filter(|m| m.live() && m.generation == next.generation)
             else {
                 return Ok(None);
             };
@@ -324,6 +327,7 @@ pub async fn start(
     let now = s.clock.now_ms();
     let hours = req.hours.filter(|h| *h > 0.0).unwrap_or(DEFAULT_HOURS);
     let m = Mission {
+        generation: penelope_kernel::ids::Ulid::new().to_string(),
         session_id: session_id.to_string(),
         goal,
         check: req.check.filter(|c| !c.trim().is_empty()),
@@ -807,8 +811,13 @@ pub async fn rpc(
     use penelope_kernel::api::method as m;
     use serde_json::json;
     let view = |mission: &Mission, spent: f64| {
+        // Le jeton de génération appartient à la persistance, pas au contrat RPC.
+        let mut public = json!(mission);
+        if let Some(fields) = public.as_object_mut() {
+            fields.remove("generation");
+        }
         json!({
-            "session": sid, "mission": mission, "spent_usd": spent,
+            "session": sid, "mission": public, "spent_usd": spent,
             "text": mission.summary(spent, s.clock.now_ms()),
         })
     };
@@ -822,7 +831,12 @@ pub async fn rpc(
                 .unwrap_or(Origin::Cli);
             let (mission, text) = start(s, sid, req, &origin).await?;
             intake
-                .enqueue_message(sid, &text, &origin, Some(format!("mission:{sid}:0")))
+                .enqueue_message(
+                    sid,
+                    &text,
+                    &origin,
+                    Some(format!("mission:{sid}:0:{}", mission.generation)),
+                )
                 .await?;
             Ok(view(&mission, s.budget.spent_session(sid).await?))
         }
@@ -847,82 +861,16 @@ pub async fn rpc(
 /// Ce dont la mission a besoin du daemon après un tour.
 #[async_trait::async_trait]
 pub trait MissionPorts: Send + Sync {
-    /// Met le tour suivant en file.
-    async fn enqueue(&self, session_id: &str, text: &str, origin: &Origin, dedup: String);
+    /// Réveille les lecteurs après le commit.
+    fn queued(&self, text: &str, dedup: String);
     /// Compacte la session si son transcript le demande, avant le tour suivant (#365).
     async fn compact(&self, session_id: &str);
     /// Prévient le propriétaire sur le canal de la mission.
     async fn notify(&self, origin: &Origin, text: &str);
 }
 
-/// Un tour de mission vient de finir : relancer, ou clore et prévenir.
-pub async fn after_turn(
-    s: &Services,
-    ports: &dyn MissionPorts,
-    session_id: &str,
-    outcome: &TurnOutcome,
-) {
-    let Some(mut m) = load(s, session_id).await else {
-        return;
-    };
-    match decide(s, &mut m, outcome).await {
-        Next::Ignore => {}
-        Next::Continue(text) => {
-            m.note = text
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .trim_start_matches("[mission] ")
-                .to_string();
-            // Arrêtée ou bloquée pendant la vérification : rien n'est écrit ni relancé.
-            match advance(s, &mut m).await {
-                Ok(true) => {}
-                Ok(false) => return,
-                Err(e) => {
-                    tracing::error!(error = %e, session = session_id, "mission non enregistrée");
-                    return;
-                }
-            }
-            ports.compact(session_id).await;
-            // Son run s'est arrêté d'avancer pendant ce tour (#456) : elle se range ici, sa
-            // consigne gardée pour la reprise.
-            match hold::park(s, session_id, Some(text.clone())).await {
-                Ok(Some(asked)) => {
-                    let wait = format!(
-                        "⏸️ Mission en attente ({}) après {} tours : elle repart à la reprise \
-                         de son run.",
-                        asked.why, m.turns
-                    );
-                    return ports.notify(&m.origin(), &wait).await;
-                }
-                Ok(None) => {}
-                Err(e) => tracing::error!(error = %e, session = session_id, "mission non rangée"),
-            }
-            // Un état relu après la compaction : un `mission stop` pendant ce temps gagne.
-            if !is_running(s, session_id).await {
-                return;
-            }
-            let dedup = format!("mission:{session_id}:{}", m.turns);
-            let text = with_relay(s, &m, text);
-            ports.enqueue(session_id, &text, &m.origin(), dedup).await;
-        }
-        Next::Finish(state, report) => {
-            m.state = state;
-            m.note = report.clone();
-            match advance(s, &mut m).await {
-                Ok(true) => {}
-                // L'arrêt du propriétaire a déjà clos la mission et prévenu : son état
-                // reste, même si la vérification rend son verdict au même instant.
-                Ok(false) => return,
-                Err(e) => {
-                    tracing::error!(error = %e, session = session_id, "mission non enregistrée");
-                }
-            }
-            finished(s, &m).await;
-            ports.notify(&m.origin(), &report).await;
-        }
-    }
-}
+#[cfg(test)]
+use continuation::after_turn;
 
 /// Le plafond d'appels d'un tour de mission arrêté ne se livre pas : la mission relance.
 pub async fn absorbs(s: &Services, session_id: &str, outcome: &TurnOutcome) -> bool {
@@ -970,6 +918,7 @@ async fn event(s: &Services, m: &Mission, kind: &str) {
 }
 
 pub mod check;
+pub mod continuation;
 pub mod hold;
 pub mod relay;
 pub mod worktree;

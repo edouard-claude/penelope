@@ -526,3 +526,147 @@ async fn the_configuration_survives_a_restart() {
         "un démarrage repart à la génération 1"
     );
 }
+
+async fn running_mission(s: &Arc<Services>) -> String {
+    let sid = a_session(s).await;
+    penelope_app::mission::start(
+        s,
+        &sid,
+        penelope_app::mission::Request {
+            goal: "calculer un total".into(),
+            ..Default::default()
+        },
+        &penelope_app::bus::Origin::Cli,
+    )
+    .await
+    .unwrap();
+    s.turns
+        .enqueue(
+            &sid,
+            TurnKind::Message,
+            json!({"text":"calculer un total"}),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    sid
+}
+
+#[tokio::test]
+async fn mission_legacy_gap_waits_instead_of_running_without_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let sid = {
+        let s = boot(dir.path()).await;
+        let sid = running_mission(&s).await;
+        let turn = s.turns.claim("old").await.unwrap().unwrap();
+        // État 1.0.139 après clôture, sans génération ni décision persistée.
+        let key = penelope_app::mission::key(&sid);
+        let mut raw: serde_json::Value =
+            serde_json::from_str(&s.kv_get(&key).await.unwrap().unwrap()).unwrap();
+        raw.as_object_mut().unwrap().remove("generation");
+        s.kv_set(&key, &raw.to_string()).await.unwrap();
+        s.turns.complete(&turn).await.unwrap();
+        sid
+    };
+    for _ in 0..2 {
+        let s = boot(dir.path()).await;
+        Daemon::from_services(s.clone()).recover().await.unwrap();
+        let m = penelope_app::mission::load(&s, &sid).await.unwrap();
+        assert_eq!(m.state, penelope_app::mission::State::Waiting);
+        assert!(!m.note.is_empty());
+        assert_eq!(s.turns.queued_for(&sid).await.unwrap(), 0);
+    }
+}
+
+#[tokio::test]
+async fn mission_failed_close_cannot_advance() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = boot(dir.path()).await;
+    let sid = running_mission(&s).await;
+    let d = Arc::new(Daemon::from_services(s.clone()));
+    let p = Arc::new(penelope_llm::mock::MockProvider::new());
+    p.reply(r#"{"complexity":"low"}"#);
+    p.reply("Je poursuis.");
+    d.set_provider_override(p);
+    let turn = s.turns.claim("runner").await.unwrap().unwrap();
+    s.store
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER refuse_close BEFORE UPDATE OF state ON turn_queue
+          WHEN NEW.state IN ('done','failed') BEGIN SELECT RAISE(ABORT,'test fermeture'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let out = penelope_daemon::runner::process(&d, turn, std::time::Duration::from_secs(5)).await;
+    assert_eq!(
+        penelope_app::mission::load(&s, &sid).await.unwrap().turns,
+        0
+    );
+    assert!(matches!(
+        out,
+        penelope_app::outcome::TurnOutcome::Failed { .. }
+    ));
+}
+
+/// Le tour est clos mais SQLite refuse la suite. Le redémarrage doit publier
+/// exactement une relance sans rejouer la réponse du modèle.
+#[tokio::test]
+async fn mission_failed_followup_retries_only_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let sid = {
+        let s = boot(dir.path()).await;
+        let sid = running_mission(&s).await;
+        let d = Arc::new(Daemon::from_services(s.clone()));
+        let p = Arc::new(penelope_llm::mock::MockProvider::new());
+        p.reply(r#"{"complexity":"low"}"#);
+        p.reply("Je poursuis.");
+        d.set_provider_override(p);
+        let turn = s.turns.claim("runner").await.unwrap().unwrap();
+        s.store
+            .write(|tx| {
+                tx.execute_batch(
+                    "CREATE TEMP TRIGGER refuse_next BEFORE INSERT ON turn_queue
+                BEGIN SELECT RAISE(ABORT,'test publication'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let out =
+            penelope_daemon::runner::process(&d, turn, std::time::Duration::from_secs(5)).await;
+        assert!(
+            matches!(out, penelope_app::outcome::TurnOutcome::Answered { .. }),
+            "{out:?}"
+        );
+        assert_eq!(s.turns.queued_for(&sid).await.unwrap(), 0);
+        assert_eq!(
+            penelope_app::mission::load(&s, &sid).await.unwrap().turns,
+            0
+        );
+        assert!(
+            s.kv_get(&format!("turn.followup.{sid}"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        sid
+    };
+    for _ in 0..2 {
+        let s = boot(dir.path()).await;
+        Daemon::from_services(s.clone()).recover().await.unwrap();
+        assert_eq!(
+            penelope_app::mission::load(&s, &sid).await.unwrap().turns,
+            1
+        );
+        assert_eq!(s.turns.queued_for(&sid).await.unwrap(), 1);
+        assert!(
+            s.kv_get(&format!("turn.followup.{sid}"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}

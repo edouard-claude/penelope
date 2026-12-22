@@ -15,5 +15,12 @@ pub fn context_of(d: &crate::runtime::Core) -> Context {
     }
 }
 
+pub fn mission_ports(d: &crate::runtime::Core) -> penelope_conversation::compaction::MissionPorts {
+    penelope_conversation::compaction::MissionPorts {
+        context: context_of(d),
+        messenger: d.slots.messenger(),
+    }
+}
+
 #[cfg(test)]
 mod tests;

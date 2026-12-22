@@ -274,6 +274,8 @@ impl Daemon {
                 .unwrap_or_default()
         };
 
+        penelope_app::mission::continuation::recover(s, &crate::compaction::mission_ports(self))
+            .await?;
         let report = RecoveryReport {
             turns_requeued: turns as u64,
             effects_unknown: unknown_effects.len() as u64,
