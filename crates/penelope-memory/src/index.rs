@@ -13,6 +13,7 @@ use penelope_store::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod forget;
 mod freshness;
 mod search;
 mod signals;
@@ -380,6 +381,9 @@ impl MemoryIndex {
         let p = prov.clone();
         self.store
             .write(move |tx| {
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM kv WHERE k='memory.forgotten.' || ?1)", [&row.uid], |r| r.get::<_,bool>(0))? {
+                    return Ok(());
+                }
                 if let Some(old) = previous {
                     if old.is_empty() || old == row.uid || tx.execute(
                         "UPDATE mem_entries SET statut='retiree', retired_at=?2 WHERE uid=?1 AND statut != 'retiree'
@@ -723,39 +727,6 @@ impl MemoryIndex {
                 tx.execute("DELETE FROM mem_fts", [])?;
                 tx.execute("DELETE FROM mem_links", [])?;
                 Ok(())
-            })
-            .await
-    }
-
-    /// Retire toutes les entrées dérivées d'une session (`/forget`, §6.5).
-    pub async fn forget_session(&self, session_id: &str) -> penelope_store::Result<Vec<String>> {
-        let sid = session_id.to_string();
-        let now = self.clock.now_rfc3339();
-        self.store
-            .write(move |tx| {
-                let uids: Vec<String> = {
-                    let mut st =
-                        tx.prepare("SELECT uid FROM mem_provenance WHERE session_id = ?1")?;
-                    let rows = st.query_map([&sid], |r| r.get::<_, String>(0))?;
-                    let mut v = Vec::new();
-                    for r in rows {
-                        v.push(r?);
-                    }
-                    v
-                };
-                for uid in &uids {
-                    tx.execute(
-                        "UPDATE mem_entries SET statut='retiree', retired_at=?2 WHERE uid=?1",
-                        params![uid, now],
-                    )?;
-                    tx.execute("DELETE FROM mem_fts WHERE uid = ?1", [uid])?;
-                }
-                tx.execute(
-                    "UPDATE mem_candidates SET state='rejected',
-                     reject_reason='session oubliée' WHERE session_id = ?1",
-                    [&sid],
-                )?;
-                Ok(uids)
             })
             .await
     }

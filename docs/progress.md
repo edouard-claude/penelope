@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.134
+
+**Empêcher la réapparition des souvenirs explicitement oubliés.**
+
+L’oubli par identifiant ou session invalide les instantanés et conserve un marqueur SQLite sans texte. Les autres retraits restent réversibles. Une panne de lecture des exclusions suspend la fabrication du contexte. Aucun effacement des archives ni détection des paraphrases.
+
 ### 1.0.133
 
 **Unifier les corrections de souvenirs et conserver leur filiation.**

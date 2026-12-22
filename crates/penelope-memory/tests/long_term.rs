@@ -73,3 +73,23 @@ async fn correction_is_atomic_and_cannot_branch_from_retired_history() {
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].uid, "b");
 }
+
+#[tokio::test]
+async fn rebuilding_cannot_restore_an_explicitly_forgotten_uid() {
+    let (db, p) = fixture();
+    let one = simple_entry("one", "Orion", Level::Profil, "2026-01-01");
+    let two = simple_entry("two", "Vega", Level::Profil, "2026-01-01");
+    for e in [&one, &two] {
+        db.upsert(e, &p).await.unwrap();
+    }
+    db.forget_uid("one").await.unwrap();
+    db.clear_derived().await.unwrap();
+    for e in [&one, &two] {
+        db.upsert(e, &p).await.unwrap();
+    }
+    assert!(db.get("one").await.unwrap().is_none());
+    assert!(db.get("two").await.unwrap().is_some());
+    db.forget_session("chat").await.unwrap();
+    db.upsert(&two, &p).await.unwrap();
+    assert!(db.by_level(Level::Profil).await.unwrap().is_empty());
+}

@@ -9,7 +9,9 @@ use penelope_memory::Level;
 /// « jamais rappelés » (issue #62).
 pub async fn snapshot_uids(s: &Services, scope: &crate::session_project::Scope) -> Vec<String> {
     let cfg = s.config.config();
-    let hidden = s.memory.hidden_uids().await.unwrap_or_default();
+    let Ok(hidden) = s.memory.hidden_uids().await else {
+        return Default::default();
+    };
     let mut out = Vec::new();
     for (level, budget) in [
         (
@@ -38,7 +40,9 @@ pub async fn fresh_snapshot(s: &Services, scope: &crate::session_project::Scope)
     let mut out: [String; 3] = Default::default();
     // Entrées expirées : jamais injectées d'office ; `sensible` n'est qu'un marqueur
     // (issues #25 et #37).
-    let hidden = s.memory.hidden_uids().await.unwrap_or_default();
+    let Ok(hidden) = s.memory.hidden_uids().await else {
+        return Default::default();
+    };
     for (i, (level, budget)) in [
         (
             penelope_memory::Level::Profil,

@@ -192,7 +192,7 @@ pub async fn forget(s: &Services, vault: &Path, uid: &str) -> Result<bool, Strin
             Ok(penelope_memory::edit::remove_entry(raw, uid).unwrap_or_else(|| raw.to_string()))
         })?;
     }
-    s.memory.retire(uid).await.map_err(|e| e.to_string())?;
+    s.memory.forget_uid(uid).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
