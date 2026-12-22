@@ -4,6 +4,7 @@
 //! fiche sont effacées. Refusé, le shell s'ouvre sans copie. L'agent n'y écrit jamais.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// La commande qui lance `shell` sous `script`, copie dans `log` vidée au fil de l'eau.
 fn script_argv(shell: &str, log: &std::path::Path) -> Vec<String> {
@@ -40,7 +41,7 @@ pub(super) fn run(cli: &Cli, share: bool) -> CliResult<()> {
             &state,
             &id,
             &title,
-            &chrono::Utc::now().to_rfc3339(),
+            &penelope_kernel::time::Timestamp::now().to_rfc3339(),
         )
         .map_err(|e| CliError::Io(e.to_string()))?;
         eprintln!("Terminal `{id}` partagé avec Pénélope (`read_terminal`) ; `exit` le ferme.");

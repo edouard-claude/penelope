@@ -31,11 +31,21 @@ pub(super) fn today(s: &Services) -> String {
 }
 
 /// Applique une opération validée ; renvoie le fichier touché.
-pub(super) async fn apply(
+pub(crate) async fn apply(
     d: &Context,
     vault: &Path,
     op: &Operation,
     run_id: &str,
+) -> Result<String, String> {
+    apply_from(d, vault, op, run_id, &[]).await
+}
+
+pub(crate) async fn apply_from(
+    d: &Context,
+    vault: &Path,
+    op: &Operation,
+    run_id: &str,
+    ids: &[String],
 ) -> Result<String, String> {
     let s = &d.services;
     let day = today(s);
@@ -54,6 +64,7 @@ pub(super) async fn apply(
         run_id,
         prov: &prov,
         day: &day,
+        ids,
     };
     match op {
         Operation::AddEntry {
@@ -100,7 +111,7 @@ pub(super) async fn apply(
             };
             let indexed = IndexedEntry::from_vault(&entry, file, level_of(file), etype, None, &day);
             s.memory
-                .upsert(&indexed, &prov)
+                .consolidate_entry(&indexed, &prov, ids)
                 .await
                 .map_err(|e| e.to_string())?;
             if expire.is_some() || sensible.unwrap_or(false) {
@@ -129,7 +140,7 @@ pub(super) async fn apply(
             entry.maj = day.clone();
             entry.content_hash = penelope_kernel::canonical::sha256_hex(entry.text.as_bytes());
             s.memory
-                .upsert(&entry, &prov)
+                .consolidate_entry(&entry, &prov, ids)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(file)
@@ -208,6 +219,7 @@ struct ApplyCtx<'a> {
     run_id: &'a str,
     prov: &'a Provenance,
     day: &'a String,
+    ids: &'a [String],
 }
 
 /// Un fait corrigé : l'ancienne entrée est retirée, la nouvelle la cite (issue #37).
@@ -219,6 +231,7 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         run_id,
         prov,
         day,
+        ids,
     } = *cx;
     crate::vault_ops::write_filter(text)?;
     let old = s
@@ -227,6 +240,10 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("uid inconnu de l'index : {uid}"))?;
+    crate::vault_ops::size_filter(old.level, text)?;
+    if old.retired_at.is_some() {
+        return Err("souvenir déjà retiré".into());
+    }
     let file = old.file.clone();
     if !WRITABLE_FILES.contains(&file.as_str()) {
         return Err(format!(
@@ -234,18 +251,6 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         ));
     }
     let new_uid = penelope_kernel::ids::Ulid::new().to_string();
-    let annotations = Annotations {
-        uid: Some(new_uid.clone()),
-        importance: old.importance,
-        declencheurs: old.declencheurs.clone(),
-        projet: old.projet.clone(),
-        depuis: Some(day.clone()),
-        source: Some("consolidation".into()),
-        quand: old.quand.clone(),
-        remplace: Some(uid.to_string()),
-        ..Default::default()
-    };
-    let line = edit::entry_line(text, &annotations);
     mutate_as(
         s,
         vault,
@@ -255,12 +260,27 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         op.kind(),
         run_id,
         |raw| {
+            let current = penelope_memory::vault::parse_entries(raw)
+                .0
+                .into_iter()
+                .find(|e| e.uid == uid)
+                .ok_or_else(|| format!("uid {uid} absent de {file}"))?;
+            if current.text != old.text {
+                return Err("texte modifié depuis l’indexation".into());
+            }
+            let annotations = Annotations {
+                uid: Some(new_uid.clone()),
+                depuis: Some(day.clone()),
+                source: Some("consolidation".into()),
+                remplace: Some(uid.to_string()),
+                ..current.annotations
+            };
+            let line = edit::entry_line(text, &annotations);
             edit::replace_entry_line(raw, uid, &line)
                 .ok_or_else(|| format!("uid {uid} absent de {file}"))
         },
     )
     .await?;
-    s.memory.retire(uid).await.map_err(|e| e.to_string())?;
     let mut entry = old.clone();
     entry.uid = new_uid.clone();
     entry.text = text.trim().to_string();
@@ -274,7 +294,7 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         ..prov.clone()
     };
     s.memory
-        .upsert(&entry, &prov)
+        .consolidate_entry(&entry, &prov, ids)
         .await
         .map_err(|e| e.to_string())?;
     Ok(file)

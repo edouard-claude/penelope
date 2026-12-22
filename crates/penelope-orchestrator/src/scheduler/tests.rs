@@ -31,6 +31,7 @@ mod closing;
 mod mcp_subscribe;
 mod quiet;
 mod quiet_merge;
+mod realtime_events;
 mod silence;
 mod wake;
 

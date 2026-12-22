@@ -19,6 +19,7 @@
 use crate::bus::Origin;
 use crate::ports::Messenger;
 use crate::services::Services;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::rusqlite::params;
 
 /// Vrai si l'instant présent tombe dans les heures calmes du propriétaire.
@@ -208,8 +209,8 @@ pub async fn remind_approvals(
 ) {
     let cfg = s.config.config();
     let held = |a: &penelope_hitl::ApprovalRequest, stage: u8| {
-        let created = chrono::DateTime::parse_from_rfc3339(&a.created_at)
-            .map(|t| t.timestamp_millis())
+        let created = penelope_kernel::time::parse(&a.created_at)
+            .map(|t| t.as_millisecond())
             .unwrap_or_default();
         let due_at = created + if stage == 1 { 3_600_000 } else { 6 * 3_600_000 };
         cfg.quiet_range()
@@ -272,10 +273,10 @@ pub fn local_hour(s: &Services, rfc3339: &str) -> String {
         .config()
         .owner
         .timezone
-        .parse::<chrono_tz::Tz>()
-        .unwrap_or(chrono_tz::Tz::UTC);
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .map(|t| t.with_timezone(&zone).format("%-Hh%M").to_string())
+        .parse::<penelope_kernel::time::Tz>()
+        .unwrap_or(penelope_kernel::time::Tz::UTC);
+    penelope_kernel::time::parse(rfc3339)
+        .map(|t| t.zoned(zone).strftime("%-Hh%M").to_string())
         .unwrap_or_default()
 }
 

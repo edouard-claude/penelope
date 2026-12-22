@@ -135,6 +135,21 @@ pub const MIGRATIONS: &[Migration] = &[
         version: "0030_memory_freshness",
         sql: SQL_0030,
     },
+    Migration {
+        version: "0031_workflow_integrity",
+        sql: "ALTER TABLE workflow_runs ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+              ALTER TABLE workflow_runs ADD COLUMN definition TEXT;
+              ALTER TABLE workflow_runs ADD COLUMN blocked_step TEXT;
+              CREATE INDEX workflow_runs_parent ON workflow_runs(parent_run);
+              CREATE INDEX workflow_runs_admission ON workflow_runs(workflow_id,state);",
+    },
+    Migration {
+        version: "0032_memory_evidence",
+        sql: "CREATE TABLE mem_evidence(
+            uid TEXT NOT NULL, content_hash TEXT NOT NULL, candidate_id TEXT NOT NULL,
+            PRIMARY KEY(uid,content_hash,candidate_id));
+            CREATE INDEX mem_evidence_candidate ON mem_evidence(candidate_id);",
+    },
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

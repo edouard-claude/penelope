@@ -1,6 +1,7 @@
 //! Outils sur Pénélope elle-même.
 
 use super::*;
+use penelope_kernel::time::{InstantExt as _, ZonedExt as _};
 
 impl NativeToolExecutor {
     /// Soi-même : état, documentation, configuration, heure.
@@ -108,13 +109,12 @@ impl NativeToolExecutor {
                     .and_then(|v| v.as_str())
                     .unwrap_or(&cfg.owner.timezone)
                     .to_string();
-                let utc =
-                    chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-                match tz.parse::<chrono_tz::Tz>() {
+                let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+                match tz.parse::<penelope_kernel::time::Tz>() {
                     Ok(t) => {
-                        let local = utc.with_timezone(&t);
+                        let local = utc.zoned(t);
                         json!({"iso": local.to_rfc3339(), "timezone": tz,
-                               "lisible": local.format("%A %d %B %Y, %H:%M").to_string()})
+                               "lisible": local.strftime("%A %d %B %Y, %H:%M").to_string()})
                     }
                     Err(_) => {
                         return Err(ToolError::Invalid(format!("fuseau inconnu : {tz}")));

@@ -39,6 +39,7 @@
 use penelope_app::services::Services;
 use penelope_context::HistoryStore;
 use penelope_kernel::event::EventDraft;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::rusqlite::params;
 use serde_json::{Value, json};
 
@@ -65,7 +66,6 @@ const EPHEMERAL_KEYS: &[&str] = &[
     "ingest.sha.",
     "memory_proposal.applied.",
     "episode.ingested.",
-    "wf.",
 ];
 
 /// Clés que plus rien n'écrit ni ne lit, effacées quel que soit leur âge : le journal
@@ -132,6 +132,7 @@ pub async fn session(s: &Services, session_id: &str, reason: &str) -> anyhow::Re
                 [&sid],
             )?;
             let requests = tx.execute("DELETE FROM llm_requests WHERE session_id = ?1", [&sid])?;
+            tx.execute("DELETE FROM kv WHERE k IN (SELECT 'turn.intents.'||id FROM turn_queue WHERE session_id=?1)",[&sid])?;
             let turns = tx.execute(
                 "UPDATE turn_queue SET payload = '{\"purged\":true}', last_error = NULL
                  WHERE session_id = ?1",
@@ -282,6 +283,7 @@ fn purge_session_work(
     // d'approbation, tâches MCP, sorties de workflows. Les lignes, leurs états et
     // les clés d'idempotence restent : un rejeu est toujours reconnu.
     const RUNS: &str = "SELECT id FROM workflow_runs WHERE session_id = ?1";
+    tx.execute("DELETE FROM kv WHERE k IN (SELECT 'wf.checkpoint.' || id FROM workflow_runs WHERE session_id=?1)", [sid])?;
     let effects = tx.execute(
         &format!(
             "UPDATE effects SET request = '{{}}', result = NULL, error = NULL
@@ -326,7 +328,7 @@ fn purge_session_work(
         [sid],
     )?;
     let runs = tx.execute(
-        "UPDATE workflow_runs SET params = '{}', step_outputs = '{}', result = NULL,
+        "UPDATE workflow_runs SET definition = NULL, params = '{}', step_outputs = '{}', result = NULL,
             error = NULL,
             state = CASE WHEN state IN ('running','paused','blocked')
                          THEN 'cancelled' ELSE state END,
@@ -485,9 +487,9 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
     let cfg = s.config.config();
     let now = s.clock.now_ms();
     let cutoff = |days: u32| {
-        chrono::DateTime::from_timestamp_millis(now - days as i64 * 86_400_000)
+        penelope_kernel::time::millis(now - days as i64 * 86_400_000)
             .unwrap_or_default()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .iso_millis()
     };
     let days = cfg.retention.days;
     let history_days = cfg.retention.memory_history_days;
@@ -527,9 +529,18 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE processed <> 2 AND received_at < ?1 AND payload <> '{}'",
                     [c],
                 )?;
+                // Un run suspendu peut rester sans activité plus longtemps que la rétention.
+                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%'
+                    AND EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('done','failed','cancelled')
+                    AND r.finished_at<?1 AND instr('.'||kv.k||'.','.'||r.id||'.')>0)
+                    AND NOT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('running','paused','blocked')
+                    AND instr('.'||kv.k||'.','.'||r.id||'.')>0)",[c])?;
                 for prefix in EPHEMERAL_KEYS {
                     keys += tx.execute(
-                        "DELETE FROM kv WHERE ts IS NOT NULL AND ts < ?1 AND k LIKE ?2",
+                        "DELETE FROM kv WHERE ts IS NOT NULL AND ts < ?1 AND k LIKE ?2
+                         AND NOT (k GLOB 'turn.intents.*' AND EXISTS(
+                            SELECT 1 FROM turn_queue q WHERE q.id=substr(k,14)
+                            AND q.state IN ('pending','leased','merged')))",
                         params![c, format!("{prefix}%")],
                     )?;
                 }
@@ -540,7 +551,7 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                 // décision : il garde tout. La ligne d'un effet reste pour l'idempotence.
                 effects = tx.execute(
                     "UPDATE effects SET request = '{}', result = NULL, error = NULL
-                     WHERE state IN ('completed','failed') AND updated_at < ?1
+                     WHERE state IN ('completed','failed','ignored') AND updated_at < ?1
                        AND (request <> '{}' OR result IS NOT NULL OR error IS NOT NULL)",
                     [c],
                 )?;
@@ -560,11 +571,11 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE state IN ('completed','failed','cancelled') AND updated_at < ?1",
                     [c],
                 )?;
-                // #204 : même règle pour les jobs d'outils que pour les tâches MCP — un job
-                // encore en cours n'est jamais ramassé.
+                // Un résultat en attente de livraison reste utile, même si sa
+                // session a dormi au-delà de la fenêtre de rétention.
                 jobs = tx.execute(
-                    "DELETE FROM tool_jobs
-                     WHERE state IN ('completed','failed','cancelled') AND updated_at < ?1",
+                    "DELETE FROM tool_jobs WHERE state IN ('completed','failed','cancelled')
+                     AND delivered_at IS NOT NULL AND updated_at < ?1",
                     [c],
                 )?;
                 // #205 : un instantané de prompt suit la ligne d'`usage` qui le cite ; il

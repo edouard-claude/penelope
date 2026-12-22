@@ -32,6 +32,7 @@ use penelope_executor::jobs::live;
 use penelope_kernel::effects::EffectState;
 use penelope_kernel::event::EventDraft;
 use penelope_kernel::ids::EffectId;
+#[cfg(test)]
 use penelope_kernel::turn::TurnKind;
 use penelope_llm::CancelToken;
 use penelope_mcp::tasks::TaskState;
@@ -180,7 +181,7 @@ pub async fn maybe_spawn(
             Err(payload) => {
                 let message = penelope_app::tasks::panic_text(payload.as_ref());
                 tracing::error!(job = %id, tool = %name, %message, "job en panique");
-                Err(penelope_tools::ToolError::Other(format!(
+                Err(penelope_tools::ToolError::Uncertain(format!(
                     "l'outil a paniqué : {message}"
                 )))
             }
@@ -239,6 +240,9 @@ async fn conclude(
     match &error {
         _ if !open.is_some_and(|e| e.state == EffectState::Dispatching) => {}
         None => s.effects.complete(effect, result.clone()).await?,
+        Some(e) if cancelled || outcome.as_ref().is_err_and(|e| e.uncertain()) => {
+            penelope_agent::record_uncertain(&s.effects, &s.approvals, effect, e).await?;
+        }
         Some(e) => s.effects.fail(effect, e.clone()).await?,
     }
     let text = match &outcome {
@@ -246,7 +250,9 @@ async fn conclude(
         Err(e) => e.to_string(),
     };
     let stored = json!({"value": result, "text": text});
-    store(s).finish(job_id, state, Some(stored)).await?;
+    if !store(s).finish(job_id, state, Some(stored)).await? {
+        return Ok(());
+    }
     s.events
         .append(
             EventDraft::new(
@@ -288,35 +294,14 @@ async fn origin_of(s: &Services, session_id: &str) -> Origin {
 /// serait perdue.
 pub async fn deliver_due(d: &Core) -> anyhow::Result<usize> {
     let s = &d.services;
-    let now = s.clock.now_ms();
     let mut sent = 0;
-    // Une carte dont le demandeur a disparu retiendrait le réveil du parent (#464).
     penelope_orchestrator::withdrawn::sweep(s, d.slots.messenger().as_deref()).await?;
-    for job in store(s).undelivered(20).await? {
-        let open = matches!(
-            s.sessions.get(&job.session_id).await,
-            Ok(Some(ref sess)) if sess.state == "active"
-        );
-        // Pas de réveil pendant un tour, avec une carte en attente, ni au-delà de dix de
-        // suite sans message du propriétaire (#396).
-        if !open || wake_gate(s, &job.session_id).await? != WakeGate::Go {
-            continue;
-        }
-        if !store(s).mark_delivered(&job.id).await? {
-            continue;
-        }
+    for job in store(s).ready(20).await? {
         let origin = origin_of(s, &job.session_id).await;
-        s.turns
-            .enqueue(
-                &job.session_id,
-                TurnKind::Nudge,
-                json!({"text": delivery_text(&job, now), "origin": origin.to_value(), "job": job.id}),
-                Some(format!("job:{}", job.id)),
-                5,
-            )
-            .await?;
-        d.bus.notify_enqueued();
-        sent += 1;
+        if deliver(s, job, origin.to_value()).await? {
+            d.bus.notify_enqueued();
+            sent += 1;
+        }
     }
     Ok(sent)
 }

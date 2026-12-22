@@ -74,7 +74,9 @@ async fn kit_text(cli: &Cli, io: &dyn Console) -> CliResult<String> {
             .zip(store.expand(&c.secret_access_key).ok()),
         _ => None,
     };
-    let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let day = penelope_kernel::time::Timestamp::now()
+        .strftime("%Y-%m-%d")
+        .to_string();
     Ok(kit::render(
         &cfg.backup,
         &target,

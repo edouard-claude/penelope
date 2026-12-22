@@ -477,6 +477,20 @@ async fn approval_origin(d: &Daemon, a: &penelope_hitl::ApprovalRequest) -> Orig
 pub async fn maintenance_pass(d: &Daemon) -> anyhow::Result<()> {
     let s = &d.services;
     for a in s.approvals.expire_due().await? {
+        // La carte expire, l'incertitude demeure. Une nouvelle carte invalide
+        // l'ancien bouton sans relancer le tour ni l'appel.
+        if a.kind == penelope_hitl::ApprovalKind::EffectUnknown {
+            if let Some(id) = a.payload["effect_id"].as_str()
+                && let Some(effect) = s
+                    .effects
+                    .get(&penelope_kernel::ids::EffectId(id.to_owned()))
+                    .await?
+                && effect.state == penelope_kernel::effects::EffectState::Unknown
+            {
+                penelope_agent::request_resolution(&s.approvals, &effect).await?;
+            }
+            continue;
+        }
         // Une question de contradiction sans réponse est rangée, pas reposée (issue #145).
         penelope_dream::dream::file_unanswered_clash(s, &a).await;
         let origin = match &a.session_id {

@@ -36,7 +36,7 @@ async fn start_publishes_announces_polls_and_stops() {
             penelope_hitl::ApprovalKind::EffectUnknown,
             "shell",
             penelope_kernel::risk::RiskClass::Write,
-            json!({"tool": "shell_exec", "arguments": {"command": "make deploy"}}),
+            json!({"effect_id":"test-deploy","tool": "shell_exec", "arguments": {"command": "make deploy"}}),
             vec!["Rejouer".into(), "Abandonner".into()],
             None,
             None,

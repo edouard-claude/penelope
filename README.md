@@ -38,8 +38,21 @@ silence ; la substitution d'une valeur par une autre (tu contre vous, une langue
 devise, un jour) compte comme une contradiction. « Retiens que… » reste sa parole même
 reformulé : une phrase de son message du même tour endosse le candidat. Ses réponses
 jugent ensuite chaque souvenir servi : un « non, … » compte une contradiction, un message
-ordinaire un succès ; une entrée contestée n'est plus servie d'office et lui est soumise
+ordinaire reste neutre, une confirmation explicite peut renforcer un souvenir ; une entrée contestée n'est plus servie d'office et lui est soumise
 une fois.
+
+En mode hybride, la consolidation et la relecture utilisent le modèle local sur
+la boucle locale, sans repli cloud. Le chat peut toujours transmettre le contexte
+rappelé au fournisseur choisi. Les embeddings suivent leur configuration propre.
+L’oubli exclut un identifiant même après réindexation avec la même base. Les
+sauvegardes, le journal et les copies sous un autre identifiant restent distincts.
+
+Pour rejouer six mois de décisions en quelques secondes, lancer
+`cargo test -p penelope-memory --test long_term -- --nocapture`.
+Les 150 recherches portent sur des identifiants de modules, avec un filtre projet
+explicite, des corrections, des expirations et des oublis. Le test exige au moins
+95 % de premiers résultats corrects et aucun intrus. Le p95 porte sur l’index
+SQLite en mémoire, sans génération, embeddings ni réseau.
 
 Le vault est un wiki Markdown valide à tout instant : frontmatter YAML, identifiants de
 bloc `^uid`, wikilinks. On le lit et on le corrige en SSH pendant que l'agent tourne,
@@ -413,7 +426,7 @@ tables de référence correspondent au code.
 ## Principes qui ne se négocient pas
 
 1. Rien d'irréversible sans accord explicite, et l'accord est traçable.
-2. Un effet incertain ne se relance jamais tout seul : il devient une question.
+2. Un effet incertain demande une décision, même en mode autonome. Une mission sans contrôle automatique attend ta validation dans le workflow.
 3. Le savoir durable est un fichier Markdown que l'on peut lire et corriger en SSH.
 4. Les données rapportées par un outil ne sont jamais des instructions.
 5. Le chemin d'écriture de la mémoire est une frontière de sécurité, pas un cache.

@@ -228,3 +228,25 @@ async fn overrides_and_profiles_are_edited() {
     .unwrap();
     assert_eq!(s.config.config().models.profile_names(), ["defaut"]);
 }
+
+#[tokio::test]
+async fn route_preview_uses_the_same_local_policy_as_chat() {
+    let (_dir, s) = services().await;
+    s.publish_config("test", |cfg| {
+        cfg.providers.local.enabled = true;
+        cfg.models.routing.hybrid = Some(
+            serde_json::from_value(json!({"mode":"local_only","local":"local:assistant"})).unwrap(),
+        );
+        Ok(vec!["models.routing.hybrid".into()])
+    })
+    .unwrap();
+    let preview = call(
+        &s,
+        method::MODEL_ROUTE_TEST,
+        json!({"text":"Prépare une synthèse"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["model_id"], "local:assistant");
+    assert_eq!(preview["reason"], "local_only");
+}

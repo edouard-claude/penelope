@@ -1,6 +1,7 @@
 //! Envoi : réponses, documents longs, file `tg_outbox` et ses échecs.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Longueur d'un fragment Markdown avant conversion HTML : marge pour les balises.
 const FRAGMENT_CHARS: usize = 3_500;
@@ -366,10 +367,9 @@ impl TelegramGateway {
                     let give_up = attempts >= MAX_ATTEMPTS
                         || matches!(e, TgError::Api { code, .. } if (400..500).contains(&code) && code != 429);
                     let delay_ms = penelope_telegram::api::backoff_ms(attempts as u32) as i64;
-                    let not_before =
-                        chrono::DateTime::from_timestamp_millis(s.clock.now_ms() + delay_ms)
-                            .unwrap_or_default()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    let not_before = penelope_kernel::time::millis(s.clock.now_ms() + delay_ms)
+                        .unwrap_or_default()
+                        .iso_millis();
                     let err = e.to_string();
                     tracing::warn!(error = %err, attempts, give_up, "envoi Telegram en échec");
                     let row = id.clone();

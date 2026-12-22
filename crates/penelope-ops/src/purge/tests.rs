@@ -187,9 +187,9 @@ async fn purging_a_session_takes_the_prompts_only_it_used() {
 async fn retention_only_drops_prompts_nothing_points_to() {
     let (_dir, s, clock) = services().await;
     clock.set_ms(
-        chrono::DateTime::parse_from_rfc3339("2026-09-01T00:00:00Z")
+        penelope_kernel::time::parse("2026-09-01T00:00:00Z")
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     );
     s.store
         .write(|tx| {
@@ -458,9 +458,12 @@ async fn retention_removes_what_is_past_its_age_only() {
                 p,
             )?;
             tx.execute(
-                "INSERT INTO kv(k, v, ts) VALUES('turn.intents.x','1',?1)",
+                "INSERT INTO kv(k, v, ts) VALUES('turn.intents.x','1',?1),('turn.intents.t_attente','rappel',?1)",
                 p,
             )?;
+            tx.execute("INSERT INTO workflow_runs(id,workflow_id,session_id,state,started_at,updated_at,finished_at)
+                VALUES('w1','wf','s','paused',?1,?1,NULL),('w10','wf','s','done',?1,?1,?1)",p)?;
+            tx.execute("INSERT INTO kv(k,v,ts) VALUES('wf.checkpoint.w1','1',?1),('wf.checkpoint.w10','1',?1)",p)?;
             // T16 : une clé retirée part quel que soit son âge.
             tx.execute(
                 "INSERT INTO kv(k, v, ts)
@@ -509,9 +512,10 @@ async fn retention_removes_what_is_past_its_age_only() {
             tx.execute(
                 "INSERT INTO tool_jobs(id, session_id, tool, request, state, created_at,
                     updated_at)
-                 VALUES('tj_vieux','s_1','shell_exec','{}','completed',?1,?1)",
+                 VALUES('tj_vieux','s_1','shell_exec','{}','completed',?1,?1),('tj_non_livre','s_1','shell_exec','{}','failed',?1,?1)",
                 p,
             )?;
+            tx.execute("UPDATE tool_jobs SET delivered_at=?1 WHERE id='tj_vieux'",p)?;
             tx.execute(
                 "INSERT INTO tool_jobs(id, session_id, tool, request, state, created_at,
                     updated_at)
@@ -524,18 +528,24 @@ async fn retention_removes_what_is_past_its_age_only() {
         .unwrap();
 
     let report = retention(&s).await.unwrap();
+    assert!(s.kv_get("wf.checkpoint.w1").await.unwrap().is_some());
+    assert!(s.kv_get("wf.checkpoint.w10").await.unwrap().is_none());
     assert_eq!(report["effects"], 1, "{report}");
     assert_eq!(report["tg_outbox"], 1);
     assert_eq!(report["approvals"], 1);
     assert_eq!(report["mcp_tasks"], 1);
-    // #204 : un job terminé et vieux part, un job encore en cours reste.
+    assert_eq!(
+        s.kv_get("turn.intents.t_attente").await.unwrap().as_deref(),
+        Some("rappel")
+    );
+    assert!(s.kv_get("turn.intents.x").await.unwrap().is_none());
     assert_eq!(report["tool_jobs"], 1, "{report}");
     let reste: i64 = s
         .store
         .read(|c| Ok(c.query_row("SELECT count(*) FROM tool_jobs", [], |r| r.get(0))?))
         .await
         .unwrap();
-    assert_eq!(reste, 1, "le job en cours n'est pas ramassé");
+    assert_eq!(reste, 2, "le job actif et le résultat non livré restent");
     let (fait, doute, attente): (Option<String>, String, i64) = s
         .store
         .read(|c| {
@@ -563,8 +573,8 @@ async fn retention_removes_what_is_past_its_age_only() {
     assert_eq!(report["tg_updates"], 2, "traité et en échec, pas le retenu");
     assert_eq!(report["mem_history"], 1);
     assert_eq!(
-        report["kv"], 2,
-        "une clé de travail ancienne, une clé retirée récente"
+        report["kv"], 3,
+        "une clé de travail, une clé retirée et le point de reprise du run terminé"
     );
 
     let (turns, keys): (i64, i64) = s
@@ -699,4 +709,34 @@ async fn the_daily_pass_bounds_the_stream_logs_of_services() {
     retention_tick(&s).await.unwrap();
     assert_eq!(len(&big), 0);
     assert_eq!(len(&kept), over + 10, "une seule génération gardée");
+}
+
+#[tokio::test]
+async fn explicit_purge_removes_only_the_target_sessions_replay_cache() {
+    let (_dir, s, _clock) = services().await;
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        let sid = chat(&s).await;
+        let turn = s
+            .turns
+            .enqueue(
+                &sid,
+                penelope_kernel::turn::TurnKind::Message,
+                serde_json::json!({"text":"agenda"}),
+                None,
+                0,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let key = format!("turn.intents.{turn}");
+        s.kv_set(&key, "rappel").await.unwrap();
+        keys.push((sid, key));
+    }
+    session(&s, &keys[0].0, "essai").await.unwrap();
+    assert!(s.kv_get(&keys[0].1).await.unwrap().is_none());
+    assert_eq!(
+        s.kv_get(&keys[1].1).await.unwrap().as_deref(),
+        Some("rappel")
+    );
 }

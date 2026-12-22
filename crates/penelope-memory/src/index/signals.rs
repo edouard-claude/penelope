@@ -165,7 +165,8 @@ impl MemoryIndex {
             .read(move |c| {
                 let mut st = c.prepare(
                     "SELECT uid FROM mem_flags
-                     WHERE expire IS NOT NULL AND expire < ?1",
+                     WHERE expire IS NOT NULL AND expire < ?1
+                     UNION SELECT substr(k, length('memory.forgotten.')+1) FROM kv WHERE k GLOB 'memory.forgotten.*'",
                 )?;
                 let rows = st.query_map([today], |r| r.get(0))?;
                 Ok(rows.collect::<Result<_, _>>()?)

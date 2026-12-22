@@ -22,7 +22,6 @@ tokio.workspace = true
 async-trait.workspace = true
 # Instants du ledger de coûts et des événements (dernier prompt facturé, sessions en
 # échec de compaction).
-chrono.workspace = true
 # `Services`, ports (`Conversation`, `Compactor`, `ProviderSource`, `Messenger`), bus
 # des tours, helpers, doubles de test.
 penelope-app.workspace = true

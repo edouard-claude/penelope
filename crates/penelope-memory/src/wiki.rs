@@ -593,7 +593,7 @@ fn graph_note(rel: &str) -> bool {
 }
 
 fn is_date(s: &str) -> bool {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+    penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", s).is_ok()
 }
 
 fn loose_block_re() -> &'static Regex {

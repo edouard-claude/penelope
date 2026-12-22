@@ -51,8 +51,7 @@ async fn decide_uncertain_effect(
     let ledger = match (decision.approved, decision.choice.as_str()) {
         (true, EFFECT_DONE) => UnknownDecision::MarkCompleted(json!({
             "statut": "fait",
-            "note": "Le propriétaire a vérifié : cet appel avait bien eu lieu avant l'arrêt \
-                     du daemon. Il n'est pas relancé.",
+            "note": "Le propriétaire a vérifié : cet appel avait bien eu lieu. Il n'est pas relancé.",
         })),
         (true, EFFECT_RETRY) => UnknownDecision::Retry,
         (false, _) => UnknownDecision::Ignore,
@@ -75,11 +74,16 @@ async fn decide_uncertain_effect(
         }),
         ..decision.clone()
     };
-    match s.approvals.decide(a.id.as_str(), &recorded).await {
+    match s
+        .approvals
+        .decide_with_effect(
+            a.id.as_str(),
+            &recorded,
+            Some((EffectId(effect_id.clone()), ledger)),
+        )
+        .await
+    {
         Ok(_) => {
-            s.effects
-                .resolve_unknown(&EffectId(effect_id.clone()), ledger)
-                .await?;
             s.events
                 .append(TurnEventKind::ApprovalDecided.draft(json!({
                     "id": a.id.as_str(),
@@ -257,4 +261,34 @@ pub async fn decide_approval(
         Err(penelope_hitl::HitlError::AlreadyDecided { .. }) => Ok(Decided::AlreadyDecided),
         Err(e) => Err(e.into()),
     }
+}
+
+pub async fn request_resolution(
+    approvals: &penelope_hitl::ApprovalStore,
+    e: &penelope_kernel::effects::Effect,
+) -> anyhow::Result<()> {
+    approvals.create(penelope_hitl::ApprovalKind::EffectUnknown,
+        e.tool.as_deref().unwrap_or(e.kind.as_str()),penelope_kernel::risk::RiskClass::Unknown,
+        json!({"effect_id":e.id.as_str(),"request":e.request,"attempts":e.attempts,"call_id":e.step_id}),
+        vec![EFFECT_DONE.into(), EFFECT_RETRY.into(), EFFECT_IGNORE.into()],
+        e.session_id.as_deref(),e.run_id.as_deref(),false).await?;
+    Ok(())
+}
+
+/// Le même verdict est utilisé par le chat, les étapes et les jobs.
+pub async fn record_uncertain(
+    effects: &penelope_kernel::effects::EffectLedger,
+    approvals: &penelope_hitl::ApprovalStore,
+    id: &penelope_kernel::ids::EffectId,
+    error: &str,
+) -> anyhow::Result<bool> {
+    if !effects.uncertain(id, error).await? {
+        return Ok(false);
+    }
+    let e = effects
+        .get(id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("effet absent"))?;
+    request_resolution(approvals, &e).await?;
+    Ok(true)
 }

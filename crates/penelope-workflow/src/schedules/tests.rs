@@ -28,9 +28,9 @@ fn workflow_target() -> Value {
 #[tokio::test]
 async fn cron_schedules_compute_their_next_run() {
     let clock = TestClock::new(
-        chrono::DateTime::parse_from_rfc3339("2026-09-16T10:00:00Z")
+        penelope_kernel::time::parse("2026-09-16T10:00:00Z")
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     );
     let s = schedules(clock);
     let sched = s
@@ -47,9 +47,7 @@ async fn cron_schedules_compute_their_next_run() {
 }
 
 fn ms(at: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .unwrap()
-        .timestamp_millis()
+    penelope_kernel::time::parse(at).unwrap().as_millisecond()
 }
 
 /// #458 : le samedi qui précède le retour à l'heure d'hiver, le tir de 08:00 à Paris

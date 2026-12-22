@@ -1,6 +1,7 @@
 //! Ledger des passes : phases, statistiques, rapports, historique, restauration.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 // ------------------------------------------------------------------ ledger des passes
 
@@ -263,8 +264,7 @@ pub async fn restore(s: &Services, history_id: i64) -> anyhow::Result<Value> {
 
 /// Apprentissages des derniers jours : entrées ajoutées ou modifiées par la consolidation.
 pub async fn learned(s: &Services, days: i64) -> anyhow::Result<Vec<Value>> {
-    let cutoff = (s.clock.now_utc() - chrono::Duration::days(days.max(1)))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let cutoff = (s.clock.now_utc() - penelope_kernel::time::days(days.max(1))).iso_millis();
     let rows: Vec<(Option<String>, String, String, String)> = s
         .store
         .read(move |c| {

@@ -5,6 +5,7 @@
 
 use penelope_app::ports::McpAdmin;
 use penelope_app::services::Services;
+use penelope_kernel::time::InstantExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -64,8 +65,8 @@ struct Facts {
 
 async fn facts(s: &Services, mcp: Option<Arc<dyn McpAdmin>>) -> anyhow::Result<Facts> {
     let now = s.clock.now_utc();
-    let month_ago = (now - chrono::Duration::days(30)).to_rfc3339();
-    let two_days_ago = (now - chrono::Duration::days(2)).to_rfc3339();
+    let month_ago = (now - penelope_kernel::time::days(30)).to_rfc3339();
+    let two_days_ago = (now - penelope_kernel::time::days(2)).to_rfc3339();
     let mut f = s
         .store
         .read(move |c| {
@@ -301,10 +302,10 @@ fn axes(f: &Facts) -> Vec<Axis> {
 
 fn today(s: &Services) -> String {
     let cfg = s.config.config();
-    let utc = chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-    match cfg.owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => utc.with_timezone(&tz).format("%Y-%m-%d").to_string(),
-        Err(_) => utc.format("%Y-%m-%d").to_string(),
+    let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+    match cfg.owner.timezone.parse::<penelope_kernel::time::Tz>() {
+        Ok(tz) => utc.zoned(tz).strftime("%Y-%m-%d").to_string(),
+        Err(_) => utc.strftime("%Y-%m-%d").to_string(),
     }
 }
 

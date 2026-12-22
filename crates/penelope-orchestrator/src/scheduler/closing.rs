@@ -28,6 +28,7 @@
 //! pas concernée.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Sans activité depuis ce délai, une session de tir ou de run peut être fermée.
 pub const GRACE_MS: i64 = 5 * 60_000;
@@ -63,9 +64,9 @@ fn finished_sql() -> String {
 /// fermées.
 pub(super) async fn close_finished(d: &Context) -> anyhow::Result<usize> {
     let s = &d.services;
-    let cutoff = chrono::DateTime::from_timestamp_millis(s.clock.now_ms() - GRACE_MS)
+    let cutoff = penelope_kernel::time::millis(s.clock.now_ms() - GRACE_MS)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        .iso_millis();
     let ids: Vec<String> = s
         .store
         .read(move |c| {

@@ -25,12 +25,17 @@ l'outil est déclaré idempotent ?**
 **Non. Un job dont le processus est mort n'est jamais relancé automatiquement, quelle que
 soit l'idempotence déclarée de son outil.**
 
-Au démarrage, `JobStore::recover_on_boot` passe tout job `working` ou `input_required` à
-`failed`, avec pour résultat « le daemon a redémarré pendant ce job : son processus est
-mort, rien n'a été relancé ». Son effet passe à `failed` avec la même raison, dans la
-même transaction et avant que le ledger ne tranche ses `dispatching` : aucune carte
-`effect_unknown` (révision du lot K, ci-dessous). Le job reste **à livrer** : sa relance
-part dans la session d'origine pour que le modèle cesse de l'attendre.
+Au démarrage, `JobStore::recover_on_boot` écarte les enfants encore récupérables.
+Pour les autres tâches ouvertes, un résultat confirmé dans le registre d’effets
+permet de reconstruire le résultat du job. La valeur JSON est conservée. Le texte
+affiché peut être reconstruit à partir de la sortie standard ou de cette valeur.
+
+En l’absence de verdict exploitable, le job passe en échec. La disparition du
+processus ne suffit pas à exclure une écriture externe. Depuis la 1.0.130, un
+effet non idempotent parti sans confirmation attend donc une décision du
+propriétaire. La session ne reçoit le réveil qu’une fois les demandes en attente
+traitées. Cette règle remplace la révision du lot K sur les cartes.
+
 
 ### Pourquoi
 
@@ -44,40 +49,12 @@ part dans la session d'origine pour que le modèle cesse de l'attendre.
    l'un exécute une commande libre, l'autre dépense un budget de modèle. Écrire un chemin
    de relance automatique, ce serait écrire un chemin que rien n'emprunte et que le
    prochain outil détachable emprunterait par accident.
-3. **Le propriétaire a déjà la main.** Le tour de relance lui dit que le job est mort ;
-   « relance » dans la conversation suffit, et la reprise passe par la politique
-   d'approbation comme tout appel. Ce n'est pas un manque, c'est le même mécanisme sans
-   le silence.
+3. **Le propriétaire décide du sort des écritures incertaines.** Il vérifie le service
+   distant avant de confirmer l’action, de permettre une nouvelle tentative ou de
+   refuser la relance. La conversation peut ensuite reprendre.
 4. **La promesse « aucun retry silencieux » est le contrat du ledger.** L'ouvrir pour les
    jobs créerait exactement le chemin que le §4.2 interdit, pour le cas où il est le plus
    difficile à raisonner : un travail long, interrompu à un point inconnu.
-
-## Révision (épopée #208, lot K, tâche T19) : pas de carte pour un job mort
-
-La première version laissait l'effet d'un job perdu sur le chemin `dispatching` →
-`unknown`, donc une carte « C'est fait / Relancer / Ignorer » pour un `cargo test`
-interrompu. `design/v1/boucle-et-outils.md` (§3.5, risque 3) la retire, et c'est retenu :
-
-1. **La carte répond à « a-t-il eu lieu ? ».** #83 la réserve aux effets dont la
-   complétion est inconnaissable : un appel coupé entre l'envoi et la réponse. Un job,
-   lui, est observable : le daemon portait son processus, le daemon est mort, le
-   processus aussi (et `reap_orphans` tue un survivant au démarrage). La réponse est
-   connue : il n'a pas fini.
-2. **La question « jusqu'où est-il allé ? » reste ouverte**, mais la carte n'y répond
-   pas mieux que le modèle : le tour de relance lui dit quel job, quelle commande, quel
-   âge, et c'est lui qui voit l'état du dépôt et propose la reprise.
-3. **Deux messages pour un fait.** La carte et la relance arrivaient ensemble ; le
-   propriétaire devait trancher une question que la conversation posait déjà.
-
-Rien ne change à la règle principale : aucune relance automatique. Le modèle peut
-relancer, avec une nouvelle carte si la politique d'approbation le demande.
-
-## Ce que ça coûte
-
-Un job mort au milieu d'une écriture ne pose plus de question explicite au
-propriétaire : c'est la relance dans la conversation qui le dit, et le modèle qui décide
-s'il faut vérifier avant de reprendre. C'est assumé : la relance nomme la commande et son
-âge, et la politique d'approbation s'applique à toute reprise.
 
 ## Un job n'existe que pour une conversation
 
@@ -105,7 +82,7 @@ Le ticket laissait le choix. `tool_jobs` est une table à part, pour trois raiso
   ledger, le tour d'origine et la date de livraison.
 
 Ce qui est repris tel quel : les états (`penelope_mcp::tasks::TaskState`, importé et non
-redéfini), les colonnes `request`/`result`, et les mêmes règles de purge et de rétention,
+redéfini), les colonnes `request`/`result`, et les règles de purge explicite,
 dans le même lot.
 
 Un écart assumé au ticket, qui demandait « même `poll_at` » : la colonne n'existe pas.
@@ -114,3 +91,19 @@ ni la boucle de livraison, qui suit `delivered_at`. Une colonne morte qui préte
 une échéance est pire qu'une colonne absente, comme pour `llm_requests.request` en
 [0011](0011-prompt-systeme-journalise.md). `updated_at` donne l'âge, `delivered_at` la
 livraison.
+
+## Livraison depuis la 1.0.131
+
+Une tâche terminée attend que sa session soit active, sans tour en cours ou en file
+ni décision en attente. Après dix réveils successifs liés aux jobs, un nouveau
+message du propriétaire est nécessaire. Le lot sélectionne au plus vingt sessions
+disponibles, chacune avec son résultat le plus ancien.
+
+La transaction vérifie ces conditions, pose `delivered_at` et crée le tour
+`Nudge` identifié par `job:<id>`. Une erreur annule les deux écritures.
+La livraison désigne ici la mise en file durable. Elle ne garantit ni la lecture
+par le propriétaire ni l’exécution ultérieure d’un tour qu’il aurait annulé.
+
+Un résultat non livré échappe à la rétention périodique, y compris si sa session
+reste fermée. Une purge explicite de la session efface son contenu et interdit
+sa livraison future.

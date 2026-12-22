@@ -53,8 +53,8 @@ pub(super) async fn pause(ctx: &StepCtx<'_>, stop: CreditStop) -> anyhow::Result
     let s = ctx.s();
     let run = ctx.run;
     s.runs
-        .set_state(
-            &run.id,
+        .transition(
+            run,
             RunState::Paused,
             Some(&format!("en pause : {}", stop.what())),
         )
@@ -189,10 +189,8 @@ pub(super) async fn resume_due(d: &Context) -> anyhow::Result<usize> {
         if stop.until_ms.is_none_or(|at| at > now) {
             continue;
         }
+        s.runs.transition(&run, RunState::Running, None).await?;
         forget(s, &run.id).await?;
-        s.runs
-            .set_state(&run.id, RunState::Running, Some(""))
-            .await?;
         let _ = s
             .events
             .append(

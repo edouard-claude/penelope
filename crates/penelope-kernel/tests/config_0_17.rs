@@ -51,6 +51,11 @@ fn leaf_keys(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
             format!("{prefix}.{k}")
         };
         match v {
+            // La référence compte la politique hybride comme une table indivisible.
+            toml::Value::Table(t) if path == "models.routing.hybrid" => {
+                assert!(t.contains_key("mode") && t.contains_key("local"));
+                out.push(path);
+            }
             toml::Value::Table(t) => leaf_keys(t, &path, out),
             _ => out.push(path),
         }

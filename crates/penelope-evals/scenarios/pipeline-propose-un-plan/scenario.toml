@@ -6,6 +6,8 @@ description = """La règle T0 de #35 corrigée par #423 : depuis Telegram, « d�
 propriétaire : aucun run ne part. Le prompt système (surface) porte la nouvelle règle."""
 
 [config]
+# Les bulles temporisées ont leurs propres scénarios. Ici, seule la carte compte.
+"telegram.tool_trace" = "off"
 "models.routing.classifier" = false
 
 [[observe]]

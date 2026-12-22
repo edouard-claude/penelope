@@ -82,9 +82,9 @@ pub(super) fn memory() -> Vec<ToolSpec> {
         spec(
             "mem_get",
             RiskClass::Read,
-            "Lit une entrée de mémoire par uid ou par slug.",
+            "Lit une entrée par uid ou slug. Pour expliquer une décision, retrouver son uid actif avec mem_search puis demander historique=true avec cet uid. Citer les sources datées et signaler les motifs inconnus.",
             obj(
-                json!({"uid": {"type":"string"}, "slug": {"type":"string"}}),
+                json!({"uid": {"type":"string"}, "slug": {"type":"string"}, "historique":{"type":"boolean"}}),
                 &[],
             ),
             true,

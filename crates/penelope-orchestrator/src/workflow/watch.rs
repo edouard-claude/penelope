@@ -48,8 +48,8 @@ async fn waiting(s: &Services, runs: &[Run]) -> anyhow::Result<Option<String>> {
         else {
             continue;
         };
-        let at = chrono::DateTime::parse_from_rfc3339(&a.created_at)
-            .map(|t| t.timestamp_millis())
+        let at = penelope_kernel::time::parse(&a.created_at)
+            .map(|t| t.as_millisecond())
             .unwrap_or(now);
         return Ok(Some(format!(
             "bloqué : en attente d'approbation `{}` depuis {} (run {}, approbation {})",
@@ -86,6 +86,9 @@ pub async fn run_status(s: &Services, run_id: &str) -> anyhow::Result<Value> {
         .await?
         .ok_or_else(|| anyhow::anyhow!("run {run_id} introuvable"))?;
     let mut v = serde_json::to_value(&run)?;
+    if let Some(stats) = vigilance::stats(s, &run).await? {
+        v["watch"] = serde_json::to_value(stats)?;
+    }
     v["budget"] = json!(budget::budget_view(s, &run).await);
     v["progress"] = json!(foreach::position_of(s, &run).await);
     let items = foreach::items_of(s)
@@ -159,7 +162,8 @@ pub async fn relocate(
 pub async fn pending_of_autonomous(s: &Services) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     for a in s.approvals.pending(500).await? {
-        if let Some(run) = a.run_id.as_deref()
+        if a.kind != penelope_hitl::ApprovalKind::EffectUnknown
+            && let Some(run) = a.run_id.as_deref()
             && penelope_app::autonomy::is_autonomous(s, run).await
         {
             out.push(a.id.to_string());

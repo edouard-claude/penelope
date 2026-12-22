@@ -410,6 +410,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `models.roles.memory_review` | `"fast"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.stt` | `"stt"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.tts` | `"tts"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
+| `models.routing.hybrid` | – | Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif. |
 | `models.routing.classifier` | `true` | Classer la complexité d'un message pour choisir l'étage du profil actif ; sans étage autre que le principal, aucun appel au classifieur. |
 | `models.routing.low` | `"fast"` | Alias d'un message simple (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.medium` | `"main"` | Alias d'un message moyen (clé d'avant les profils, lue pour `defaut`). |
@@ -1030,6 +1031,105 @@ Codex épuisés … Retour prévu à 17 h 40 » avec ▶️ Reprendre ; un run d
 `paused` au prochain point sûr, prévient une fois dans son sujet, et reprend seul à l'heure
 de retour (`workflows.resume_on_quota`, vrai par défaut). Une fenêtre dont l'heure de remise
 à zéro est passée ne retient plus les appels. Voir [workflows.md](workflows.md#crédits-épuisés).
+
+### Routage hybride du chat (1.0.128)
+
+Sans la section `[models.routing.hybrid]`, les profils existants restent en vigueur.
+Pour essayer sur le Mac, démarrer un serveur OpenAI-compatible et adapter le nom exact
+du modèle. Modifier les tables existantes si elles sont déjà présentes, puis redémarrer
+le daemon une fois les tours en cours terminés.
+
+```toml
+[providers.local]
+enabled = true
+base_url = "http://127.0.0.1:8080/v1"
+
+[models.routing.hybrid]
+mode = "local_only"
+local = "local:mlx-community/Qwen3-8B-4bit"
+```
+
+Le mode `local_only` impose le modèle indiqué au chat, y compris si un ancien choix
+de session est épinglé. Les demandes de fournisseurs distants du daemon sont refusées,
+y compris celles des rôles secondaires. Configurer leurs équivalents locaux si nécessaire.
+Les redirections et le proxy système sont désactivés pour les adresses de boucle locale
+numériques avec port explicite. Le serveur local doit lui-même exécuter le modèle sur
+la machine. Ce réglage ne coupe ni Telegram, ni les outils, ni le réseau du système.
+
+Pour autoriser le cloud, remplacer uniquement la table du routeur par celle-ci et
+configurer le fournisseur OpenRouter. Les seuils de cet exemple sont à mesurer sur le Mac.
+
+```toml
+[models.routing.hybrid]
+mode = "balanced"
+local = "local:mlx-community/Qwen3-8B-4bit"
+cloud = "openrouter:deepseek/deepseek-v4-pro"
+local_chars = 1500
+local_ms = 1200
+max_usd_per_million = 5.0
+```
+
+Le choix automatique du chat ne sollicite pas le classifieur. Un message courant,
+une salutation ou un tour planifié reste local. Un message non trivial de plus de
+`local_chars` caractères ou un délai local supérieur à `local_ms` rend le cloud
+éligible. Le délai mesure la réception des en-têtes HTTP du dernier appel local
+réussi pour ce modèle pendant les 60 dernières secondes. Il ne mesure pas le premier
+jeton ni le temps de parole. Un choix manuel épinglé en mode équilibré prévaut.
+
+Les deux tarifs du catalogue, entrée et sortie, doivent être connus, strictement
+positifs et inférieurs ou égaux à `max_usd_per_million` dollars par million de jetons.
+Ce seuil ne limite pas la facture totale. Le cloud peut se replier sur le Mac.
+Un échec local ne provoque aucune escalade automatique. Dans Telegram, `/model`
+affiche le dernier choix du routeur et sa raison.
+
+Le mode équilibré autorise le partage du contexte de conversation avec le cloud.
+Il ne détecte pas les secrets. Les rôles auxiliaires, les outils et les étapes de
+workflow explicitement configurées gardent leurs propres fournisseurs. Retirer
+la section hybride rétablit le routage précédent.
+
+### Parler à Pénélope sur le Mac
+
+Le daemon doit tourner. Installer FFmpeg avec `ffplay`, autoriser le microphone
+pour le terminal et brancher un casque. Vérifier les périphériques avec
+`ffmpeg -f avfoundation -list_devices true -i ""`. Renseigner `voice.stt` et
+`voice.tts` avec des modèles servis sur la boucle locale numérique, port explicite,
+compatibles avec `/v1/audio/transcriptions` et `/v1/audio/speech` (WAV).
+Le serveur de chat seul ne fournit pas nécessairement ces deux routes.
+
+Lancer `penelope voice --input 0 --threshold 650` avec le numéro du micro.
+Ajouter `--session ID` pour reprendre un fil précis. Le micro écoute immédiatement,
+sans mot de réveil. Toute personne audible peut déclencher une demande. Ctrl-C
+termine l'écoute. Le seuil RMS est exprimé sur 16 bits. Le monter en cas de bruit.
+
+Après 80 ms au-dessus du seuil, la nouvelle prise coupe le tour en cours ou la
+lecture. Cela ne défait pas les actions déjà réalisées. Une pause de 500 ms termine
+la phrase. Une prise continue de 30 s est écartée. La synthèse attend la réponse
+complète. Il n'y a pas d'annulation d'écho. L'audio passe par les services locaux.
+Le texte rejoint la conversation et peut être transmis au cloud avec `balanced`.
+Utiliser `local_only` pour imposer l'inférence locale du daemon.
+
+### Surveillance et apprentissage
+
+Dans le JSON du workflow, ajouter `"watchAfterMs": 300000` dans `settings` pour
+signaler un run racine encore actif après cinq minutes. Zéro ou absence désactive
+la surveillance. Le temps de pause comptabilisé est déduit. À partir de trois
+succès de la même définition, le seuil est le plus grand du minimum configuré
+et du double de la médiane des quinze derniers succès au maximum. Le champ
+`watch` de `workflow_status` donne les mesures. Le prochain passage hors heures
+calmes réévalue le retard. L'alerte part sur le canal du run. Un échec de livraison
+permet une relance après une minute. Une coupure entre livraison et confirmation
+en base peut produire un doublon.
+
+Le pilote relit le résultat enregistré avant de choisir la transition. Il respecte
+aussi l'échéance d'une relance après redémarrage. Pour les délais d'au moins une
+seconde, la reprise a lieu au prochain passage du pilote après échéance. Un effet
+externe interrompu avant enregistrement reste soumis aux garanties de son outil.
+
+La consolidation nocturne examine les 2 000 derniers événements. Une séquence de
+deux à six consultations réussies avec au moins deux outils différents, suivie
+d'une réponse dans deux sessions de chat distinctes, peut devenir une suggestion
+dans le rapport. Trois nouvelles propositions au maximum par passe. Les noms des
+outils seuls décrivent la séquence. Aucune compétence n'est installée automatiquement.
 
 ### Inférence locale sur Mac
 
@@ -2020,7 +2120,7 @@ et `/stop` interrompt tout le lot.
 | `job_wait` | read | Attend la fin d'un job, au plus `timeout_ms` (120 s au maximum, 30 s par défaut). (à la demande) |
 | `mcp_resource_read` | read | Lit une ressource d'un serveur MCP (`resources/read`) : son texte, ou son JSON décodé. (à la demande) |
 | `mem_forget` | destructive | Retire une entrée de mémoire. (à la demande) |
-| `mem_get` | read | Lit une entrée de mémoire par uid ou par slug. (à la demande) |
+| `mem_get` | read | Lit une entrée par uid ou slug. (à la demande) |
 | `mem_neighbors` | read | Voisins d'une note dans le graphe du vault : concepts d'une source, sources et entrées de mémoire qui citent un concept (liens `[[slug]]` sortants et entrants). (à la demande) |
 | `mem_note` | write | Note une observation dans le journal du jour. |
 | `mem_remember` | write | Écrit directement en mémoire ce que le propriétaire vient de dire ou de confirmer. (à la demande) |
@@ -2434,6 +2534,21 @@ suivie par abonnement, voir ci-dessous), `watch_file` (un fichier modifié), `ev
 événement du journal, `run.done` par exemple) et `webhook` (un `POST` signé venu de
 l'extérieur, section suivante). La création passe par une approbation.
 
+**Réagir à un événement du journal.** Une règle `event` écoute un type exact,
+par exemple `{"event":"run.done"}`. Elle traite les événements postérieurs à sa
+création ou à sa réactivation. Le gabarit peut utiliser `{{event}}`, `{{payload}}`,
+`{{session}}` si elle existe, et `{{event_id}}` pour identifier chaque occurrence.
+Pour une action externe, associer `{{schedule}}` et `{{event_id}}` permet de dédupliquer
+une relance après incident. Un envoi peut se répéter si le daemon tombe juste après
+la livraison et avant la sauvegarde de sa position.
+
+Entre deux passages périodiques, le daemon regroupe les réveils pendant 50 ms.
+Cette durée ne garantit pas un délai de livraison. Un travail déjà en cours peut
+retarder la règle. Les événements manqués, les erreurs et les événements
+`schedule.*` sont repris au passage périodique. Les règles non urgentes respectent
+les heures calmes. Le journal reste local. Une cible `notify` ne sollicite aucun
+modèle, une cible `prompt` conserve le modèle configuré.
+
 **Réagir à un serveur MCP sans le sonder (`mcp_subscribe`, 1.0.37, #293).** Un serveur qui
 déclare `resources.subscribe` (un pont de messagerie, un tracker) prévient Pénélope quand
 une ressource change ; elle la relit alors et déclenche la cible pour ce qui est nouveau,
@@ -2645,6 +2760,23 @@ l'image reste une donnée, encadrée comme telle.
 
 ### Mémoire qui apprend
 
+Pour demander « Pourquoi avait-on choisi Orion pour Atlas il y a trois mois ? »,
+l’agent retrouve la décision actuelle avec `mem_search` puis appelle `mem_get` avec
+`{"uid":"…","historique":true}`. Le résultat présente de la plus ancienne à la
+plus récente les versions reliées par un remplacement, dans la limite de douze
+versions du même projet. Chaque étape distingue la date d’observation, la mise à
+jour, le retrait éventuel et les citations datées. Une chaîne interrompue est
+signalée par `incomplet`. Seule la dernière version est active.
+
+Les indices de motifs pointent vers des citations comportant une expression causale
+reconnue en français. Ce sont des pistes à vérifier en lisant la phrase. Sans
+motif documenté, Pénélope doit dire qu’elle l’ignore. La migration 0032 relie les
+nouvelles consolidations aux candidats sans copier les discussions. Une écriture
+directe ne fournit une citation que si elle reprend le message entier mot pour mot.
+Les corrections en place et les anciens échanges sans lien ne sont pas reconstruits.
+L’historique demandé peut rejoindre le contexte du modèle de conversation, y compris
+en mode hybride.
+
 Après un échange qui en vaut la peine (message un peu long, correction, règle énoncée),
 le modèle de l'alias du rôle `memory_review` note au plus cinq candidats : préférence,
 correction, décision, fait, écart. Un accord court (« ok », « go », « oui », « tu peux
@@ -2658,8 +2790,9 @@ Une conversation Telegram ne se ferme jamais : Pénélope la découpe en **épis
 épisode se clôt après 2 h sans message, quand trois messages de suite s'éloignent du
 sujet, ou sur `/new`. L'épisode clos est relu une fois en entier : un résumé rejoint le
 journal du jour, et ce qui mérite d'être retenu devient des candidats. Le profil et la
-mémoire de fond que voit le modèle sont figés pendant un épisode : ce qui est appris
-apparaît à l'épisode suivant, sans casser le cache du provider en cours de route.
+mémoire de fond sont normalement figés pendant un épisode. L’oubli, le remplacement
+et le changement de jour UTC renouvellent cet instantané. Le reste des nouveautés
+apparaît à l’épisode suivant.
 
 Chaque nuit (03:30, `memory.dreaming_cron`), la consolidation trie les candidats par une
 **grille explicite**, sans rien te demander de valider. Un contenu non fiable n'atteint

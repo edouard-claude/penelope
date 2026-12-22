@@ -3,6 +3,7 @@
 use penelope_app::services::Services;
 use penelope_kernel::api::DoctorCheck;
 use penelope_kernel::config::JudgeMode;
+use penelope_kernel::time::InstantExt as _;
 
 /// Ce que le juge a vu en sept jours : cartes `shell_exec`, celles qu'il a enrichies, les
 /// lignes passées sans carte, ses échecs.
@@ -38,10 +39,10 @@ fn failures_note(w: &JudgeWeek, timezone: &str) -> String {
     let last = w
         .last_failure
         .as_deref()
-        .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-        .map(|at| match timezone.parse::<chrono_tz::Tz>() {
-            Ok(tz) => at.with_timezone(&tz).format("%d/%m à %H:%M").to_string(),
-            Err(_) => at.naive_utc().format("%d/%m à %H:%M UTC").to_string(),
+        .and_then(|ts| penelope_kernel::time::parse(ts).ok())
+        .map(|at| match timezone.parse::<penelope_kernel::time::Tz>() {
+            Ok(tz) => at.zoned(tz).strftime("%d/%m à %H:%M").to_string(),
+            Err(_) => at.utc_datetime().strftime("%d/%m à %H:%M UTC").to_string(),
         })
         .map(|at| format!(", dernier échec le {at}"))
         .unwrap_or_default();
@@ -53,8 +54,7 @@ fn failures_note(w: &JudgeWeek, timezone: &str) -> String {
 }
 
 async fn judge_week(s: &Services) -> JudgeWeek {
-    let since = (s.clock.now_utc() - chrono::Duration::days(7))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(7)).iso_millis();
     s.store
         .read(move |c| {
             let (cards, judged_cards) = c.query_row(

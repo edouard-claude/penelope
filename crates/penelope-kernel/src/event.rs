@@ -183,6 +183,34 @@ impl EventLog {
         Ok(event)
     }
 
+    /// Le changement métier et ses événements sont indivisibles. Les abonnés
+    /// ne voient le lot qu'après validation, dans l'ordre du journal.
+    pub async fn commit_with_events<T, F>(&self, change: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Transaction<'_>) -> penelope_store::Result<(T, Vec<EventDraft>)>
+            + Send
+            + 'static,
+    {
+        let _ordered = self.live_order.lock().await;
+        let log = self.clone();
+        let (value, events) = self
+            .store
+            .write(move |tx| {
+                let (value, drafts) = change(tx)?;
+                let events = drafts
+                    .into_iter()
+                    .map(|d| log.append_in(tx, d))
+                    .collect::<penelope_store::Result<Vec<_>>>()?;
+                Ok((value, events))
+            })
+            .await?;
+        for event in events {
+            let _ = self.live.send(event);
+        }
+        Ok(value)
+    }
+
     /// Ajoute un événement dans la transaction de l'appelant (épopée #208, T2).
     ///
     /// Synchrone, pour une closure de `Store::write` : l'événement et les écritures qui
@@ -282,6 +310,27 @@ impl EventLog {
                     out.push(r?);
                 }
                 Ok(out)
+            })
+            .await?)
+    }
+
+    /// One committed page for a single rule, bounded by the current dispatch horizon.
+    pub async fn matching(
+        &self,
+        kind: String,
+        after: i64,
+        through: i64,
+        limit: u32,
+    ) -> Result<Vec<Event>> {
+        Ok(self
+            .store
+            .read(move |c| {
+                let mut query = c.prepare(
+                    "SELECT id, session_id, run_id, seq, ts, kind, payload, hash, prev_hash
+                 FROM events WHERE kind=?1 AND id>?2 AND id<=?3 ORDER BY id LIMIT ?4",
+                )?;
+                let rows = query.query_map(params![kind, after, through, limit], row_to_event)?;
+                Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
             })
             .await?)
     }

@@ -114,8 +114,9 @@ pub(super) async fn missing_deliverable(
         let Some(full) = resolve_in_workspace(d, path.trim()) else {
             return Some(format!("fichier `{}` hors des workspaces", path.trim()));
         };
-        let since = chrono::DateTime::parse_from_rfc3339(&since)
-            .map(std::time::SystemTime::from)
+        let since = penelope_kernel::time::parse(&since)
+            .ok()
+            .and_then(|t| std::time::SystemTime::try_from(t).ok())
             .unwrap_or(std::time::UNIX_EPOCH);
         let written = std::fs::metadata(&full)
             .and_then(|m| m.modified())

@@ -147,3 +147,111 @@ async fn only_a_user_step_takes_an_answer() {
         "un run en pause reprend sans examen de budget"
     );
 }
+
+#[tokio::test]
+async fn audit_conflicting_answers() {
+    let e = env().await;
+    install(&e.d, question("accord")).await;
+    let run = start_run(&e.d, "accord", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    answer(&e.d, &run.id, "choisir.0", "Non", None)
+        .await
+        .unwrap();
+    let second = answer(&e.d, &run.id, "choisir.0", "Oui", None).await;
+    let stored =
+        e.d.services
+            .kv_get(&format!("wf.answer.{}.choisir.0", run.id))
+            .await
+            .unwrap();
+    assert!(second.is_err() || stored.unwrap().contains("Non"));
+}
+
+#[tokio::test]
+async fn audit_resume_held_bypasses_limit() {
+    let e = env().await;
+    let mut raw = question("file");
+    raw["settings"]["concurrency"] = json!({"maxConcurrent":1,"admission":"hold"});
+    install(&e.d, raw).await;
+    let _a = start_run(&e.d, "file", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let b = start_run(&e.d, "file", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        e.d.services.runs.get(&b.id).await.unwrap().unwrap().state,
+        RunState::Paused
+    );
+    let _ = control(&e.d, &b.id, &Control::Resume).await;
+    assert_eq!(
+        e.d.services
+            .runs
+            .list(Some(RunState::Running), 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn audit_definition_changes_after_answer() {
+    let e = env().await;
+    install(&e.d, question("version")).await;
+    let run = start_run(&e.d, "version", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    answer(&e.d, &run.id, "choisir.0", "Non", None)
+        .await
+        .unwrap();
+    let mut changed = question("version");
+    changed["steps"][0]["transitions"] = json!([{"goto":"$done"}]);
+    install(&e.d, changed).await;
+    let after = drive(&e.d, &run.id).await.unwrap();
+    assert_ne!(
+        after,
+        RunState::Done,
+        "the original definition required a block"
+    );
+}
+
+#[tokio::test]
+async fn audit_old_answer_after_retry() {
+    let e = env().await;
+    install(&e.d, question("rejouer")).await;
+    let run = start_run(&e.d, "rejouer", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    control(&e.d, &run.id, &Control::RetryStep).await.unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    assert_eq!(e.r.questions().len(), 2);
+    assert!(
+        answer(&e.d, &run.id, "choisir.0", "Oui", None)
+            .await
+            .is_err(),
+        "old visit accepted"
+    );
+}
+
+#[tokio::test]
+async fn repeated_answer_is_idempotent_and_retry_accepts_only_the_new_card() {
+    let e = env().await;
+    install(&e.d, question("visites")).await;
+    let run = start_run(&e.d, "visites", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    control(&e.d, &run.id, &Control::RetryStep).await.unwrap();
+    drive(&e.d, &run.id).await.unwrap();
+    for _ in 0..2 {
+        answer(&e.d, &run.id, "choisir.0.1", "Non", None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Blocked);
+    assert!(control(&e.d, &run.id, &Control::RetryStep).await.is_err());
+}

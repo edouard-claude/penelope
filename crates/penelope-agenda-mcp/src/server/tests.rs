@@ -1,7 +1,7 @@
 use super::*;
 use crate::caldav::fake::{FakeCalDav, Mode, PASSWORD, USER};
 use crate::config::Settings;
-use chrono::{DateTime, Utc};
+use penelope_kernel::time::Timestamp;
 use serde_json::json;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ async fn server(fake: &FakeCalDav, calendars: &str) -> Server {
         user: USER.into(),
         password: PASSWORD.into(),
         token: String::new(),
-        timezone: chrono_tz::Indian::Reunion,
+        timezone: penelope_kernel::time::Tz::REUNION,
         calendars: calendars
             .split(',')
             .filter(|s| !s.is_empty())
@@ -27,9 +27,7 @@ async fn server(fake: &FakeCalDav, calendars: &str) -> Server {
             .collect(),
         timeout: Duration::from_secs(5),
     };
-    let now: DateTime<Utc> = DateTime::parse_from_rfc3339(NOW)
-        .unwrap()
-        .with_timezone(&Utc);
+    let now: Timestamp = penelope_kernel::time::parse(NOW).unwrap();
     let agenda = Agenda::new(settings)
         .unwrap()
         .with_clock(Arc::new(move || now));

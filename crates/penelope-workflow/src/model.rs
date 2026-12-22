@@ -86,6 +86,8 @@ pub const WORKTREE_REPO: &str = "repo";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(rename = "watchAfterMs", skip_serializing_if = "Option::is_none")]
+    pub watch_after_ms: Option<u64>,
     #[serde(rename = "maxIterations")]
     pub max_iterations: u32,
     pub budget: Budget,
@@ -116,6 +118,7 @@ impl Default for Settings {
             deploy_workflow: String::new(),
             forms: Default::default(),
             autonomous: false,
+            watch_after_ms: None,
         }
     }
 }
@@ -538,21 +541,26 @@ impl StepResult {
     }
 }
 
-/// Types d'étapes reconnus.
-pub const STEP_KINDS: &[&str] = &[
-    "agent",
-    "sub_agent",
-    "shell",
-    "tool",
-    "user",
-    "parallel",
-    "workflow",
-    "foreach",
-    "wait",
-    "verify",
-    "delivery",
-    "mission",
-];
+/// Une source unique pour la validation du JSON et l'aiguillage exhaustif du pilote.
+macro_rules! step_kinds {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+        pub enum StepKind { $($kind),+ }
+        pub const STEP_KINDS:&[&str]=&[$($name),+];
+        impl<'a> TryFrom<&'a str> for StepKind {
+            type Error=&'a str;
+            fn try_from(raw:&'a str)->Result<Self,Self::Error>{
+                match raw { $($name=>Ok(Self::$kind),)+ other=>Err(other) }
+            }
+        }
+    };
+}
+
+step_kinds! {
+    Agent=>"agent", SubAgent=>"sub_agent", Shell=>"shell", Tool=>"tool",
+    User=>"user", Parallel=>"parallel", Workflow=>"workflow", ForEach=>"foreach",
+    Wait=>"wait", Verify=>"verify", Delivery=>"delivery", Mission=>"mission",
+}
 
 /// Types autorisés comme enfants d'un `parallel` (§12.6).
 pub const PARALLEL_CHILD_KINDS: &[&str] = &["sub_agent", "shell", "tool"];

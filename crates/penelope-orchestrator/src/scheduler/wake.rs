@@ -16,6 +16,7 @@
 use super::*;
 use penelope_kernel::config::TimeRange;
 use penelope_kernel::event::EventDraft;
+use penelope_kernel::time::InstantExt as _;
 use penelope_mcp::supervisor::ServerState;
 use std::time::Instant;
 
@@ -170,9 +171,9 @@ pub fn late_of(
     wake: Option<Wake>,
     quiet: Option<&TimeRange>,
 ) -> Option<Late> {
-    let planned_ms = chrono::DateTime::parse_from_rfc3339(sched.next_run.as_deref()?)
+    let planned_ms = penelope_kernel::time::parse(sched.next_run.as_deref()?)
         .ok()?
-        .timestamp_millis();
+        .as_millisecond();
     let quiet = quiet.is_some_and(|r| r.contains_at(planned_ms, tz) && !r.contains_at(now_ms, tz));
     if !quiet && now_ms - planned_ms < LATE_AFTER_MS {
         return None;
@@ -247,18 +248,20 @@ pub fn held_text(late: &Late, now_ms: i64, tz: &str) -> String {
 
 /// « à 8h30 » ou « le 01/01 à 8h30 » pour le créneau prévu, et l'heure de maintenant.
 fn planned_and_now(late: &Late, now_ms: i64, tz: &str) -> (String, String) {
-    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::Tz::UTC);
+    let zone = tz
+        .parse::<penelope_kernel::time::Tz>()
+        .unwrap_or(penelope_kernel::time::Tz::UTC);
     let local = |ms: i64| {
-        chrono::DateTime::from_timestamp_millis(ms)
+        penelope_kernel::time::millis(ms)
             .unwrap_or_default()
-            .with_timezone(&zone)
+            .zoned(zone)
     };
     let (planned, now) = (local(late.planned_ms), local(now_ms));
-    let hour = |t: &chrono::DateTime<chrono_tz::Tz>| t.format("%-Hh%M").to_string();
-    let when = if planned.date_naive() == now.date_naive() {
+    let hour = |t: &penelope_kernel::time::ZonedDateTime| t.strftime("%-Hh%M").to_string();
+    let when = if planned.date() == now.date() {
         format!("à {}", hour(&planned))
     } else {
-        format!("le {} à {}", planned.format("%d/%m"), hour(&planned))
+        format!("le {} à {}", planned.strftime("%d/%m"), hour(&planned))
     };
     (when, hour(&now))
 }

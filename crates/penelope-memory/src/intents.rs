@@ -5,6 +5,9 @@
 //! cooldown, budget de tirs, expiration.
 
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::event::{EventDraft, EventLog};
+use penelope_kernel::time::InstantExt as _;
+use penelope_store::rusqlite::{OptionalExtension, Transaction};
 use penelope_store::{
     Store, cosine_similarity, decode_embedding, encode_embedding, rusqlite::params,
 };
@@ -359,26 +362,90 @@ impl IntentStore {
             .await
     }
 
-    /// Enregistre un tir : incrémente le compteur, pose le cooldown, termine si le budget
-    /// est épuisé.
+    /// Le classement peut dater d'avant une annulation ou un autre tour.
+    /// Seule la relecture dans la transaction autorise à consommer le budget.
+    fn fire_in(tx: &Transaction<'_>, id: &str, now: i64) -> penelope_store::Result<Option<Intent>> {
+        let current = tx
+            .query_row(&format!("{SELECT} WHERE id=?1"), [id], row_to_intent)
+            .optional()?;
+        if !current.is_some_and(|i| i.is_eligible(now)) {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE intents SET tirs=tirs+1,last_fired=?2,
+            etat=CASE WHEN tirs+1>=budget_tirs THEN 'terminee' ELSE 'tiree' END WHERE id=?1",
+            params![id, ms_to_rfc3339(now)],
+        )?;
+        Ok(Some(tx.query_row(
+            &format!("{SELECT} WHERE id=?1"),
+            [id],
+            row_to_intent,
+        )?))
+    }
+
     pub async fn fire(&self, id: &str) -> penelope_store::Result<Intent> {
-        let (id, now) = (id.to_string(), self.clock.now_rfc3339());
+        let id = id.to_owned();
+        let clock = self.clock.clone();
         self.store
             .write(move |tx| {
-                tx.execute(
-                    "UPDATE intents SET tirs = tirs + 1, last_fired = ?2,
-                     etat = CASE WHEN tirs + 1 >= budget_tirs THEN 'terminee' ELSE 'tiree' END
-                     WHERE id = ?1",
-                    params![id, now],
-                )?;
-                let mut st = tx.prepare(&format!("{SELECT} WHERE id = ?1"))?;
-                let mut rows = st.query([&id])?;
-                let r = rows
-                    .next()?
-                    .ok_or_else(|| penelope_store::StoreError::other("intention introuvable"))?;
-                row_to_intent(r).map_err(penelope_store::StoreError::from)
+                Self::fire_in(tx, &id, clock.now_ms())?.ok_or_else(|| {
+                    penelope_store::StoreError::other("intention absente ou indisponible")
+                })
             })
             .await
+    }
+
+    /// Une seule consommation par tour, y compris si aucun rappel ne correspond.
+    pub async fn for_turn(
+        &self,
+        events: &EventLog,
+        turn: &str,
+        session: &str,
+        text: &str,
+        vector: Option<&[f32]>,
+        max: usize,
+    ) -> penelope_kernel::error::Result<Option<String>> {
+        let key = format!("turn.intents.{turn}");
+        let lookup = key.clone();
+        if let Some(saved) = self
+            .store
+            .read(move |c| penelope_store::kv_get(c, &lookup))
+            .await?
+        {
+            return Ok((!saved.is_empty()).then_some(saved));
+        }
+        let matches = self.matching(text, vector, 0.5, max).await?;
+        let session = session.to_owned();
+        let clock = self.clock.clone();
+        let block = events
+            .commit_with_events(move |tx| {
+                if let Some(saved) = penelope_store::kv_get(tx, &key)? {
+                    return Ok((saved, Vec::new()));
+                }
+                let now = clock.now_ms();
+                let mut lines = Vec::new();
+                let mut drafts = Vec::new();
+                for candidate in matches {
+                    let Some(i) = Self::fire_in(tx, &candidate.id, now)? else {
+                        continue;
+                    };
+                    lines.push(format!("- {} (intention {})", i.texte, i.id));
+                    let payload = serde_json::json!({"intent": i.id, "texte": i.texte});
+                    drafts.push(EventDraft::new("intent.fired", payload).session(&session));
+                }
+                let block = if lines.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "Intentions armées que ce message concerne, à honorer dans la réponse :\n{}",
+                        lines.join("\n")
+                    )
+                };
+                penelope_store::kv_set(tx, &key, &block)?;
+                Ok((block, drafts))
+            })
+            .await?;
+        Ok((!block.is_empty()).then_some(block))
     }
 
     pub async fn cancel(&self, id: &str) -> penelope_store::Result<bool> {
@@ -432,15 +499,15 @@ fn row_to_intent(
 }
 
 fn rfc3339_ms(s: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(s)
-        .map(|d| d.timestamp_millis())
+    penelope_kernel::time::parse(s)
+        .map(|d| d.as_millisecond())
         .unwrap_or(0)
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 #[cfg(test)]
@@ -448,6 +515,60 @@ mod tests {
     use super::*;
     use penelope_kernel::clock::TestClock;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn concurrent_replays_consume_one_budget_and_publish_once() {
+        let s = intents(TestClock::default());
+        let events = EventLog::new(s.store.clone(), s.clock.clone());
+        let mut live = events.subscribe();
+        let intent = s
+            .create("rappel", vec!["agenda".into()], None, 0, 1, None)
+            .await
+            .unwrap();
+        let run = || s.for_turn(&events, "t1", "s1", "agenda", None, 3);
+        let (a, b) = tokio::join!(run(), run());
+        let block = a.unwrap().unwrap();
+        assert_eq!(b.unwrap().unwrap(), block);
+        assert!(block.contains(&intent.id));
+        assert_eq!(live.try_recv().unwrap().kind, "intent.fired");
+        assert!(live.try_recv().is_err());
+        assert!(s.fire(&intent.id).await.is_err());
+        assert!(
+            s.for_turn(&events, "t2", "s2", "agenda", None, 3)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(s.all().await.unwrap()[0].tirs, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_journal_rolls_back_reminder_and_replay_cache() {
+        let s = intents(TestClock::default());
+        let events = EventLog::new(s.store.clone(), s.clock.clone());
+        let mut live = events.subscribe();
+        let i = s
+            .create("rappel", vec!["agenda".into()], None, 0, 1, None)
+            .await
+            .unwrap();
+        s.store.write(|tx|{tx.execute_batch("CREATE TRIGGER reject_fire BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'panne'); END;")?;Ok(())}).await.unwrap();
+        assert!(
+            s.for_turn(&events, "t1", "s1", "agenda", None, 3)
+                .await
+                .is_err()
+        );
+        assert!(live.try_recv().is_err());
+        assert_eq!(s.all().await.unwrap()[0].tirs, 0);
+        assert!(
+            s.store
+                .read(|c| penelope_store::kv_get(c, "turn.intents.t1"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(s.cancel(&i.id).await.unwrap());
+        assert!(s.fire(&i.id).await.is_err());
+    }
 
     fn intents(clock: TestClock) -> IntentStore {
         IntentStore::new(Store::open_memory().unwrap(), Arc::new(clock))

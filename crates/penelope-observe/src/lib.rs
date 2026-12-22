@@ -82,7 +82,7 @@ impl DailyFile {
     }
 
     fn today() -> String {
-        chrono::Utc::now().format("%Y-%m-%d").to_string()
+        jiff::Timestamp::now().strftime("%Y-%m-%d").to_string()
     }
 
     fn write_line(&self, buf: &[u8]) -> std::io::Result<()> {
@@ -117,7 +117,8 @@ impl DailyFile {
     }
 
     fn purge_old(&self) {
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(self.retention_days as i64);
+        let cutoff = jiff::Timestamp::now()
+            - jiff::SignedDuration::from_hours(self.retention_days as i64 * 24);
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
         };
@@ -132,8 +133,8 @@ impl DailyFile {
             else {
                 continue;
             };
-            if let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                && d < cutoff.date_naive()
+            if let Ok(d) = jiff::civil::Date::strptime("%Y-%m-%d", day)
+                && d < jiff::tz::TimeZone::UTC.to_datetime(cutoff).date()
             {
                 let _ = std::fs::remove_file(e.path());
             }
@@ -316,8 +317,8 @@ mod tests {
     #[test]
     fn retention_deletes_old_files() {
         let dir = tempfile::tempdir().unwrap();
-        let old = (chrono::Utc::now() - chrono::Duration::days(30))
-            .format("%Y-%m-%d")
+        let old = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30 * 24))
+            .strftime("%Y-%m-%d")
             .to_string();
         std::fs::write(dir.path().join(format!("penelope-{old}.jsonl")), b"x").unwrap();
         let f = DailyFile::new(dir.path(), "penelope", 14).unwrap();

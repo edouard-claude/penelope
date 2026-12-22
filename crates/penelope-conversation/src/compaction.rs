@@ -339,8 +339,8 @@ pub async fn last_prompt(s: &Services, session_id: &str) -> Option<(u64, i64)> {
         .ok()
         .flatten();
     row.map(|(prompt, ts)| {
-        let ms = chrono::DateTime::parse_from_rfc3339(&ts)
-            .map(|t| t.timestamp_millis())
+        let ms = penelope_kernel::time::parse(&ts)
+            .map(|t| t.as_millisecond())
             .unwrap_or(0);
         (prompt.max(0) as u64, ms)
     })

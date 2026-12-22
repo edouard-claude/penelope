@@ -103,7 +103,17 @@ async fn blocked_runs_can_be_resumed() {
         .unwrap();
     assert_eq!(r.state, RunState::Blocked);
 
-    rs.control(&run.id, &Control::Resume).await.unwrap();
+    assert!(rs.control(&run.id, &Control::Resume).await.is_err());
+    rs.control(&run.id, &Control::RetryStep).await.unwrap();
+    assert_eq!(
+        rs.get(&run.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .current_step
+            .as_deref(),
+        Some("un")
+    );
     assert_eq!(
         rs.get(&run.id).await.unwrap().unwrap().state,
         RunState::Running
@@ -347,10 +357,13 @@ fn limits_are_checked() {
         error: None,
         parent_run: None,
         depth: 0,
+        revision: 0,
+        blocked_step: None,
+        definition: None,
     };
-    let t0 = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+    let t0 = penelope_kernel::time::parse("2026-01-01T00:00:00Z")
         .unwrap()
-        .timestamp_millis();
+        .as_millisecond();
     assert_eq!(check_limits(&base, &budget, t0), Limit::Ok);
     assert_eq!(
         check_limits(
@@ -421,3 +434,49 @@ async fn a_run_created_under_a_chosen_id_exists_once() {
 }
 
 mod budget;
+
+#[tokio::test]
+async fn stale_attempt_cannot_finish_after_pause_and_resume() {
+    let rs = runs(TestClock::default()).await;
+    let run = rs
+        .create(&workflow(), "s1", json!({}), None, None, 0)
+        .await
+        .unwrap();
+    rs.control(&run.id, &Control::Pause).await.unwrap();
+    rs.control(&run.id, &Control::Resume).await.unwrap();
+    assert!(
+        rs.advance_visit(&run, "un", &StepResult::Success, json!({}), DONE, None)
+            .await
+            .is_err()
+    );
+    assert!(rs.trace(&run.id).await.unwrap().is_empty());
+    assert_eq!(
+        rs.get(&run.id).await.unwrap().unwrap().state,
+        RunState::Running
+    );
+}
+
+#[tokio::test]
+async fn stale_controls_cannot_override_a_new_pause() {
+    let rs = runs(TestClock::default()).await;
+    let run = rs
+        .create(&workflow(), "s1", json!({}), None, None, 0)
+        .await
+        .unwrap();
+    rs.control_visit(&run, &Control::Pause).await.unwrap();
+    let paused = rs.get(&run.id).await.unwrap().unwrap();
+    rs.control_visit(&paused, &Control::Resume).await.unwrap();
+    rs.control(&run.id, &Control::Pause).await.unwrap();
+    for op in [Control::Cancel, Control::Resume, Control::SkipStep] {
+        assert!(rs.control_visit(&paused, &op).await.is_err());
+    }
+    assert!(rs.transition(&run, RunState::Failed, None).await.is_err());
+    assert!(rs.skip_visit(&paused, "un", "deux", None).await.is_err());
+    let latest = rs.get(&run.id).await.unwrap().unwrap();
+    assert_eq!(latest.state, RunState::Paused);
+    let next = rs.skip_visit(&latest, "un", "deux", None).await.unwrap();
+    assert_eq!(next.revision, latest.revision + 1);
+    assert_eq!(next.state, RunState::Running);
+    assert_eq!(next.current_step.as_deref(), Some("deux"));
+    assert_eq!(rs.trace(&run.id).await.unwrap().len(), 1);
+}

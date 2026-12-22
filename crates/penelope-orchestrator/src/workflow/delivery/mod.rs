@@ -12,7 +12,7 @@
 //! E2E rouge) ; tout ce qui n'est pas `passed` pose la carte, avec la raison en clair.
 
 use super::*;
-use penelope_kernel::effects::{EffectKind, UnknownDecision};
+use penelope_kernel::effects::EffectKind;
 use penelope_workflow::delivery::config::{self, CONFIG_PATH, Discovered, FileConfig, Missing};
 use penelope_workflow::delivery::verdicts::{CI_UNAVAILABLE_LIMIT, CiVerdict, ci_backoff_ms};
 use penelope_workflow::delivery::{
@@ -252,14 +252,8 @@ async fn plan_effect(
         .idempotent(true);
     let id = match s.effects.plan(spec).await? {
         Planned::Replayed(v) => return Ok(Err(Some(v))),
-        Planned::InFlight(_) => return Ok(Err(None)),
-        // Un effet idempotent n'attend pas de décision : le forgeur dira ce qui a été fait.
-        Planned::NeedsDecision(id) => {
-            s.effects
-                .resolve_unknown(&id, UnknownDecision::Retry)
-                .await?;
-            id
-        }
+        Planned::Ignored => anyhow::bail!("livraison ignorée"),
+        Planned::InFlight(_) | Planned::NeedsDecision(_) => return Ok(Err(None)),
         Planned::Fresh(id) => id,
     };
     s.effects.dispatching(&id).await?;

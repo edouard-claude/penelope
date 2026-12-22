@@ -208,6 +208,7 @@ pub(super) async fn event(
     for ev in matching {
         let mut vars = base.clone();
         vars.insert("event".to_string(), ev.kind.clone());
+        vars.insert("event_id".into(), ev.id.to_string());
         vars.insert("payload".to_string(), ev.payload.to_string());
         if let Some(sid) = &ev.session_id {
             vars.insert("session".to_string(), sid.clone());

@@ -73,9 +73,13 @@ pub fn gauge_line(q: &Quota, now_ms: i64) -> String {
 
 /// Heure locale de remise à zéro, `HH:MM`.
 fn reset_clock(reset_at_s: i64) -> String {
-    chrono::DateTime::from_timestamp(reset_at_s, 0)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_else(|| "?".into())
+    penelope_kernel::time::Timestamp::new(reset_at_s, 0)
+        .map(|t| {
+            t.to_zoned_datetime(penelope_kernel::time::TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| "?".into())
 }
 
 /// Alerte le propriétaire quand la fenêtre se remplit : **une seule fois par fenêtre**,

@@ -14,7 +14,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-chrono.workspace = true
 regex.workspace = true
 penelope-kernel.workspace = true
 penelope-store.workspace = true

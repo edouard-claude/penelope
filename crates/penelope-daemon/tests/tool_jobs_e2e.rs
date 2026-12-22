@@ -225,7 +225,8 @@ async fn a_long_sub_agent_job_frees_the_turn_and_stop_interrupts_it() {
     assert_eq!(d.services.jobs.cancel_session(&sid), 1);
     let done = settled(&d, &job.id).await;
     assert_eq!(done.state, TaskState::Cancelled, "{done:?}");
-    assert_eq!(effect_state(&d, &effect).await, "failed");
+    assert_eq!(effect_state(&d, &effect).await, "unknown");
+    assert_eq!(cards_for(&d, &effect).await, 1);
 
     let calls = p.call_count();
     tokio::time::sleep(Duration::from_millis(1_000)).await;
@@ -235,6 +236,7 @@ async fn a_long_sub_agent_job_frees_the_turn_and_stop_interrupts_it() {
         "le sous-agent appelle encore le modèle"
     );
 
+    settle_unknown(&d, &effect).await;
     // L'annulation revient dans la conversation, comme toute fin de job.
     assert_eq!(
         penelope_daemon::tool_jobs::deliver_due(&d).await.unwrap(),
@@ -250,6 +252,25 @@ async fn a_long_sub_agent_job_frees_the_turn_and_stop_interrupts_it() {
         "{}",
         nudge.payload
     );
+}
+
+async fn settle_unknown(d: &Daemon, effect: &str) {
+    assert_eq!(penelope_daemon::tool_jobs::deliver_due(d).await.unwrap(), 0);
+    let a = d
+        .services
+        .approvals
+        .pending_for_effect(effect)
+        .await
+        .unwrap()
+        .unwrap();
+    penelope_daemon::agent::decide_approval(
+        &d.services,
+        a.id.as_str(),
+        &penelope_hitl::Decision::deny("cli", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(effect_state(d, effect).await, "ignored");
 }
 
 async fn cards_for(d: &Daemon, effect: &str) -> usize {
@@ -278,12 +299,9 @@ async fn effects_of(d: &Daemon, tool: &str) -> usize {
         .unwrap() as usize
 }
 
-/// T19 : un redémarrage pendant un job. Le job devient `failed` avec sa raison, son
-/// effet aussi — un job est observable, sa complétion n'est pas inconnaissable —, aucune
-/// carte `effect_unknown` ne part, même après un second démarrage, rien n'est relancé, et
-/// un tour `Nudge` le dit dans la conversation (décision 0012, révisée au lot K).
+/// Le job est perdu. Son effet reste à vérifier, avec une seule demande durable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restart_during_a_job_fails_it_and_says_so_without_a_card() {
+async fn a_lost_job_requires_one_decision_even_after_two_restarts() {
     let dir = tempfile::tempdir().unwrap();
     let (d, p) = daemon_at(dir.path()).await;
     let sid = session(&d).await;
@@ -296,7 +314,7 @@ async fn a_restart_during_a_job_fails_it_and_says_so_without_a_card() {
     let (after, _p) = daemon_at(dir.path()).await;
     let report = after.recover().await.unwrap();
     assert_eq!(report.tool_jobs_lost, 1, "{report:?}");
-    assert_eq!(report.effects_unknown, 0, "{report:?}");
+    assert_eq!(report.effects_unknown, 1, "{report:?}");
     // Le premier daemon n'est pas mort, lui : la reprise tue son `sleep` orphelin, et sa
     // tâche de job conclut à retardement. On attend cette conclusion fantôme, qui ne doit
     // rien réécrire, au lieu de lire l'état avant ou après selon la charge de la machine.
@@ -316,9 +334,12 @@ async fn a_restart_during_a_job_fails_it_and_says_so_without_a_card() {
             .unwrap()
             .contains("redémarré")
     );
-    assert_eq!(effect_state(&after, &effect).await, "failed");
-    assert_eq!(cards_for(&after, &effect).await, 0, "aucune carte");
+    assert_eq!(effect_state(&after, &effect).await, "unknown");
+    assert_eq!(cards_for(&after, &effect).await, 1, "une seule carte");
 
+    after.recover().await.unwrap();
+    assert_eq!(cards_for(&after, &effect).await, 1);
+    settle_unknown(&after, &effect).await;
     // Le modèle l'apprend dans la conversation.
     assert_eq!(
         penelope_daemon::tool_jobs::deliver_due(&after)
@@ -335,7 +356,7 @@ async fn a_restart_during_a_job_fails_it_and_says_so_without_a_card() {
         "{text}"
     );
 
-    // Un second démarrage ne relance rien, ne redemande rien, ne relivre rien.
+    // Après décision, un redémarrage ne relance rien, ne redemande rien, ne relivre rien.
     after.recover().await.unwrap();
     assert_eq!(cards_for(&after, &effect).await, 0);
     assert_eq!(

@@ -102,8 +102,8 @@ pub fn rule_note(r: &penelope_hitl::PolicyRule, now_ms: i64) -> Option<String> {
             return Some("inutile : les lectures passent sans demande".into());
         }
     }
-    let created = chrono::DateTime::parse_from_rfc3339(&r.created_at)
-        .map(|t| t.timestamp_millis())
+    let created = penelope_kernel::time::parse(&r.created_at)
+        .map(|t| t.as_millisecond())
         .unwrap_or(now_ms);
     if r.hits == 0 && now_ms - created > 7 * 86_400_000 {
         return Some("jamais utilisée depuis sa création, il y a plus d'une semaine".into());

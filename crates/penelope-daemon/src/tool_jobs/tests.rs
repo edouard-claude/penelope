@@ -149,9 +149,9 @@ fn a_job_reports_its_age() {
         created_at: "2026-09-23T10:00:00Z".into(),
         updated_at: "2026-09-23T10:00:00Z".into(),
     };
-    let now = chrono::DateTime::parse_from_rfc3339("2026-09-23T10:02:30Z")
+    let now = penelope_kernel::time::parse("2026-09-23T10:02:30Z")
         .unwrap()
-        .timestamp_millis();
+        .as_millisecond();
     assert_eq!(job.age_s(now), 150);
     assert_eq!(job.view(now)["state"], "working");
 }
@@ -565,7 +565,10 @@ async fn a_panicking_job_is_closed_not_left_dispatching() {
         })
         .await
         .unwrap();
-    assert_eq!(state, "failed", "l'effet ne reste pas `dispatching`");
+    assert_eq!(
+        state, "unknown",
+        "une panique après émission impose une décision"
+    );
 }
 
 /// #204 et #104 : lancer un job expose les outils de suivi à la session. Sans ça, le

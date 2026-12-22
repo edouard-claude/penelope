@@ -75,7 +75,7 @@ pub async fn effective_budget(s: &Services, run: &Run, declared: &Budget) -> Bud
 
 /// Plafonds propres à un run, posés à son départ : `itemBudget` d'un élément de
 /// `foreach` (#338). Seuls les plafonds non nuls remplacent ceux du workflow.
-pub(super) async fn set_caps(s: &Services, run_id: &str, b: &Budget) -> anyhow::Result<()> {
+pub(super) fn item_caps(run_id: &str, b: &Budget) -> (String, String) {
     let mut caps = serde_json::Map::new();
     if b.max_usd > 0.0 {
         caps.insert("max_usd".into(), json!(b.max_usd));
@@ -89,8 +89,7 @@ pub(super) async fn set_caps(s: &Services, run_id: &str, b: &Budget) -> anyhow::
             caps.insert(k.into(), json!(v));
         }
     }
-    s.kv_set(&budget_key(run_id), &Value::Object(caps).to_string())
-        .await
+    (budget_key(run_id), Value::Object(caps).to_string())
 }
 
 /// Borne atteinte, avec ses chiffres et la commande qui la relève (issue #136, #337).

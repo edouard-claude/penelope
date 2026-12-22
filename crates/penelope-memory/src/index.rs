@@ -13,9 +13,11 @@ use penelope_store::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod forget;
 mod freshness;
 mod search;
 mod signals;
+mod timeline;
 
 use freshness::age_days;
 
@@ -323,9 +325,9 @@ impl MemoryIndex {
     /// réponse (planification, relance), compté en plus sous
     /// `memory.recall.misses.unattended.<jour>` (#450).
     pub async fn count_recall_miss(&self, unattended: bool) {
-        let day = chrono::DateTime::from_timestamp_millis(self.clock.now_ms())
+        let day = penelope_kernel::time::millis(self.clock.now_ms())
             .unwrap_or_default()
-            .format("%Y-%m-%d")
+            .strftime("%Y-%m-%d")
             .to_string();
         let mut keys = vec![format!("memory.recall.misses.{day}")];
         if unattended {
@@ -353,10 +355,51 @@ impl MemoryIndex {
     /// Insère ou met à jour une entrée, avec sa provenance. `maj` n'avance que si le
     /// contenu a changé (`freshness::UPSERT`).
     pub async fn upsert(&self, e: &IndexedEntry, prov: &Provenance) -> penelope_store::Result<()> {
+        self.persist(e, prov, None, &[]).await
+    }
+
+    /// Retrait et insertion partagent la transaction, y compris les index de recherche.
+    pub async fn supersede(
+        &self,
+        e: &IndexedEntry,
+        prov: &Provenance,
+    ) -> penelope_store::Result<()> {
+        self.persist(
+            e,
+            prov,
+            Some(prov.supersedes_uid.clone().unwrap_or_default()),
+            &[],
+        )
+        .await
+    }
+
+    async fn persist(
+        &self,
+        e: &IndexedEntry,
+        prov: &Provenance,
+        previous: Option<String>,
+        sources: &[String],
+    ) -> penelope_store::Result<()> {
+        let sources = sources.to_vec();
         let row = e.clone();
         let p = prov.clone();
         self.store
             .write(move |tx| {
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM kv WHERE k='memory.forgotten.' || ?1)", [&row.uid], |r| r.get::<_,bool>(0))? {
+                    return Ok(());
+                }
+                if let Some(old) = previous {
+                    if old.is_empty() || old == row.uid || tx.execute(
+                        "UPDATE mem_entries SET statut='retiree', retired_at=?2 WHERE uid=?1 AND statut != 'retiree'
+                         AND NOT EXISTS (SELECT 1 FROM mem_entries WHERE uid=?3)",
+                        params![old, p.observed_at, row.uid],
+                    )? != 1 {
+                        return Err(penelope_store::rusqlite::Error::QueryReturnedNoRows.into());
+                    }
+                    tx.execute("INSERT INTO mem_flags(uid,sensible,expire) SELECT ?1,sensible,expire FROM mem_flags WHERE uid=?2", params![row.uid,old])?;
+                    tx.execute("DELETE FROM mem_fts WHERE uid=?1", [&old])?;
+                    tx.execute("DELETE FROM kv WHERE k GLOB 't2.snapshot.*'", [])?;
+                }
                 tx.execute(
                     freshness::UPSERT,
                     params![
@@ -382,6 +425,10 @@ impl MemoryIndex {
                     ],
                 )?;
 
+                for id in &sources {
+                    tx.execute("INSERT OR IGNORE INTO mem_evidence(uid,content_hash,candidate_id)
+                      SELECT ?1,?2,id FROM mem_candidates WHERE id=?3 AND origin='owner' AND state NOT IN ('rejected','expired')",params![row.uid,row.content_hash,id])?;
+                }
                 tx.execute("DELETE FROM mem_fts WHERE uid = ?1", [&row.uid])?;
                 tx.execute(
                     "INSERT INTO mem_fts(text, declencheurs, uid) VALUES(?1,?2,?3)",
@@ -692,39 +739,6 @@ impl MemoryIndex {
             })
             .await
     }
-
-    /// Retire toutes les entrées dérivées d'une session (`/forget`, §6.5).
-    pub async fn forget_session(&self, session_id: &str) -> penelope_store::Result<Vec<String>> {
-        let sid = session_id.to_string();
-        let now = self.clock.now_rfc3339();
-        self.store
-            .write(move |tx| {
-                let uids: Vec<String> = {
-                    let mut st =
-                        tx.prepare("SELECT uid FROM mem_provenance WHERE session_id = ?1")?;
-                    let rows = st.query_map([&sid], |r| r.get::<_, String>(0))?;
-                    let mut v = Vec::new();
-                    for r in rows {
-                        v.push(r?);
-                    }
-                    v
-                };
-                for uid in &uids {
-                    tx.execute(
-                        "UPDATE mem_entries SET statut='retiree', retired_at=?2 WHERE uid=?1",
-                        params![uid, now],
-                    )?;
-                    tx.execute("DELETE FROM mem_fts WHERE uid = ?1", [uid])?;
-                }
-                tx.execute(
-                    "UPDATE mem_candidates SET state='rejected',
-                     reject_reason='session oubliée' WHERE session_id = ?1",
-                    [&sid],
-                )?;
-                Ok(uids)
-            })
-            .await
-    }
 }
 
 /// Mots vides du français (et de l'anglais courant) : « comment » ramenait 330 lignes et
@@ -782,6 +796,11 @@ fn stem(term: &str) -> String {
     }
 }
 
+// Les identifiants tels que module1 et module10 désignent des sujets distincts.
+fn exact_identifier(term: &str) -> bool {
+    term.chars().any(|c| c.is_ascii_digit()) && term.chars().any(char::is_alphabetic)
+}
+
 /// Requête FTS assainie.
 pub fn fts_query(q: &str) -> String {
     // Deux mots de même racine font le même parcours : une seule fois.
@@ -790,7 +809,13 @@ pub fn fts_query(q: &str) -> String {
         .iter()
         .map(|w| stem(w))
         .filter(|root| seen.insert(root.clone()))
-        .map(|root| format!("\"{root}\"*"))
+        .map(|root| {
+            if exact_identifier(&root) {
+                format!("\"{root}\"")
+            } else {
+                format!("\"{root}\"*")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" OR ")
 }
@@ -813,7 +838,11 @@ pub fn coverage(terms: &[String], text: &str) -> f64 {
         .iter()
         .filter(|t| {
             let root = fold(&stem(t));
-            words.iter().any(|w| w.starts_with(&root))
+            if exact_identifier(&root) {
+                words.contains(&root)
+            } else {
+                words.iter().any(|w| w.starts_with(&root))
+            }
         })
         .count();
     found as f64 / terms.len() as f64

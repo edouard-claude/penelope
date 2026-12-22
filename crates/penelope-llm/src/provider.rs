@@ -257,6 +257,28 @@ pub struct ProviderSet {
 }
 
 impl ProviderSet {
+    /// Validate the actual cached endpoint as well as the configured one.
+    pub fn resolve_loopback(
+        &self,
+        model_id: &str,
+    ) -> std::result::Result<Arc<dyn Provider>, String> {
+        let bare = crate::catalog::strip_provider(model_id);
+        if matches!(
+            crate::catalog::provider_of(model_id),
+            "local" | "openai_compat"
+        ) && let Some(p) = self
+            .extra
+            .iter()
+            .find(|(ids, _)| ids.iter().any(|id| id == bare))
+            .map(|(_, p)| p)
+            .or(self.compat.as_ref())
+            && penelope_kernel::config::loopback_url(p.base_url())
+        {
+            return Ok(p.clone());
+        }
+        Err("serveur d’inférence sur cette machine indisponible".into())
+    }
+
     pub fn get(&self, model_id: &str) -> Option<Arc<dyn Provider>> {
         match crate::catalog::provider_of(model_id) {
             // Un modèle `codex:` ne part **jamais** ailleurs : aucun autre fournisseur ne

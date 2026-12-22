@@ -1,6 +1,7 @@
 //! Durées et plages horaires lisibles de la configuration.
 
 use super::*;
+use crate::time::InstantExt as _;
 
 /// Analyse une durée lisible : `500ms`, `30s`, `15m`, `6h`, `90d`.
 pub fn parse_duration(s: &str) -> Result<std::time::Duration> {
@@ -81,13 +82,12 @@ impl TimeRange {
 
 /// Minute du jour (0..1440) de `ms` dans le fuseau `tz`, UTC si le fuseau est inconnu.
 pub fn minute_of_day(ms: i64, tz: &str) -> u32 {
-    use chrono::Timelike;
-    let utc = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
-    let local = match tz.parse::<chrono_tz::Tz>() {
-        Ok(zone) => utc.with_timezone(&zone).naive_local().time(),
-        Err(_) => utc.naive_utc().time(),
+    let utc = crate::time::millis(ms).unwrap_or_default();
+    let local = match tz.parse::<crate::time::Tz>() {
+        Ok(zone) => utc.zoned(zone).datetime().time(),
+        Err(_) => utc.utc_datetime().time(),
     };
-    local.hour() * 60 + local.minute()
+    local.hour() as u32 * 60 + local.minute() as u32
 }
 
 fn hhmm(minute: u32) -> String {

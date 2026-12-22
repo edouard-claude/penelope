@@ -964,10 +964,19 @@ async fn a_run_cannot_stop_itself_or_its_series() {
             "{op} {target} : {err}"
         );
     }
-    e.execute(
-        "workflow_control",
-        &json!({"run_id": other.id, "op": "pause"}),
-    )
-    .await
-    .unwrap();
+    let err = e
+        .execute("workflow_control", &json!({"run_id":other.id,"op":"pause"}))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("sans orchestrateur"));
+    assert_eq!(
+        e.services
+            .runs
+            .get(&other.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision,
+        other.revision
+    );
 }

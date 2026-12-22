@@ -160,8 +160,8 @@ fn observe(map: &mut BTreeMap<String, Blocked>, st: &ServerStatus, now: i64) {
         let worked = st
             .last_ok
             .as_deref()
-            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .is_some_and(|t| t.timestamp_millis() > b.since_ms);
+            .and_then(|t| penelope_kernel::time::parse(t).ok())
+            .is_some_and(|t| t.as_millisecond() > b.since_ms);
         if st.state.is_usable() || st.state == ServerState::Disabled || worked {
             b.over_ms = Some(now);
         }

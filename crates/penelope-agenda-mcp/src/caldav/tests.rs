@@ -8,8 +8,8 @@ fn client(url: &str) -> Client {
     Client::new(url, USER, PASSWORD, Duration::from_secs(5)).unwrap()
 }
 
-fn utc(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+fn utc(s: &str) -> Timestamp {
+    penelope_kernel::time::parse(s).unwrap()
 }
 
 #[tokio::test]

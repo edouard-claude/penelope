@@ -235,3 +235,128 @@ async fn the_wall_clock_bound_does_not_count_the_owner_wait() {
         "la borne tient toujours pour le travail"
     );
 }
+
+#[tokio::test]
+async fn simultaneous_starts_respect_one_slot() {
+    let e = env().await;
+    install(&e.d, waiting("single", "hold")).await;
+    let sender = owner();
+    let launch = || start_run(&e.d, "single", json!({}), &sender, None, 0);
+    let (a, b) = tokio::join!(launch(), launch());
+    let states = [a.unwrap().state, b.unwrap().state];
+    assert!(states.contains(&RunState::Running));
+    assert!(states.contains(&RunState::Paused));
+}
+
+#[tokio::test]
+async fn a_checkpoint_skips_the_action_and_is_consumed_with_the_transition() {
+    let e = env().await;
+    install(&e.d, waiting("reprise", "hold")).await;
+    let run = start_run(&e.d, "reprise", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let key = format!("wf.checkpoint.{}", run.id);
+    e.d.services
+        .kv_set(
+            &key,
+            &json!({"Result":{"result":{"choice":"Oui"},"output":{"choice":"Oui"}}}).to_string(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Done);
+    assert!(e.d.services.kv_get(&key).await.unwrap().is_none());
+    let saved = e.d.services.runs.get(&run.id).await.unwrap().unwrap();
+    assert_eq!(saved.step_outputs["choisir"]["choice"], "Oui");
+    assert_eq!(saved.iterations, 1);
+}
+
+#[tokio::test]
+async fn a_deferred_retry_does_not_run_early_or_lose_its_attempt() {
+    let e = env().await;
+    install(
+        &e.d,
+        wf(
+            "backoff",
+            "try",
+            json!([{"id":"try","type":"shell","command":"echo try >> attempts; exit 3",
+        "retry":{"max":1,"backoffMs":60000},"transitions":[{"goto":"$done","condition":{"type":"step_result","result":"success"}},{"goto":"$blocked"}]}]),
+        ),
+    )
+    .await;
+    let run = start_run(&e.d, "backoff", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let path = std::path::Path::new(run.workdir.as_ref().unwrap()).join("attempts");
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    e.d.ports.orchestrator.set(None);
+    let Harness { dir, cx, .. } = e.d;
+    drop(cx);
+    let restarted = Harness::open(dir, Arc::new(e.clock.clone())).await;
+    e.clock.advance_ms(59_999);
+    assert_eq!(drive(&restarted, &run.id).await.unwrap(), RunState::Running);
+    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+    e.clock.advance_ms(1);
+    assert_eq!(drive(&restarted, &run.id).await.unwrap(), RunState::Blocked);
+    assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 2);
+}
+
+#[tokio::test]
+async fn one_alert_per_overdue_run() {
+    let e = env().await;
+    e.clock.advance_ms(8 * 3600 * 1000);
+    let mut raw = waiting("lent", "hold");
+    raw["settings"]["watchAfterMs"] = json!(10000);
+    install(&e.d, raw).await;
+    let run = start_run(&e.d, "lent", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let s = &e.d.services;
+    let initial = e.r.texts().len();
+    let slot = &e.d.ports.messenger;
+    vigilance::check(s, slot).await.unwrap();
+    assert_eq!(initial, e.r.texts().len());
+    e.clock.advance_ms(10001);
+    vigilance::check(s, slot).await.unwrap();
+    vigilance::check(s, slot).await.unwrap();
+    assert_eq!(initial + 1, e.r.texts().len());
+    assert!(e.r.texts().last().unwrap().contains(&run.id));
+}
+
+#[tokio::test]
+async fn successful_runs_calibrate_only_the_same_definition() {
+    let e = env().await;
+    let mut raw = waiting("calibre", "hold");
+    raw["settings"]["watchAfterMs"] = json!(1000);
+    install(&e.d, raw.clone()).await;
+    for ms in [10000, 20000, 200000] {
+        let run = start_run(&e.d, "calibre", json!({}), &owner(), None, 0)
+            .await
+            .unwrap();
+        e.clock.advance_ms(ms);
+        e.d.services
+            .runs
+            .advance(
+                &run.id,
+                "choisir",
+                &StepResult::Success,
+                json!({}),
+                DONE,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let run = start_run(&e.d, "calibre", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let status = run_status(&e.d.services, &run.id).await.unwrap();
+    assert_eq!(status["watch"]["samples"], 3);
+    assert_eq!(status["watch"]["alertAfterMs"], 40000);
+    raw["settings"]["watchAfterMs"] = json!(2000);
+    let mut changed = run;
+    changed.definition = Some(Workflow::from_json(&raw.to_string()).unwrap().to_json());
+    let stats =
+        serde_json::to_value(vigilance::stats(&e.d.services, &changed).await.unwrap()).unwrap();
+    assert_eq!(stats["samples"], 0);
+    assert_eq!(stats["alertAfterMs"], 2000);
+}

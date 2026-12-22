@@ -5,6 +5,7 @@
 //! sécurité de la mémoire. Un secret ou un contenu suspect n'y entre jamais.
 
 use penelope_app::services::Services;
+use penelope_kernel::time::InstantExt as _;
 use penelope_memory::index::simple_entry;
 use penelope_memory::{IndexedEntry, Level, Provenance};
 use std::path::Path;
@@ -192,7 +193,7 @@ pub async fn forget(s: &Services, vault: &Path, uid: &str) -> Result<bool, Strin
             Ok(penelope_memory::edit::remove_entry(raw, uid).unwrap_or_else(|| raw.to_string()))
         })?;
     }
-    s.memory.retire(uid).await.map_err(|e| e.to_string())?;
+    s.memory.forget_uid(uid).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -630,8 +631,9 @@ pub async fn migrate_wiki(s: &Services, vault: &Path) -> Result<Migration, Strin
                 .and_then(|md| md.modified())
                 .ok()
                 .map(|t| {
-                    chrono::DateTime::<chrono::Utc>::from(t)
-                        .format("%Y-%m-%d")
+                    penelope_kernel::time::Timestamp::try_from(t)
+                        .unwrap_or_default()
+                        .strftime("%Y-%m-%d")
                         .to_string()
                 })
                 .unwrap_or_else(|| day.clone());
@@ -698,10 +700,10 @@ pub fn day(s: &Services) -> String {
 
 fn today(s: &Services) -> String {
     let cfg = s.config.config();
-    let utc = chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-    match cfg.owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => utc.with_timezone(&tz).format("%Y-%m-%d").to_string(),
-        Err(_) => utc.format("%Y-%m-%d").to_string(),
+    let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+    match cfg.owner.timezone.parse::<penelope_kernel::time::Tz>() {
+        Ok(tz) => utc.zoned(tz).strftime("%Y-%m-%d").to_string(),
+        Err(_) => utc.strftime("%Y-%m-%d").to_string(),
     }
 }
 

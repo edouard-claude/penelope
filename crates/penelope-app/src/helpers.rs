@@ -5,6 +5,7 @@
 
 use crate::bus::Origin;
 use crate::services::Services;
+use penelope_kernel::time::InstantExt as _;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -19,13 +20,10 @@ pub fn vault_dir(s: &Services) -> std::path::PathBuf {
 /// Date et heure locales du propriétaire, lisibles.
 pub fn local_now(s: &Services) -> String {
     let cfg = s.config.config();
-    let utc = chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-    match cfg.owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => utc
-            .with_timezone(&tz)
-            .format("%A %d %B %Y, %H:%M")
-            .to_string(),
-        Err(_) => utc.format("%A %d %B %Y, %H:%M UTC").to_string(),
+    let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+    match cfg.owner.timezone.parse::<penelope_kernel::time::Tz>() {
+        Ok(tz) => utc.zoned(tz).strftime("%A %d %B %Y, %H:%M").to_string(),
+        Err(_) => utc.strftime("%A %d %B %Y, %H:%M UTC").to_string(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Cartes d'approbation, d'effet incertain, de lancement, OAuth, mémoire, confirmation.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 impl TelegramGateway {
     // ================================================================ cartes
@@ -319,11 +320,11 @@ impl TelegramGateway {
             request
         };
         let tz = s.config.config().owner.timezone.clone();
-        let when = chrono::DateTime::parse_from_rfc3339(&a.created_at)
+        let when = penelope_kernel::time::parse(&a.created_at)
             .ok()
-            .map(|t| match tz.parse::<chrono_tz::Tz>() {
-                Ok(tz) => t.with_timezone(&tz).format("%d/%m à %H:%M").to_string(),
-                Err(_) => t.format("%d/%m à %H:%M UTC").to_string(),
+            .map(|t| match tz.parse::<penelope_kernel::time::Tz>() {
+                Ok(tz) => t.zoned(tz).strftime("%d/%m à %H:%M").to_string(),
+                Err(_) => t.strftime("%d/%m à %H:%M UTC").to_string(),
             })
             .unwrap_or_default();
         let mut vars = BTreeMap::new();

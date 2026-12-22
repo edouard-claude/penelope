@@ -202,3 +202,34 @@ async fn operations_on_unknown_entries_are_refused() {
         "entites/martin.md"
     );
 }
+
+#[tokio::test]
+async fn supersession_rechecks_the_note_before_replacing_it() {
+    let (_dir, d, _) = daemon().await;
+    let s = &d.services;
+    let vault = crate::helpers::vault_dir(s);
+    let uid = crate::vault_ops::remember(s, &vault, Level::Profil, "Je préfère Orion", "chat")
+        .await
+        .unwrap();
+    let path = vault.join("profil.md");
+    let modified = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Orion", "Vega");
+    std::fs::write(&path, &modified).unwrap();
+    let op = Operation::SupersedeEntry {
+        uid: uid.clone(),
+        text: "Je préfère Saturne".into(),
+        reason: None,
+    };
+    assert!(apply(&d, &vault, &op, "test").await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), modified);
+    assert!(
+        s.memory
+            .get(&uid)
+            .await
+            .unwrap()
+            .unwrap()
+            .retired_at
+            .is_none()
+    );
+}

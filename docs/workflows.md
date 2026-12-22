@@ -105,18 +105,27 @@ l'auteur reprend la citation à sa charge.
 }
 ```
 
-**Run autonome** (`"autonomous": true`, 1.0.51, #346) : le run et ses sous-runs ne
-demandent **aucune** approbation. Tout ce qui demanderait (écriture, réseau, outil
-destructif, décision imposée par un serveur MCP) passe d'office. Deux choses restent
-gardées : un refus (`deny`, d'une règle ou d'un serveur) et les réglages sensibles
-(`config_set` du bac à sable, des providers, de Telegram ou de `approval.*`). Le workflow
-livré `backlog` l'est : on le lance le matin, il ne s'arrête qu'aux fins d'épique, sur un
-élément en échec ou faute de crédits.
+**Run autonome** (`"autonomous": true`, #346). Les actions ordinaires du run et de ses
+sous-runs sont préautorisées. Les refus explicites et les réglages sensibles restent
+protégés. Deux décisions restent humaines, y compris dans le workflow livré `backlog`.
+
+- Après une écriture dont le résultat est incertain, vérifier le service distant avant
+  de choisir « C’est fait », « Relancer » ou « Ignorer ». Relancer autorise une nouvelle
+  tentative. Cette décision ne crée aucune règle permanente.
+- Une mission sans commande de vérification reste annoncée (`reported`) quand le modèle
+  déclare avoir fini. Le workflow attend « Résultat vérifié » ou « Refuser ». Sans canal
+  de validation, il attend. Un refus bloque la progression. Avec une commande, choisir
+  un contrôle qui couvre réellement les critères de la tâche. Pénélope vérifie son code
+  de sortie. La sortie de l’étape conserve la preuve dans `proof`.
+
+Pause, reprise, annulation et saut portent sur la révision affichée. Après un changement,
+rouvrir `/runs` pour actualiser une carte périmée. Passer une étape reste une dérogation
+explicite, visible dans la trace sous `skipped`.
 
 Le propriétaire décide pour un run déjà lancé, sans le relancer :
 
 - `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes,
-  et les approbations qu'ils attendaient sont levées d'office ;
+  et les approbations ordinaires qu'ils attendaient sont levées d'office ;
 - `penelope wf control <run> supervised` : retour aux approbations ;
 - en conversation, demander à Pénélope de rendre le run autonome passe par l'outil
   `workflow_control`, que tu confirmes sur la carte. Un run ne décide pas de sa propre
@@ -252,7 +261,7 @@ par identifiant.
 | `wait` | `on` | Attend un événement, un cron, un délai ou une tâche MCP |
 | `verify` | `verifier` ou `checks`, `criteriaKey` | Vérifications mécaniques puis jugement du modèle ; `project_tests` relit la commande validée dans `session_metadata.verification`, sinon celle de `project` |
 | `delivery` | `delivery` (`pull_request`, `ci`, `e2e`, `prod_report`, `prod_pull_request`, `sync_with_base`) | Livraison en dev : PR vers la branche de développement, verdict de la CI, vérification externe de l'environnement de dev (voir « Livraison en dev ») ; bilan vérifié et PR dev → prod après approbation humaine (voir « Gate de production ») ; `sync_with_base` récupère `branches.dev` et la fusionne dans la branche du run : `passed` si la fusion est propre, `failed` avec `conflicts` (les fichiers) sinon, la fusion laissée en cours pour l'étape qui résout et commite |
-| `mission` | `prompt` (l'objectif, obligatoire), `cwd` (le dépôt, dans un workspace autorisé), `command` (la commande qui prouve la fin), `budget.maxUsd` | Confie une tâche de code à une mission (décision 0025) dans une session neuve, sur le canal du run, et attend sa fin : `success` si elle est terminée, `failure` sinon, avec son état et son résumé. Annuler le run, ou passer l'étape, arrête sa mission ; le mettre en pause ou le voir bloqué par une borne la met en attente, et sa dépense compte dans le budget du run (voir « Budget ») |
+| `mission` | `prompt` (l'objectif, obligatoire), `cwd` (le dépôt, dans un workspace autorisé), `command` (la commande qui prouve la fin), `budget.maxUsd` | Confie une tâche de code à une mission (décision 0025) dans une session neuve, sur le canal du run, et attend sa fin : `success` après vérification automatique ou accord explicite, `failure` sinon, avec son état et son résumé. Annuler le run, ou passer l'étape, arrête sa mission ; le mettre en pause ou le voir bloqué par une borne la met en attente, et sa dépense compte dans le budget du run (voir « Budget ») |
 
 `context: fresh` donne à chaque visite de l'étape une session neuve, fille de celle du
 run : l'agent ne voit ni la conversation du propriétaire ni les échanges des autres

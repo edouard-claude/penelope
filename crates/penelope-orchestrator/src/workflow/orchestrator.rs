@@ -64,7 +64,17 @@ pub(super) async fn progress(
     if let Some(e) = run.error.as_ref().filter(|e| !e.is_empty()) {
         text.push_str(&format!("\nRaison : {e}"));
     }
-    if matches!(run.state, RunState::Blocked | RunState::Paused) {
+    if let Some(step) = &run.blocked_step {
+        text.push_str(&format!(
+            "\n\nÉtape « {step} » bloquée. Vérifie ses effets avant de la relancer dans /runs."
+        ));
+    } else if run.current_step.is_some()
+        && matches!(run.state, RunState::Blocked | RunState::Paused)
+        && d.services
+            .kv_get(&format!("wf.held.{}", run.id))
+            .await
+            .is_ok_and(|v| v.is_none())
+    {
         text.push_str(&format!("\n\n`/resume {}` pour reprendre.", run.id));
     }
     if let Err(e) = m

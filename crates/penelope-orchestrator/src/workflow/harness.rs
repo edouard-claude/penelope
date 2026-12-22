@@ -29,6 +29,10 @@ impl Harness {
     /// Services de test, provider simulé, `WorkflowOrchestrator` branché sur ce contexte.
     pub async fn new(clock: SharedClock) -> Harness {
         let dir = tempfile::tempdir().unwrap();
+        Self::open(dir, clock).await
+    }
+
+    pub(crate) async fn open(dir: tempfile::TempDir, clock: SharedClock) -> Harness {
         let s = Arc::new(
             Services::for_tests(dir.path().to_path_buf(), clock)
                 .await

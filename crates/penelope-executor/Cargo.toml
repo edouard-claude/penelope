@@ -22,9 +22,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
-chrono.workspace = true
 # Heure locale du propriétaire (`time_now`).
-chrono-tz.workspace = true
 # Images générées rendues en fichiers.
 base64.workspace = true
 # Découpage du texte à dire (`voice`).

@@ -8,8 +8,9 @@
 use crate::caldav::{Calendar, Client, Error};
 use crate::config::Settings;
 use crate::ical::{self, Occurrence, When, Window};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use penelope_kernel::time::Tz;
+use penelope_kernel::time::{Duration, NaiveDate, NaiveTime, Timestamp};
+use penelope_kernel::time::{InstantExt as _, ZonedExt as _};
 use penelope_mcp::protocol::{INVALID_PARAMS, RpcError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -54,7 +55,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// L'horloge, remplaçable dans les tests.
-pub type Now = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+pub type Now = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
 pub struct Agenda {
     settings: Settings,
@@ -82,7 +83,7 @@ impl Agenda {
             settings,
             client,
             calendars: Mutex::new(None),
-            now: Arc::new(Utc::now),
+            now: Arc::new(Timestamp::now),
         })
     }
 
@@ -208,7 +209,7 @@ impl Agenda {
 
     async fn events_today(&self, args: &Value) -> Result<Value, String> {
         let tz = self.timezone(args)?;
-        let today = (self.now)().with_timezone(&tz).date_naive();
+        let today = (self.now)().zoned(tz).date();
         let window = day_window(today, today, tz);
         let items = self.collect(window).await?;
         let title = if items.is_empty() {
@@ -226,7 +227,7 @@ impl Agenda {
             )
         };
         let mut structured = structured(&items, tz, window);
-        structured["date"] = json!(today.format("%Y-%m-%d").to_string());
+        structured["date"] = json!(today.strftime("%Y-%m-%d").to_string());
         Ok(success(render(&title, &items, tz), structured))
     }
 
@@ -239,8 +240,8 @@ impl Agenda {
         let title = format!(
             "{} événement(s) du {} au {} ({})",
             items.len(),
-            window.start.with_timezone(&tz).format("%d/%m/%Y %H:%M"),
-            window.end.with_timezone(&tz).format("%d/%m/%Y %H:%M"),
+            window.start.zoned(tz).strftime("%d/%m/%Y %H:%M"),
+            window.end.zoned(tz).strftime("%d/%m/%Y %H:%M"),
             tz.name()
         );
         Ok(success(
@@ -258,14 +259,28 @@ impl Agenda {
             .filter(|q| !q.is_empty())
             .ok_or("`query` est obligatoire : les mots cherchés")?
             .to_lowercase();
-        let today = (self.now)().with_timezone(&tz).date_naive();
+        let today = (self.now)().zoned(tz).date();
         let start = match bound(args, "from", tz, false)? {
             Some(s) => s,
-            None => day_window(today - Duration::days(SEARCH_BACK_DAYS), today, tz).start,
+            None => {
+                day_window(
+                    today - penelope_kernel::time::days(SEARCH_BACK_DAYS),
+                    today,
+                    tz,
+                )
+                .start
+            }
         };
         let end = match bound(args, "to", tz, true)? {
             Some(e) => e,
-            None => day_window(today, today + Duration::days(SEARCH_FORWARD_DAYS), tz).end,
+            None => {
+                day_window(
+                    today,
+                    today + penelope_kernel::time::days(SEARCH_FORWARD_DAYS),
+                    tz,
+                )
+                .end
+            }
         };
         let window = checked_window(start, end)?;
         let mut items: Vec<Item> = self
@@ -288,10 +303,10 @@ impl Agenda {
         items.truncate(SEARCH_LIMIT);
         let title = format!(
             "{total} événement(s) pour « {query} » du {} au {} ({}){}",
-            window.start.with_timezone(&tz).format("%d/%m/%Y"),
-            (window.end - Duration::seconds(1))
-                .with_timezone(&tz)
-                .format("%d/%m/%Y"),
+            window.start.zoned(tz).strftime("%d/%m/%Y"),
+            (window.end - Duration::from_secs(1))
+                .zoned(tz)
+                .strftime("%d/%m/%Y"),
             tz.name(),
             if total > SEARCH_LIMIT {
                 format!(", les {SEARCH_LIMIT} premiers")
@@ -375,26 +390,19 @@ impl Agenda {
 /// La fenêtre `[from 00:00, to 24:00)` en heure locale.
 fn day_window(from: NaiveDate, to: NaiveDate, tz: Tz) -> Window {
     let at = |d: NaiveDate| {
-        tz.from_local_datetime(&d.and_time(NaiveTime::MIN))
-            .earliest()
-            .or_else(|| {
-                tz.from_local_datetime(
-                    &d.and_time(NaiveTime::from_hms_opt(1, 0, 0).unwrap_or(NaiveTime::MIN)),
-                )
-                .earliest()
-            })
-            .map(|t| t.with_timezone(&Utc))
-            .unwrap_or_else(|| Utc.from_utc_datetime(&d.and_time(NaiveTime::MIN)))
+        tz.earliest(d.to_datetime(NaiveTime::MIN))
+            .or_else(|| tz.earliest(d.at(1, 0, 0, 0)))
+            .unwrap_or_else(|| penelope_kernel::time::utc(d.to_datetime(NaiveTime::MIN)))
     };
     Window {
         start: at(from),
-        end: at(to + Duration::days(1)),
+        end: at(to + penelope_kernel::time::days(1)),
     }
 }
 
 /// Une borne lue dans `args[key]` : `AAAA-MM-JJ` (minuit local ; le jour entier pour une
 /// fin) ou RFC 3339. `Ok(None)` si absente.
-fn bound(args: &Value, key: &str, tz: Tz, end: bool) -> Result<Option<DateTime<Utc>>, String> {
+fn bound(args: &Value, key: &str, tz: Tz, end: bool) -> Result<Option<Timestamp>, String> {
     let Some(raw) = args
         .get(key)
         .and_then(Value::as_str)
@@ -403,20 +411,20 @@ fn bound(args: &Value, key: &str, tz: Tz, end: bool) -> Result<Option<DateTime<U
     else {
         return Ok(None);
     };
-    if let Ok(d) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+    if let Ok(d) = NaiveDate::strptime("%Y-%m-%d", raw) {
         let w = day_window(d, d, tz);
         return Ok(Some(if end { w.end } else { w.start }));
     }
-    DateTime::parse_from_rfc3339(raw)
-        .map(|t| Some(t.with_timezone(&Utc)))
+    penelope_kernel::time::parse(raw)
+        .map(Some)
         .map_err(|_| format!("`{key}` illisible : « {raw} » (attendu AAAA-MM-JJ ou RFC 3339)"))
 }
 
-fn checked_window(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Window, String> {
+fn checked_window(start: Timestamp, end: Timestamp) -> Result<Window, String> {
     if end <= start {
         return Err("la fin doit suivre le début".into());
     }
-    if end - start > Duration::days(MAX_RANGE_DAYS) {
+    if end - start > penelope_kernel::time::days(MAX_RANGE_DAYS) {
         return Err(format!(
             "plage trop longue : {MAX_RANGE_DAYS} jours au plus"
         ));
@@ -429,9 +437,9 @@ fn checked_window(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Window, St
 fn french_date(d: NaiveDate) -> String {
     format!(
         "{} {} {} {}",
-        DAYS[d.weekday().num_days_from_monday() as usize],
+        DAYS[d.weekday().to_monday_zero_offset() as usize],
         d.day(),
-        MONTHS[d.month0() as usize],
+        MONTHS[d.month() as usize - 1],
         d.year()
     )
 }
@@ -439,7 +447,7 @@ fn french_date(d: NaiveDate) -> String {
 /// Dernier jour (inclus) d'une occurrence sur la journée : `DTEND` est exclu.
 fn last_day(o: &Occurrence) -> Option<NaiveDate> {
     match (&o.start, &o.end) {
-        (When::Date(s), When::Date(e)) => Some((*e - Duration::days(1)).max(*s)),
+        (When::Date(s), When::Date(e)) => Some((*e - penelope_kernel::time::days(1)).max(*s)),
         (When::Date(s), _) => Some(*s),
         _ => None,
     }
@@ -450,18 +458,22 @@ fn line(item: &Item, tz: Tz) -> String {
     let o = &item.occurrence;
     let when = match (&o.start, last_day(o)) {
         (When::Date(s), Some(e)) if e > *s => {
-            format!("{} → {}", s.format("%d/%m"), e.format("%d/%m"))
+            format!("{} → {}", s.strftime("%d/%m"), e.strftime("%d/%m"))
         }
         (When::Date(_), _) => "journée".to_string(),
         _ => {
-            let s = o.start_utc.with_timezone(&tz);
-            let e = o.end_utc.with_timezone(&tz);
+            let s = o.start_utc.zoned(tz);
+            let e = o.end_utc.zoned(tz);
             if e == s {
-                s.format("%H:%M").to_string()
-            } else if s.date_naive() == e.date_naive() {
-                format!("{}–{}", s.format("%H:%M"), e.format("%H:%M"))
+                s.strftime("%H:%M").to_string()
+            } else if s.date() == e.date() {
+                format!("{}–{}", s.strftime("%H:%M"), e.strftime("%H:%M"))
             } else {
-                format!("{} → {}", s.format("%d/%m %H:%M"), e.format("%d/%m %H:%M"))
+                format!(
+                    "{} → {}",
+                    s.strftime("%d/%m %H:%M"),
+                    e.strftime("%d/%m %H:%M")
+                )
             }
         }
     };
@@ -487,12 +499,12 @@ fn event_json(item: &Item, tz: Tz) -> Value {
     let o = &item.occurrence;
     let (start, end) = match (&o.start, last_day(o)) {
         (When::Date(s), Some(e)) => (
-            s.format("%Y-%m-%d").to_string(),
-            e.format("%Y-%m-%d").to_string(),
+            s.strftime("%Y-%m-%d").to_string(),
+            e.strftime("%Y-%m-%d").to_string(),
         ),
         _ => (
-            o.start_utc.with_timezone(&tz).to_rfc3339(),
-            o.end_utc.with_timezone(&tz).to_rfc3339(),
+            o.start_utc.zoned(tz).to_rfc3339(),
+            o.end_utc.zoned(tz).to_rfc3339(),
         ),
     };
     json!({
@@ -509,8 +521,8 @@ fn event_json(item: &Item, tz: Tz) -> Value {
 fn structured(items: &[Item], tz: Tz, window: Window) -> Value {
     json!({
         "timezone": tz.name(),
-        "start": window.start.with_timezone(&tz).to_rfc3339(),
-        "end": window.end.with_timezone(&tz).to_rfc3339(),
+        "start": window.start.zoned(tz).to_rfc3339(),
+        "end": window.end.zoned(tz).to_rfc3339(),
         "count": items.len(),
         "events": items.iter().map(|i| event_json(i, tz)).collect::<Vec<_>>(),
     })

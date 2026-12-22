@@ -84,7 +84,7 @@ async fn an_exhausted_turn_continues_the_mission_with_its_brief() {
 }
 
 #[tokio::test]
-async fn done_without_check_finishes_and_tells_the_owner() {
+async fn done_without_check_reports_without_certifying() {
     let (_d, s) = services().await;
     started(&s, None).await;
     let ports = Ports::default();
@@ -97,8 +97,8 @@ async fn done_without_check_finishes_and_tells_the_owner() {
     .await;
     assert!(ports.queued.lock().unwrap().is_empty());
     let m = load(&s, "s1").await.unwrap();
-    assert_eq!(m.state, State::Done);
-    assert!(ports.notified.lock().unwrap()[0].contains("Mission terminée"));
+    assert_eq!(m.state, State::Reported);
+    assert!(ports.notified.lock().unwrap()[0].contains("Validation nécessaire"));
     // Un tour de plus après la fin n'est pas relancé.
     after_turn(&s, &ports, "s1", &exhausted()).await;
     assert!(ports.queued.lock().unwrap().is_empty());
@@ -355,7 +355,7 @@ async fn three_red_cycles_in_a_row_hand_back_with_the_last_verdict() {
 #[tokio::test]
 async fn a_green_check_resets_the_red_count() {
     let (_d, s) = services().await;
-    let mut m = started(&s, None).await;
+    let mut m = started(&s, Some("true")).await;
     m.red = 2;
     save(&s, &m).await.unwrap();
     let ports = Ports::default();
@@ -668,7 +668,7 @@ async fn a_mission_between_two_turns_waits_at_once() {
 #[tokio::test]
 async fn a_mission_that_ends_during_its_held_turn_is_finished_not_parked() {
     let (_d, s) = services().await;
-    started(&s, None).await;
+    started(&s, Some("true")).await;
     turning(&s).await;
     assert_eq!(hold(&s, "s1", "r_1", "pause").await.unwrap(), Held::Turning);
     let ports = Ports::default();
@@ -702,4 +702,19 @@ async fn a_parked_mission_stops_and_the_owners_wait_is_left_alone() {
     let waiting = load(&s, "s1").await.unwrap();
     assert_eq!(waiting.state, State::Waiting);
     assert!(!waiting.parked() && !waiting.live());
+}
+
+#[tokio::test]
+async fn audit_marker_in_negative_sentence() {
+    let (_d, s) = services().await;
+    started(&s, None).await;
+    let ports = Ports::default();
+    after_turn(
+        &s,
+        &ports,
+        "s1",
+        &answered("Je ne peux pas annoncer MISSION TERMINÉE car les tests échouent encore."),
+    )
+    .await;
+    assert_ne!(load(&s, "s1").await.unwrap().state, State::Done);
 }

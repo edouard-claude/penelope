@@ -130,3 +130,126 @@ async fn finished_jobs_are_listed_whatever_their_session() {
     assert_eq!(jobs.finished(1).await.unwrap().len(), 1);
     assert_eq!(jobs.live().await.unwrap().len(), 1);
 }
+
+fn request(session_id: &str, effect_id: Option<String>) -> NewJob {
+    NewJob {
+        session_id: session_id.into(),
+        run_id: None,
+        turn_id: None,
+        call_id: None,
+        tool: "shell_exec".into(),
+        request: json!({}),
+        effect_id,
+    }
+}
+
+#[tokio::test]
+async fn delivery_survives_queue_failure_and_two_competing_workers() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(dir.path().to_path_buf(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let jobs = store(&s);
+    let chat = s
+        .sessions
+        .create(penelope_kernel::session::SessionKind::Chat, None)
+        .await
+        .unwrap();
+    for _ in 0..21 {
+        let stale = jobs.create(request("inactive", None)).await.unwrap();
+        jobs.finish(&stale.id, TaskState::Completed, None)
+            .await
+            .unwrap();
+    }
+    let job = jobs.create(request(chat.id.as_str(), None)).await.unwrap();
+    assert!(!jobs.mark_delivered(&job.id).await.unwrap());
+    assert!(
+        jobs.finish(&job.id, TaskState::Working, None)
+            .await
+            .is_err()
+    );
+    jobs.finish(
+        &job.id,
+        TaskState::Completed,
+        Some(json!({"text":"résultat"})),
+    )
+    .await
+    .unwrap();
+    let batch = jobs.ready(1).await.unwrap();
+    assert_eq!(batch[0].id, job.id);
+    let current = batch[0].clone();
+    s.store.write(|tx|{
+        tx.execute_batch("CREATE TRIGGER reject_nudge BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'panne'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(deliver(&s, current.clone(), Value::Null).await.is_err());
+    assert!(
+        jobs.get(&job.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .delivered_at
+            .is_none()
+    );
+    assert_eq!(s.turns.pending_count().await.unwrap(), 0);
+    s.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER reject_nudge")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        deliver(&s, current.clone(), Value::Null),
+        deliver(&s, current, Value::Null)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    assert_eq!(s.turns.pending_count().await.unwrap(), 1);
+    let turn = s.turns.claim("consumer").await.unwrap().unwrap();
+    assert_eq!(turn.payload["job"], job.id);
+    assert!(turn.payload["text"].as_str().unwrap().contains("résultat"));
+    assert!(
+        jobs.get(&job.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .delivered_at
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn boot_recovers_confirmed_results_before_failing_lost_jobs() {
+    use penelope_kernel::effects::{EffectKind, EffectSpec, Planned};
+    let dir = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(dir.path().to_path_buf(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let jobs = store(&s);
+    let Planned::Fresh(id) = s
+        .effects
+        .plan(EffectSpec::new(EffectKind::Shell, "shell_exec", json!({})).session("s1"))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    s.effects.dispatching(&id).await.unwrap();
+    let job = jobs
+        .create(request("s1", Some(id.to_string())))
+        .await
+        .unwrap();
+    s.effects
+        .complete(&id, json!({"stdout":"preuve","exitCode":0}))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(jobs.recover_on_boot().await.unwrap().is_empty());
+        let recovered = jobs.get(&job.id).await.unwrap().unwrap();
+        assert_eq!(recovered.state, TaskState::Completed);
+        assert!(recovered.delivered_at.is_none());
+        let result = recovered.result.unwrap();
+        assert_eq!(result["text"], "preuve");
+        assert_eq!(result["value"]["exitCode"], 0);
+    }
+}

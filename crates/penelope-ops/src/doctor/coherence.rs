@@ -1,6 +1,7 @@
 //! Contrôles de cohérence : configuration, bac à sable, canaux, rétention, prompt.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Cohérence de la configuration et des déclencheurs (issue #16).
 pub async fn coherence_checks(s: &Services) -> Vec<DoctorCheck> {
@@ -34,14 +35,14 @@ pub async fn coherence_checks(s: &Services) -> Vec<DoctorCheck> {
             let Some(next) = sc.next_run.as_deref() else {
                 continue;
             };
-            let Ok(at) = chrono::DateTime::parse_from_rfc3339(next) else {
+            let Ok(at) = penelope_kernel::time::parse(next) else {
                 continue;
             };
-            let local = match cfg.owner.timezone.parse::<chrono_tz::Tz>() {
-                Ok(tz) => at.with_timezone(&tz).naive_local().time(),
-                Err(_) => at.naive_utc().time(),
+            let local = match cfg.owner.timezone.parse::<penelope_kernel::time::Tz>() {
+                Ok(tz) => at.zoned(tz).datetime().time(),
+                Err(_) => at.utc_datetime().time(),
             };
-            let minute = chrono::Timelike::hour(&local) * 60 + chrono::Timelike::minute(&local);
+            let minute = local.hour() as u32 * 60 + local.minute() as u32;
             if quiet.contains(minute) {
                 out.push(DoctorCheck::fail(
                     "config_coherence",
@@ -52,8 +53,8 @@ pub async fn coherence_checks(s: &Services) -> Vec<DoctorCheck> {
                          livré sous « Pendant les heures calmes » ; `\"urgent\": true` dans \
                          sa spécification pour qu'il parte à l'heure",
                         sc.id,
-                        chrono::Timelike::hour(&local),
-                        chrono::Timelike::minute(&local),
+                        local.hour() as u32,
+                        local.minute() as u32,
                         quiet.text(),
                         quiet.end_text()
                     ),

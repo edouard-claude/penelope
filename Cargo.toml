@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.125"
+version = "1.0.139"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -29,7 +29,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 httparse = "1"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 toml = "0.8"
 toml_edit = "0.22"
 
@@ -57,10 +57,10 @@ argon2 = "0.5"
 chacha20poly1305 = { version = "0.10", features = ["alloc"] }
 
 # --- misc ---
-chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10"
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+jiff-tzdb = "1"
 regex = "1"
-url = "2"
+url = "2.5.9"
 # Vérification des signatures de release (`penelope upgrade`), sans dépendance.
 minisign-verify = "0.2"
 pulldown-cmark = { version = "0.12", default-features = false }
@@ -80,7 +80,7 @@ ignore = "0.4"
 # --- documents (§6.13) ---
 # Sans fonctionnalités par défaut : ni `rayon` ni horloges, lecture seule.
 lopdf = { version = "0.45", default-features = false }
-zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 # `zip` active `flate2` **sans dorsale** : la déflation ne compile alors que si un autre
 # crate du graphe en choisit une, par unification (#146). Chaque crate qui dépend de `zip`
 # nomme donc aussi `flate2` ici, pour `rust_backend` — c'est-à-dire `miniz_oxide`, en Rust
@@ -92,32 +92,32 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tempfile = "3"
 
 # --- internal ---
-penelope-platform = { path = "crates/penelope-platform", version = "1.0.125" }
-penelope-store    = { path = "crates/penelope-store", version = "1.0.125" }
-penelope-kernel   = { path = "crates/penelope-kernel", version = "1.0.125" }
-penelope-observe  = { path = "crates/penelope-observe", version = "1.0.125" }
-penelope-llm      = { path = "crates/penelope-llm", version = "1.0.125" }
-penelope-context  = { path = "crates/penelope-context", version = "1.0.125" }
-penelope-memory   = { path = "crates/penelope-memory", version = "1.0.125" }
-penelope-mcp      = { path = "crates/penelope-mcp", version = "1.0.125" }
-penelope-skills   = { path = "crates/penelope-skills", version = "1.0.125" }
-penelope-tools    = { path = "crates/penelope-tools", version = "1.0.125" }
-penelope-hitl     = { path = "crates/penelope-hitl", version = "1.0.125" }
-penelope-telegram = { path = "crates/penelope-telegram", version = "1.0.125" }
-penelope-workflow = { path = "crates/penelope-workflow", version = "1.0.125" }
-penelope-app      = { path = "crates/penelope-app", version = "1.0.125" }
-penelope-agent    = { path = "crates/penelope-agent", version = "1.0.125" }
-penelope-mcp-host = { path = "crates/penelope-mcp-host", version = "1.0.125" }
-penelope-vault    = { path = "crates/penelope-vault", version = "1.0.125" }
-penelope-ops      = { path = "crates/penelope-ops", version = "1.0.125" }
-penelope-dream    = { path = "crates/penelope-dream", version = "1.0.125" }
-penelope-executor = { path = "crates/penelope-executor", version = "1.0.125" }
-penelope-conversation = { path = "crates/penelope-conversation", version = "1.0.125" }
-penelope-orchestrator = { path = "crates/penelope-orchestrator", version = "1.0.125" }
-penelope-evals    = { path = "crates/penelope-evals", version = "1.0.125" }
-penelope-daemon   = { path = "crates/penelope-daemon", version = "1.0.125" }
-penelope-gateway-telegram = { path = "crates/penelope-gateway-telegram", version = "1.0.125" }
-penelope-agenda-mcp = { path = "crates/penelope-agenda-mcp", version = "1.0.125" }
+penelope-platform = { path = "crates/penelope-platform", version = "1.0.139" }
+penelope-store    = { path = "crates/penelope-store", version = "1.0.139" }
+penelope-kernel   = { path = "crates/penelope-kernel", version = "1.0.139" }
+penelope-observe  = { path = "crates/penelope-observe", version = "1.0.139" }
+penelope-llm      = { path = "crates/penelope-llm", version = "1.0.139" }
+penelope-context  = { path = "crates/penelope-context", version = "1.0.139" }
+penelope-memory   = { path = "crates/penelope-memory", version = "1.0.139" }
+penelope-mcp      = { path = "crates/penelope-mcp", version = "1.0.139" }
+penelope-skills   = { path = "crates/penelope-skills", version = "1.0.139" }
+penelope-tools    = { path = "crates/penelope-tools", version = "1.0.139" }
+penelope-hitl     = { path = "crates/penelope-hitl", version = "1.0.139" }
+penelope-telegram = { path = "crates/penelope-telegram", version = "1.0.139" }
+penelope-workflow = { path = "crates/penelope-workflow", version = "1.0.139" }
+penelope-app      = { path = "crates/penelope-app", version = "1.0.139" }
+penelope-agent    = { path = "crates/penelope-agent", version = "1.0.139" }
+penelope-mcp-host = { path = "crates/penelope-mcp-host", version = "1.0.139" }
+penelope-vault    = { path = "crates/penelope-vault", version = "1.0.139" }
+penelope-ops      = { path = "crates/penelope-ops", version = "1.0.139" }
+penelope-dream    = { path = "crates/penelope-dream", version = "1.0.139" }
+penelope-executor = { path = "crates/penelope-executor", version = "1.0.139" }
+penelope-conversation = { path = "crates/penelope-conversation", version = "1.0.139" }
+penelope-orchestrator = { path = "crates/penelope-orchestrator", version = "1.0.139" }
+penelope-evals    = { path = "crates/penelope-evals", version = "1.0.139" }
+penelope-daemon   = { path = "crates/penelope-daemon", version = "1.0.139" }
+penelope-gateway-telegram = { path = "crates/penelope-gateway-telegram", version = "1.0.139" }
+penelope-agenda-mcp = { path = "crates/penelope-agenda-mcp", version = "1.0.139" }
 
 [profile.release]
 opt-level = 3

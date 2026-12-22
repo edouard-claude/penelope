@@ -53,6 +53,12 @@ pub(super) async fn plan_link(s: &Services, run_id: &str) -> Option<Value> {
 
 /// Le workflow d'un run : la définition compilée d'un plan approuvé, sinon le registre.
 pub async fn workflow_of(s: &Services, run: &Run) -> Option<Workflow> {
+    if let Some(raw) = &run.definition {
+        return Workflow::from_json(raw)
+            .inspect_err(|e| tracing::warn!(run=%run.id,error=%e,"définition figée illisible"))
+            .ok();
+    }
+    // Compatibilité des exécutions créées avant la migration 0031.
     if run.id.starts_with("r_plan_")
         && let Ok(Some(raw)) = s.kv_get(&def_key(&run.id)).await
     {
@@ -176,21 +182,17 @@ async fn launch(
         }
     };
     resolve_models(&mut wf, &s.config.config());
-    // Tout ce que le run relira est écrit avant sa ligne : un arrêt entre les deux laisse
-    // un clic rejoué refaire la même chose, sous le même identifiant.
+    // La définition, le contexte et le répertoire deviennent visibles ensemble.
     let link = json!({
         "session": session,
         "version": draft.plan.version(),
         "fingerprint": fingerprint,
         "workflow": draft.workflow_id,
     });
-    for (key, value) in [
-        (def_key(&id), wf.to_json()),
+    let mut metadata = vec![
         (link_key(&id), link.to_string()),
         (origin_key(&id), origin.to_value().to_string()),
-    ] {
-        s.kv_set(&key, &value).await.map_err(|e| e.to_string())?;
-    }
+    ];
     if let Some(brief) = draft
         .brief
         .as_deref()
@@ -198,27 +200,34 @@ async fn launch(
         .filter(|b| !b.is_empty())
     {
         let brief: String = brief.chars().take(BRIEF_CHARS).collect();
-        let _ = s.kv_set(&brief_key(&id), &brief).await;
+        metadata.push((brief_key(&id), brief));
     }
     let run_session = s
         .sessions
         .create(SessionKind::WorkflowRun, Some(wf.metadata.name.clone()))
         .await
         .map_err(|e| e.to_string())?;
-    let (run, created) = s
+    let mut run = s
         .runs
-        .create_as(&id, &wf, run_session.id.as_str(), params)
-        .await
-        .map_err(|e| e.to_string())?;
-    if !created {
-        return Ok((run, false));
-    }
+        .prepare(&wf, run_session.id.as_str(), params, None, 0);
+    run.id = id;
     let workdir = workdir_for(s, &wf, &run.id, None);
     std::fs::create_dir_all(&workdir).map_err(|e| format!("{}: {e}", workdir.display()))?;
-    s.runs
-        .set_workdir(&run.id, &workdir.to_string_lossy())
+    run.workdir = Some(workdir.to_string_lossy().into_owned());
+    if !s
+        .runs
+        .publish(run.clone(), metadata, None)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+    {
+        let existing = s
+            .runs
+            .get(&run.id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("run de plan disparu")?;
+        return Ok((existing, false));
+    }
     let _ = s
         .events
         .append(

@@ -198,33 +198,45 @@ pub(super) fn step_role<'a>(cfg: &penelope_kernel::config::Config, role: &'a str
 }
 
 pub(super) async fn execute_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> {
-    let timeout = ctx.step.timeout_ms.map(Duration::from_millis);
-    let fut = async {
-        match ctx.step.kind.as_str() {
-            "agent" => agent_step(ctx).await,
-            "sub_agent" => sub_agent_step(ctx).await,
-            "shell" => shell_step(ctx).await,
-            "tool" => tool_step(ctx).await,
-            "user" => user_step(ctx).await,
-            "parallel" => parallel_step(ctx).await,
-            "workflow" => workflow_step(ctx).await,
-            "foreach" => foreach_step(ctx).await,
-            "wait" => wait_step(ctx).await,
-            "verify" => verify_step(ctx).await,
-            "delivery" => delivery_step(ctx).await,
-            "mission" => super::step_mission::mission_step(ctx).await,
-            other => Ok(done(
+    use penelope_workflow::model::StepKind;
+    let kind = match StepKind::try_from(ctx.step.kind.as_str()) {
+        Ok(kind) => kind,
+        Err(other) => {
+            return Ok(done(
                 StepResult::Error,
                 json!({"error": format!("type d'étape inconnu `{other}`")}),
-            )),
+            ));
         }
     };
-    // Une attente se mesure elle-même ; les autres étapes sont bornées ici.
+    let timeout = ctx.step.timeout_ms.map(Duration::from_millis);
+    let fut = async {
+        match kind {
+            StepKind::Agent => agent_step(ctx).await,
+            StepKind::SubAgent => sub_agent_step(ctx).await,
+            StepKind::Shell => shell_step(ctx).await,
+            StepKind::Tool => tool_step(ctx).await,
+            StepKind::User => user_step(ctx).await,
+            StepKind::Parallel => parallel_step(ctx).await,
+            StepKind::Workflow => workflow_step(ctx).await,
+            StepKind::ForEach => foreach_step(ctx).await,
+            StepKind::Wait => wait_step(ctx).await,
+            StepKind::Verify => verify_step(ctx).await,
+            StepKind::Delivery => delivery_step(ctx).await,
+            StepKind::Mission => super::step_mission::mission_step(ctx).await,
+        }
+    };
+    // Shell et outil bornent l'appel entre l'envoi et l'écriture du verdict.
+    // Interrompre la transaction ici laisserait l'effet en cours jusqu'au redémarrage.
     match timeout {
         Some(t)
             if !matches!(
-                ctx.step.kind.as_str(),
-                "wait" | "user" | "workflow" | "foreach"
+                kind,
+                StepKind::Wait
+                    | StepKind::User
+                    | StepKind::Workflow
+                    | StepKind::ForEach
+                    | StepKind::Shell
+                    | StepKind::Tool
             ) =>
         {
             match tokio::time::timeout(t, fut).await {

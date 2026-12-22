@@ -5,7 +5,8 @@
 //! fréquence inconnue vaut une occurrence unique.
 
 use super::When;
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, Weekday};
+use penelope_kernel::time::ToSpan;
+use penelope_kernel::time::{NaiveDate, NaiveDateTime, Weekday};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freq {
@@ -24,7 +25,7 @@ pub struct RRule {
     /// `(rang, jour)` : `MO` donne `(None, Mon)`, `-1SU` donne `(Some(-1), Sun)`.
     pub by_day: Vec<(Option<i32>, Weekday)>,
     pub by_month_day: Vec<i32>,
-    pub by_month: Vec<u32>,
+    pub by_month: Vec<i8>,
     pub wkst: Weekday,
 }
 
@@ -34,13 +35,13 @@ const MAX_PERIODS: u32 = 20_000;
 
 fn weekday(s: &str) -> Option<Weekday> {
     Some(match s.to_ascii_uppercase().as_str() {
-        "MO" => Weekday::Mon,
-        "TU" => Weekday::Tue,
-        "WE" => Weekday::Wed,
-        "TH" => Weekday::Thu,
-        "FR" => Weekday::Fri,
-        "SA" => Weekday::Sat,
-        "SU" => Weekday::Sun,
+        "MO" => Weekday::Monday,
+        "TU" => Weekday::Tuesday,
+        "WE" => Weekday::Wednesday,
+        "TH" => Weekday::Thursday,
+        "FR" => Weekday::Friday,
+        "SA" => Weekday::Saturday,
+        "SU" => Weekday::Sunday,
         _ => return None,
     })
 }
@@ -61,36 +62,31 @@ fn parse_by_day(s: &str) -> Option<(Option<i32>, Weekday)> {
 }
 
 /// Jours entre `d` et le début de sa semaine (`wkst`).
-fn days_since_week_start(d: Weekday, wkst: Weekday) -> u64 {
-    u64::from((d.num_days_from_monday() + 7 - wkst.num_days_from_monday()) % 7)
+fn days_since_week_start(d: Weekday, wkst: Weekday) -> i64 {
+    i64::from((d.to_monday_zero_offset() + 7 - wkst.to_monday_zero_offset()) % 7)
 }
 
-fn days_in_month(y: i32, m: u32) -> u32 {
-    let first = NaiveDate::from_ymd_opt(y, m, 1);
-    first
-        .and_then(|f| {
-            f.checked_add_months(Months::new(1))
-                .map(|n| (n - f).num_days())
-        })
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(30)
+fn days_in_month(y: i16, m: i8) -> i8 {
+    NaiveDate::new(y, m, 1)
+        .map(|d| d.days_in_month())
+        .unwrap_or(0)
 }
 
 /// Le jour `d` du mois, négatif depuis la fin (`-1` : le dernier).
-fn day_of_month(y: i32, m: u32, d: i32) -> Option<NaiveDate> {
-    let last = i32::try_from(days_in_month(y, m)).ok()?;
+fn day_of_month(y: i16, m: i8, d: i32) -> Option<NaiveDate> {
+    let last = i32::from(days_in_month(y, m));
     let day = match d {
         0 => return None,
         d if d > 0 => d,
         d => last + 1 + d,
     };
-    NaiveDate::from_ymd_opt(y, m, u32::try_from(day).ok()?)
+    NaiveDate::new(y, m, i8::try_from(day).ok()?).ok()
 }
 
 /// Les `wd` du mois : tous, ou le `rank`-ième (négatif depuis la fin).
-fn weekdays_in_month(y: i32, m: u32, wd: Weekday, rank: Option<i32>) -> Vec<NaiveDate> {
+fn weekdays_in_month(y: i16, m: i8, wd: Weekday, rank: Option<i32>) -> Vec<NaiveDate> {
     let all: Vec<NaiveDate> = (1..=days_in_month(y, m))
-        .filter_map(|d| NaiveDate::from_ymd_opt(y, m, d))
+        .filter_map(|d| NaiveDate::new(y, m, d).ok())
         .filter(|d| d.weekday() == wd)
         .collect();
     match rank {
@@ -121,7 +117,7 @@ impl RRule {
             by_day: Vec::new(),
             by_month_day: Vec::new(),
             by_month: Vec::new(),
-            wkst: Weekday::Mon,
+            wkst: Weekday::Monday,
         };
         let mut freq = None;
         for part in s.split(';') {
@@ -179,11 +175,11 @@ impl RRule {
             let Some(period_start) = self.period_start(first.date(), period) else {
                 break;
             };
-            if period_start.and_time(time) > stop {
+            if period_start.to_datetime(time) > stop {
                 break;
             }
             for d in self.dates_in(period_start, first.date()) {
-                let cand = d.and_time(time);
+                let cand = d.to_datetime(time);
                 if cand < first {
                     continue;
                 }
@@ -202,16 +198,26 @@ impl RRule {
 
     /// Le premier jour de la période `k` : jour, semaine (selon `WKST`), mois ou année.
     fn period_start(&self, origin: NaiveDate, k: u32) -> Option<NaiveDate> {
-        let step = k.checked_mul(self.interval)?;
+        let step = i64::from(k.checked_mul(self.interval)?);
         match self.freq {
-            Freq::Daily => origin.checked_add_days(Days::new(u64::from(step))),
-            Freq::Weekly => {
-                let week = origin - Days::new(days_since_week_start(origin.weekday(), self.wkst));
-                week.checked_add_days(Days::new(7 * u64::from(step)))
-            }
-            Freq::Monthly => origin.with_day(1)?.checked_add_months(Months::new(step)),
-            Freq::Yearly => NaiveDate::from_ymd_opt(origin.year(), 1, 1)?
-                .checked_add_months(Months::new(12u32.checked_mul(step)?)),
+            Freq::Daily => origin
+                .checked_add(penelope_kernel::time::Span::new().try_days(step).ok()?)
+                .ok(),
+            Freq::Weekly => origin
+                .checked_add(
+                    penelope_kernel::time::Span::new()
+                        .try_days(7 * step - days_since_week_start(origin.weekday(), self.wkst))
+                        .ok()?,
+                )
+                .ok(),
+            Freq::Monthly => origin
+                .first_of_month()
+                .checked_add(penelope_kernel::time::Span::new().try_months(step).ok()?)
+                .ok(),
+            Freq::Yearly => NaiveDate::new(origin.year(), 1, 1)
+                .ok()?
+                .checked_add(penelope_kernel::time::Span::new().try_years(step).ok()?)
+                .ok(),
         }
     }
 
@@ -235,7 +241,8 @@ impl RRule {
                 days.into_iter()
                     .filter_map(|wd| {
                         period_start
-                            .checked_add_days(Days::new(days_since_week_start(wd, self.wkst)))
+                            .checked_add(days_since_week_start(wd, self.wkst).days())
+                            .ok()
                     })
                     .collect()
             }
@@ -243,7 +250,7 @@ impl RRule {
                 self.month_dates(period_start.year(), period_start.month(), origin.day())
             }
             Freq::Yearly => {
-                let months: Vec<u32> = if self.by_month.is_empty() {
+                let months: Vec<i8> = if self.by_month.is_empty() {
                     vec![origin.month()]
                 } else {
                     self.by_month.clone()
@@ -261,7 +268,7 @@ impl RRule {
 
     /// Les jours d'un mois : `BYMONTHDAY`, sinon `BYDAY` (avec ou sans rang), sinon le jour
     /// d'origine s'il existe dans ce mois (le 31 saute février).
-    fn month_dates(&self, y: i32, m: u32, origin_day: u32) -> Vec<NaiveDate> {
+    fn month_dates(&self, y: i16, m: i8, origin_day: i8) -> Vec<NaiveDate> {
         if !self.by_month_day.is_empty() {
             return self
                 .by_month_day
@@ -276,8 +283,6 @@ impl RRule {
                 .flat_map(|(rank, wd)| weekdays_in_month(y, m, *wd, *rank))
                 .collect();
         }
-        NaiveDate::from_ymd_opt(y, m, origin_day)
-            .into_iter()
-            .collect()
+        NaiveDate::new(y, m, origin_day).into_iter().collect()
     }
 }

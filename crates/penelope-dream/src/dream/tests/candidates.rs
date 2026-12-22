@@ -459,3 +459,80 @@ async fn an_ecart_waits_for_accepted_answers_in_distinct_sessions() {
     let asked = p.requests().last().unwrap().messages.last().unwrap().text();
     assert!(asked.contains("écart déjà admis"), "{asked}");
 }
+
+#[tokio::test]
+async fn recurring_read_sequences_are_proposed_only_once() {
+    let (_dir, d, _) = daemon().await;
+    let s = &d.services;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ids.push(
+            s.sessions
+                .create(penelope_kernel::session::SessionKind::Chat, None)
+                .await
+                .unwrap()
+                .id
+                .to_string(),
+        );
+    }
+    for (index, tool, ok, reason) in [
+        (0, "fs_read", true, "answered"),
+        (0, "fs_read", true, "answered"),
+        (1, "fs_read", false, "answered"),
+        (1, "fs_read", true, "cancelled"),
+        (1, "shell_exec", true, "answered"),
+        (0, "fs_read", true, "answered"),
+        (1, "fs_read", true, "answered"),
+    ] {
+        for (kind, payload) in [
+            ("turn.started", serde_json::json!({})),
+            (
+                "tool.result",
+                serde_json::json!({"tool":"fs_search","ok":true,"args":"private"}),
+            ),
+            ("tool.result", serde_json::json!({"tool":tool,"ok":ok})),
+            ("turn.finished", serde_json::json!({"reason":reason})),
+        ] {
+            s.events
+                .append(EventDraft::new(kind, payload).session(&ids[index]))
+                .await
+                .unwrap();
+        }
+        if index == 0 || tool != "fs_read" || !ok || reason != "answered" {
+            procedures::harvest(s).await.unwrap();
+            assert!(s.candidates.pending(None).await.unwrap().is_empty());
+        }
+    }
+    procedures::harvest(s).await.unwrap();
+    assert_eq!(s.candidates.pending(None).await.unwrap().len(), 2);
+    for (index, ok) in [(0, false), (1, true), (0, true)] {
+        for (kind, payload) in [
+            ("turn.started", serde_json::json!({})),
+            (
+                "tool.result",
+                serde_json::json!({"tool":"fs_search","ok":true}),
+            ),
+            ("tool.result", serde_json::json!({"tool":"fs_read","ok":ok})),
+            ("turn.finished", serde_json::json!({"reason":"answered"})),
+        ] {
+            s.events
+                .append(EventDraft::new(kind, payload).session(&ids[index]))
+                .await
+                .unwrap();
+        }
+        procedures::harvest(s).await.unwrap();
+        if !ok || index == 1 {
+            assert!(s.candidates.pending(None).await.unwrap().is_empty());
+        }
+    }
+    let report = run(&d, &d.hooks.messenger, false).await.unwrap().report;
+    assert_eq!(report.proposals, 1, "{report:?}");
+    assert!(
+        report
+            .questions
+            .iter()
+            .any(|q| q.contains("fs_search → fs_read") && !q.contains("private"))
+    );
+    procedures::harvest(s).await.unwrap();
+    assert!(s.candidates.pending(None).await.unwrap().is_empty());
+}

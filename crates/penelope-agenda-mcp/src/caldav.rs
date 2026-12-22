@@ -10,7 +10,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 
-use chrono::{DateTime, Utc};
+use penelope_kernel::time::Timestamp;
 use reqwest::Method;
 use std::time::Duration;
 use url::Url;
@@ -305,8 +305,8 @@ impl Client {
     pub async fn events(
         &self,
         calendar: &Url,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<Vec<String>, Error> {
         let what = "événements";
         let body = format!(
@@ -316,8 +316,8 @@ impl Client {
              <c:filter><c:comp-filter name=\"VCALENDAR\"><c:comp-filter name=\"VEVENT\">\
              <c:time-range start=\"{}\" end=\"{}\"/>\
              </c:comp-filter></c:comp-filter></c:filter></c:calendar-query>",
-            start.format("%Y%m%dT%H%M%SZ"),
-            end.format("%Y%m%dT%H%M%SZ")
+            start.strftime("%Y%m%dT%H%M%SZ"),
+            end.strftime("%Y%m%dT%H%M%SZ")
         );
         let xml = self.dav("REPORT", calendar, "1", &body, what).await?;
         let doc = parse_xml(&xml, what)?;

@@ -25,6 +25,7 @@
 use crate::clock::SharedClock;
 use crate::error::{KernelError, Result};
 use crate::ids::TurnId;
+use crate::time::InstantExt as _;
 use penelope_store::Store;
 use penelope_store::rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -183,35 +184,82 @@ impl TurnQueue {
         dedup_key: Option<String>,
         priority: i64,
     ) -> Result<Option<TurnId>> {
+        self.enqueue_linked(session_id, kind, payload, dedup_key, priority, |_| Ok(()))
+            .await
+    }
+
+    /// Publie le tour et sa référence métier dans la même transaction.
+    pub async fn enqueue_linked<F>(
+        &self,
+        session_id: &str,
+        kind: TurnKind,
+        payload: Value,
+        dedup_key: Option<String>,
+        priority: i64,
+        link: F,
+    ) -> Result<Option<TurnId>>
+    where
+        F: FnOnce(&penelope_store::rusqlite::Transaction<'_>) -> penelope_store::Result<()>
+            + Send
+            + 'static,
+    {
         if kind == TurnKind::Message && is_empty_message(&payload) {
             return Err(KernelError::other(
                 "message vide : ni texte ni image, rien à mettre en file",
             ));
         }
-        let id = TurnId::new();
-        let (sid, now) = (session_id.to_string(), self.clock.now_rfc3339());
-        let idc = id.clone();
-        let inserted = self
+        let sid = session_id.to_owned();
+        let queue = self.clone();
+        Ok(self
             .store
             .write(move |tx| {
-                let n = tx.execute(
-                    "INSERT OR IGNORE INTO turn_queue(id, session_id, kind, payload, state,
-                        priority, enqueued_at, dedup_key)
-                     VALUES(?1,?2,?3,?4,'pending',?5,?6,?7)",
-                    params![
-                        idc.as_str(),
-                        sid,
-                        kind.as_str(),
-                        serde_json::to_string(&payload).unwrap_or_else(|_| "null".into()),
-                        priority,
-                        now,
-                        dedup_key
-                    ],
-                )?;
-                Ok(n > 0)
+                let inserted = queue.enqueue_in(tx, &sid, kind, payload, dedup_key, priority)?;
+                if inserted.is_some() {
+                    link(tx)?;
+                }
+                Ok(inserted)
             })
-            .await?;
-        Ok(inserted.then_some(id))
+            .await?)
+    }
+
+    /// Utilisé quand la décision et la mise en file dépendent du même état SQLite.
+    pub fn nudge_in(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        session: &str,
+        payload: Value,
+        key: String,
+        priority: i64,
+    ) -> penelope_store::Result<Option<TurnId>> {
+        self.enqueue_in(tx, session, TurnKind::Nudge, payload, Some(key), priority)
+    }
+
+    fn enqueue_in(
+        &self,
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        session_id: &str,
+        kind: TurnKind,
+        payload: Value,
+        dedup_key: Option<String>,
+        priority: i64,
+    ) -> penelope_store::Result<Option<TurnId>> {
+        let id = TurnId::new();
+        let n = tx.execute(
+            "INSERT INTO turn_queue(id, session_id, kind, payload, state,
+                priority, enqueued_at, dedup_key)
+             VALUES(?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7)
+             ON CONFLICT(dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING",
+            params![
+                id.as_str(),
+                session_id,
+                kind.as_str(),
+                serde_json::to_string(&payload)?,
+                priority,
+                self.clock.now_rfc3339(),
+                dedup_key
+            ],
+        )?;
+        Ok((n > 0).then_some(id))
     }
 
     /// Réclame le prochain tour disponible.
@@ -703,9 +751,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    crate::time::millis(ms).unwrap_or_default().iso_millis()
 }
 
 #[cfg(test)]

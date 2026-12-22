@@ -2,6 +2,7 @@
 //! `compaction.rs`.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Dit au propriétaire qu'une session s'est compactée sans modèle, avec son coût par tour.
 pub(super) async fn tell_mechanical(
@@ -53,9 +54,9 @@ pub(super) async fn tell_mechanical(
 /// Sessions dont la compaction a échoué ces dernières 24 h : titre, échecs, coût moyen
 /// des derniers tours ; pour le digest (issue #131).
 pub async fn struggling_sessions(s: &Services) -> Vec<(String, u32, Option<f64>)> {
-    let since = chrono::DateTime::from_timestamp_millis(s.clock.now_ms() - 86_400_000)
+    let since = penelope_kernel::time::millis(s.clock.now_ms() - 86_400_000)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        .iso_millis();
     let rows: Vec<(String, u32)> = s
         .store
         .read(move |c| {

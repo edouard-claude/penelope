@@ -44,7 +44,8 @@ pub async fn rpc(s: &Services, m: &str, p: &Value) -> anyhow::Result<Value> {
                 ..Default::default()
             };
             let d = router
-                .route_deterministic(&cfg, &input)
+                .hybrid(&cfg, &input, true)
+                .or_else(|| router.route_deterministic(&cfg, &input))
                 .unwrap_or_else(|| router.default_decision(&cfg));
             Ok(serde_json::to_value(d)?)
         }

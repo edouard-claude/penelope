@@ -13,8 +13,9 @@
 //! c'est le lexer d'aujourd'hui qui juge, donc ce que le juge verrait s'il était branché.
 
 use super::*;
-use chrono::{DateTime, Duration, Utc};
 use clap::Subcommand;
+use penelope_kernel::time::InstantExt as _;
+use penelope_kernel::time::Timestamp;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -88,7 +89,8 @@ pub(super) fn run(cli: &Cli, days: u32) -> CliResult<()> {
         return Err(CliError::Io(format!("aucune base à {}", db.display())));
     }
     let conn = open_read_only(&db).map_err(|e| CliError::Io(e.to_string()))?;
-    let stats = measure(&conn, Utc::now(), days).map_err(|e| CliError::Io(e.to_string()))?;
+    let stats = measure(&conn, penelope_kernel::time::Timestamp::now(), days)
+        .map_err(|e| CliError::Io(e.to_string()))?;
     if cli.json {
         let v = serde_json::to_value(&stats).map_err(|e| CliError::Io(e.to_string()))?;
         output::print(&v, true);
@@ -125,8 +127,8 @@ fn shown(command: &str) -> String {
     format!("{head}…")
 }
 
-pub(super) fn measure(conn: &Connection, now: DateTime<Utc>, days: u32) -> rusqlite::Result<Stats> {
-    let since = now - Duration::days(i64::from(days));
+pub(super) fn measure(conn: &Connection, now: Timestamp, days: u32) -> rusqlite::Result<Stats> {
+    let since = now - penelope_kernel::time::days(i64::from(days));
     let mut st = conn.prepare(
         "SELECT created_at, state, risk, payload FROM approval_requests
          WHERE kind = 'tool_call' AND subject = 'shell_exec'",
@@ -146,10 +148,9 @@ pub(super) fn measure(conn: &Connection, now: DateTime<Utc>, days: u32) -> rusql
     for row in rows {
         let (created_at, state, risk, payload) = row?;
         // Une date illisible est hors fenêtre plutôt que comptée au hasard.
-        let Ok(created) = DateTime::parse_from_rfc3339(&created_at) else {
+        let Ok(created) = penelope_kernel::time::parse(&created_at) else {
             continue;
         };
-        let created = created.with_timezone(&Utc);
         if created < since || created > now {
             continue;
         }
@@ -198,7 +199,7 @@ pub(super) fn measure(conn: &Connection, now: DateTime<Utc>, days: u32) -> rusql
 
     Ok(Stats {
         jours: days,
-        depuis: since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        depuis: since.iso_seconds(),
         cartes_shell,
         sans_motif,
         eligibles_juge,

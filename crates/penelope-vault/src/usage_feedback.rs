@@ -110,7 +110,7 @@ pub async fn judge(
 }
 
 /// Le message du propriétaire qui suit une réponse la juge (#230). Pour le tour : accepté
-/// (aucun marqueur de correction) ou repris, noté par session ([`turn_outcomes`]) ; c'est
+/// (confirmation explicite) ou repris, noté par session ([`turn_outcomes`]) ; c'est
 /// ce que la promotion d'un écart compte. Pour chaque souvenir dont cette réponse s'est servie :
 /// succès, contradiction, ou rien dans le doute ([`penelope_memory::recall::outcome_of`]),
 /// chacun journalisé `memory.outcome`. Sans réponse d'avant en attente, rien.
@@ -135,9 +135,12 @@ pub async fn settle(s: &Services, session_id: &str, reply: &str) {
     if reply.trim().is_empty() {
         return;
     }
-    let accepted = !penelope_memory::candidates::looks_like_correction(reply);
+    let accepted = penelope_memory::recall::confirms(reply);
     note_turn(s, session_id, accepted).await;
     let uids: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    if accepted && uids.len() > 1 {
+        return;
+    }
     for uid in uids {
         let Ok(Some(e)) = s.memory.get(&uid).await else {
             continue;
@@ -262,7 +265,7 @@ mod tests {
             .into_iter()
             .map(|(_, ok)| ok)
             .collect();
-        assert_eq!(verdicts, vec![true, true, false]);
+        assert_eq!(verdicts, vec![true, false, false]);
         let logged = s.events.range(0, 1000).await.unwrap();
         assert_eq!(
             logged.iter().filter(|e| e.kind == "memory.outcome").count(),

@@ -22,7 +22,7 @@ impl TelegramGateway {
             message_id: None,
         };
         Ok(match op {
-            "wf.run" | "wf.plan.go" | "run.pause" | "run.resume" | "run.cancel" => {
+            "wf.run" | "wf.plan.go" | "run.pause" | "run.resume" | "run.retry" | "run.cancel" => {
                 return self.perform_run(chat_id, topic_id, op, p).await;
             }
             "burst.one" | "burst.ingest" | "burst.each" | "burst.drop" => {
@@ -261,17 +261,28 @@ impl TelegramGateway {
                     ),
                 )
             }
-            "run.pause" | "run.resume" | "run.cancel" => {
+            "run.pause" | "run.resume" | "run.retry" | "run.cancel" => {
                 let run = str_of("run");
                 let control = match op {
                     "run.pause" => penelope_workflow::Control::Pause,
                     "run.resume" => penelope_workflow::Control::Resume,
+                    "run.retry" => penelope_workflow::Control::RetryStep,
                     _ => penelope_workflow::Control::Cancel,
                 };
-                let state = penelope_orchestrator::workflow::control(
+                let revision = if op == "run.retry" {
+                    Some(
+                        p["revision"]
+                            .as_i64()
+                            .ok_or_else(|| anyhow::anyhow!("carte de relance périmée"))?,
+                    )
+                } else {
+                    None
+                };
+                let state = penelope_orchestrator::workflow::control_at(
                     &penelope_daemon::workflow::context_of(d),
                     &run,
                     &control,
+                    revision,
                 )
                 .await?;
                 Done::toast(format!("Run {} : {}", run, state.as_str()))

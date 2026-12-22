@@ -430,8 +430,8 @@ pub(super) fn pending_upgrade(state: &std::path::Path, now_ms: i64) -> DoctorChe
     let Some(p) = crate::upgrade::pending(state) else {
         return DoctorCheck::ok(ID, LABEL, "aucune");
     };
-    let installed_ms = chrono::DateTime::parse_from_rfc3339(&p.installed_at)
-        .map(|t| t.timestamp_millis())
+    let installed_ms = penelope_kernel::time::parse(&p.installed_at)
+        .map(|t| t.as_millisecond())
         .ok();
     let stale =
         p.first_boot_ms.is_none() && installed_ms.is_some_and(|t| now_ms - t > STALE_UPGRADE_MS);

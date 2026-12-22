@@ -350,13 +350,51 @@ fn report(model: &str, measures: &[Measure]) -> String {
 fn stories() -> Vec<Story> {
     let all: Vec<Story> =
         serde_json::from_str(include_str!("../fixtures/mission/stories.json")).unwrap();
-    let Ok(only) = std::env::var("PENELOPE_MISSION_STORIES") else {
-        return all;
+    select_stories(
+        all,
+        std::env::var("PENELOPE_MISSION_STORIES").ok().as_deref(),
+        std::env::var_os("PENELOPE_MISSION_REQUIRE").is_some(),
+    )
+    .expect("sélection de missions invalide")
+}
+
+fn select_stories(all: Vec<Story>, only: Option<&str>, strict: bool) -> Result<Vec<Story>, String> {
+    let ids: std::collections::BTreeSet<_> = all.iter().map(|s| s.id.as_str()).collect();
+    if ids.is_empty() || ids.len() != all.len() || (strict && ids.len() != 3) {
+        return Err("jeu vide, incomplet ou dupliqué".into());
+    }
+    let Some(only) = only else { return Ok(all) };
+    let mut wanted = std::collections::BTreeSet::new();
+    for id in only.split(',').map(str::trim) {
+        if !ids.contains(id) || !wanted.insert(id) {
+            return Err(format!("story inconnue ou dupliquée : {id}"));
+        }
+    }
+    if strict && wanted != ids {
+        return Err("la qualification exige toutes les stories".into());
+    }
+    Ok(all
+        .into_iter()
+        .filter(|s| wanted.contains(s.id.as_str()))
+        .collect())
+}
+
+#[test]
+fn qualification_fails_closed() {
+    let fixture = || {
+        serde_json::from_str::<Vec<Story>>(include_str!("../fixtures/mission/stories.json"))
+            .unwrap()
     };
-    let wanted: Vec<&str> = only.split(',').map(str::trim).collect();
-    all.into_iter()
-        .filter(|s| wanted.contains(&s.id.as_str()))
-        .collect()
+    assert_eq!(select_stories(fixture(), None, true).unwrap().len(), 3);
+    for ids in ["", "inconnue", "rapport,inconnue", "rapport,rapport"] {
+        assert!(select_stories(fixture(), Some(ids), false).is_err());
+    }
+    let one = fixture()[0].id.clone();
+    assert!(select_stories(fixture(), Some(&one), true).is_err());
+    assert_eq!(
+        select_stories(fixture(), Some(&one), false).unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]

@@ -41,7 +41,7 @@ async fn logs_of_a_turn_show_its_attempts() {
 
     let logs = home.path().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
-    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let today = penelope_kernel::time::Timestamp::now().strftime("%Y-%m-%d");
     std::fs::write(
         logs.join(format!("penelope-{today}.jsonl")),
         buf.lock().unwrap().clone(),

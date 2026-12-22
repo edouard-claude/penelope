@@ -26,6 +26,7 @@ pub(super) async fn ask_about_clash(
             serde_json::json!({
                 "contradiction": true,
                 "existing_uid": clash.existing_uid,
+                "existing_hash": penelope_kernel::canonical::sha256_hex(clash.existing.as_bytes()),
                 "existing": short(&clash.existing),
                 "proposed": clash.proposed,
                 "quand": clash.quand,

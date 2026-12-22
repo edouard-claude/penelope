@@ -35,14 +35,23 @@ impl OpenAiCompatProvider {
         api_key: impl Into<String>,
         catalog: Catalog,
     ) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let base_url = base_url.into();
+        let builder = reqwest::Client::builder();
+        let builder = if penelope_kernel::config::loopback_url(&base_url) {
+            builder
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+        } else {
+            builder
+        };
+        let http = builder
             .timeout(std::time::Duration::from_secs(1800))
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()
             .map_err(|e| LlmError::new(LlmErrorKind::Other, e.to_string()))?;
         Ok(OpenAiCompatProvider {
             http,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.into(),
             label: "openai_compat".into(),
             catalog,
@@ -208,7 +217,11 @@ impl Provider for OpenAiCompatProvider {
         if !self.api_key.is_empty() {
             r = r.bearer_auth(&self.api_key);
         }
+        let started = std::time::Instant::now();
         let resp = r.send().await.map_err(map_reqwest_error)?;
+        if resp.status().is_success() {
+            self.catalog.observe_local(&req.model, started.elapsed());
+        }
         // Un serveur local laisse en texte les appels des modèles dont il ne connaît pas
         // le format (Llama 3.2 sous mlx_lm.server) : ils sont relus (#259).
         let tools = req.tools.iter().map(|t| t.name.clone()).collect();

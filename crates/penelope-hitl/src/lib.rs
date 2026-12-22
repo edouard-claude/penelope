@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use penelope_kernel::time::InstantExt as _;
 pub mod cmdline;
 pub mod policy;
 pub mod powers;
@@ -15,8 +16,9 @@ pub mod samples;
 pub use policy::{PolicyEngine, PolicyRule, RuleScope};
 
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::effects::{EffectLedger, UnknownDecision};
 use penelope_kernel::event::{EventDraft, EventLog};
-use penelope_kernel::ids::ApprovalId;
+use penelope_kernel::ids::{ApprovalId, EffectId};
 use penelope_kernel::risk::{PolicyWindow, RiskClass};
 use penelope_store::Store;
 use penelope_store::rusqlite::params;
@@ -275,8 +277,15 @@ impl ApprovalStore {
             rule_created: None,
         };
         let row = req.clone();
-        self.store
+        let existing=self.store
             .write(move |tx| {
+                if row.kind==ApprovalKind::EffectUnknown {
+                    let eid=row.payload["effect_id"].as_str().ok_or_else(||penelope_store::StoreError::other("effet absent"))?;
+                    let mut query=tx.prepare(&format!("{SELECT} WHERE kind='effect_unknown' AND state='pending' AND json_extract(payload,'$.effect_id')=?1 LIMIT 1"))?;
+                    if let Some(existing)=query.query([eid])?.next()? {
+                        return Ok(Some(row_to_request(existing)?))
+                    }
+                }
                 tx.execute(
                     "INSERT INTO approval_requests(id, kind, subject, risk, payload, choices,
                         session_id, run_id, created_at, expires_at, state, quiet)
@@ -295,9 +304,12 @@ impl ApprovalStore {
                         quiet as i64
                     ],
                 )?;
-                Ok(())
+                Ok(None)
             })
             .await?;
+        if let Some(old) = existing {
+            return Ok(old);
+        }
         if let Some(events) = &self.events {
             let mut event = EventDraft::new(
                 "runtime.approval.requested",
@@ -378,6 +390,16 @@ impl ApprovalStore {
     }
 
     pub async fn decide(&self, id: &str, d: &Decision) -> Result<ApprovalRequest> {
+        self.decide_with_effect(id, d, None).await
+    }
+
+    /// Une carte et son effet doivent survivre ensemble à une coupure.
+    pub async fn decide_with_effect(
+        &self,
+        id: &str,
+        d: &Decision,
+        effect: Option<(EffectId, UnknownDecision)>,
+    ) -> Result<ApprovalRequest> {
         let (id_s, now, now_ms) = (
             id.to_string(),
             self.clock.now_rfc3339(),
@@ -395,31 +417,44 @@ impl ApprovalStore {
             d.window.as_str().to_string(),
         );
 
-        let updated = self
-            .store
-            .write(move |tx| {
-                let n = tx.execute(
-                    "UPDATE approval_requests
+        let durable = effect.is_some();
+        let write = move |tx: &penelope_store::rusqlite::Transaction<'_>| {
+            let n = tx.execute(
+                "UPDATE approval_requests
                      SET state=?2, decision=?3, reason=?4, decided_by='owner', decided_via=?5,
                          decided_at=?6, rule_created=?7
-                     WHERE id=?1 AND state='pending'",
-                    params![
-                        id_s,
-                        state.as_str(),
-                        choice,
-                        reason,
-                        via,
-                        now,
-                        (window == "always").then_some(window.clone())
-                    ],
-                )?;
-                // L'issue de l'échantillon, s'il y en a un (#233), avec la carte.
-                if n > 0 {
-                    samples::settle_in(tx, &id_s, state.as_str(), Some(&via), &now, now_ms)?;
+                     WHERE id=?1 AND state='pending' AND (kind='effect_unknown')=?8",
+                params![
+                    id_s,
+                    state.as_str(),
+                    choice,
+                    reason,
+                    via,
+                    now,
+                    (window == "always").then_some(window.clone()),
+                    durable
+                ],
+            )?;
+            // L'issue de l'échantillon, s'il y en a un (#233), avec la carte.
+            if n > 0 {
+                if let Some((eid, decision)) = effect {
+                    let linked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM approval_requests WHERE id=?1 AND kind='effect_unknown' AND json_extract(payload,'$.effect_id')=?2)",params![id_s,eid.as_str()],|r|r.get(0))?;
+                    if !linked {
+                        return Err(penelope_store::StoreError::other(
+                            "effet étranger à la demande",
+                        ));
+                    }
+                    EffectLedger::resolve_in(tx, &eid, decision, &now)?;
                 }
-                Ok(n > 0)
-            })
-            .await?;
+                samples::settle_in(tx, &id_s, state.as_str(), Some(&via), &now, now_ms)?;
+            }
+            Ok(n > 0)
+        };
+        let updated = if durable {
+            self.store.write_durable(write).await?
+        } else {
+            self.store.write(write).await?
+        };
 
         let req = self
             .get(id)
@@ -747,14 +782,14 @@ fn row_to_request(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 fn rfc3339_to_ms(s: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(s)
-        .map(|d| d.timestamp_millis())
+    penelope_kernel::time::parse(s)
+        .map(|d| d.as_millisecond())
         .unwrap_or(0)
 }
 

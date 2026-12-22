@@ -21,7 +21,6 @@ tracing.workspace = true
 tokio.workspace = true
 futures.workspace = true
 clap.workspace = true
-chrono.workspace = true
 penelope-kernel.workspace = true
 penelope-platform.workspace = true
 penelope-observe.workspace = true

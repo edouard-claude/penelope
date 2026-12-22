@@ -128,3 +128,35 @@ async fn an_unreachable_primary_falls_back_unless_pinned() {
         .unwrap();
     assert!(err.contains("compte ChatGPT"), "{err}");
 }
+
+#[tokio::test]
+async fn hybrid_does_not_inherit_the_profile_cloud_fallback() {
+    let (_dir, s, _) = services().await;
+    let local = "local:assistant";
+    let cloud = "openrouter:vendor/think";
+    s.publish_config("test", |cfg| {
+        cfg.providers.local.enabled = true;
+        cfg.models.routing.hybrid = Some(
+            serde_json::from_value(serde_json::json!({
+                "mode":"balanced","local":local,"cloud":cloud,"max_usd_per_million":5.0
+            }))
+            .unwrap(),
+        );
+        Ok(vec!["models.routing.hybrid".into()])
+    })
+    .unwrap();
+    let plan = route(&s, &NoCodex, "s1", "main", local).await.unwrap();
+    assert!(plan.fallbacks.is_empty());
+    let plan = route(&s, &NoCodex, "s1", cloud, cloud).await.unwrap();
+    assert_eq!(plan.fallbacks, [local]);
+    s.kv_set(&crate::helpers::pin_key("s1"), "main")
+        .await
+        .unwrap();
+    assert!(
+        route(&s, &NoCodex, "s1", cloud, cloud)
+            .await
+            .unwrap()
+            .fallbacks
+            .is_empty()
+    );
+}

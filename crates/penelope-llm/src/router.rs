@@ -52,6 +52,11 @@ pub struct Decision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteReason {
+    LocalOnly,
+    LocalTask,
+    LocalPrice,
+    CloudLatency,
+    CloudLength,
     /// Demande de génération d'image.
     ImageGeneration,
     /// Modèle explicite d'une étape de workflow.
@@ -275,6 +280,61 @@ pub struct Router {
 impl Router {
     pub fn new(catalog: Catalog) -> Self {
         Router { catalog }
+    }
+
+    /// Hybrid chat bypasses the remote classifier and ignores stale sticky choices.
+    pub fn hybrid(&self, cfg: &Config, input: &RouteInput, interactive: bool) -> Option<Decision> {
+        let h = cfg.models.routing.hybrid.as_ref()?;
+        let pick = |id: &str, reason| {
+            Some(Decision {
+                alias: id.to_owned(),
+                model_id: id.to_owned(),
+                reason,
+            })
+        };
+        if cfg.local_only() {
+            return pick(&h.local, RouteReason::LocalOnly);
+        }
+        if let Some(pin) = &input.pinned {
+            return Some(Decision {
+                alias: pin.alias.clone(),
+                model_id: pin.model_id.clone(),
+                reason: RouteReason::Pinned,
+            });
+        }
+        if !interactive || is_trivial(&input.message) {
+            return pick(&h.local, RouteReason::LocalTask);
+        }
+        let long = input.message.chars().count() > h.local_chars;
+        let slow = self.catalog.slow_local(&h.local, h.local_ms);
+        if !long && !slow {
+            return pick(&h.local, RouteReason::LocalTask);
+        }
+        if !self.affordable(cfg) {
+            return pick(&h.local, RouteReason::LocalPrice);
+        }
+        pick(
+            &h.cloud,
+            if long {
+                RouteReason::CloudLength
+            } else {
+                RouteReason::CloudLatency
+            },
+        )
+    }
+
+    pub fn affordable(&self, cfg: &Config) -> bool {
+        let Some(h) = &cfg.models.routing.hybrid else {
+            return false;
+        };
+        !cfg.local_only()
+            && cfg.providers.openrouter.enabled
+            && self.catalog.get(&h.cloud).is_some_and(|m| {
+                m.id == crate::catalog::strip_provider(&h.cloud)
+                    && [m.price_prompt, m.price_completion].into_iter().all(|p| {
+                        p > 0.0 && p.is_finite() && p * 1_000_000.0 <= h.max_usd_per_million
+                    })
+            })
     }
 
     /// Règles déterministes. Renvoie `None` si un classifieur est nécessaire.

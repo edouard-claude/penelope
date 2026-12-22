@@ -27,7 +27,7 @@ pub(super) async fn restore_offline(cli: &Cli, file: &std::path::Path) -> CliRes
     if db.exists() {
         let aside = dirs.data().join("backups").join(format!(
             "avant-restauration-{}.db",
-            chrono::Utc::now().format("%Y%m%dT%H%M%S")
+            penelope_kernel::time::Timestamp::now().strftime("%Y%m%dT%H%M%S")
         ));
         std::fs::create_dir_all(aside.parent().unwrap_or(std::path::Path::new(".")))
             .map_err(|e| CliError::Io(e.to_string()))?;
@@ -378,7 +378,7 @@ pub(super) async fn restore_with(
         Source::S3(s) => {
             let dir = dirs.data().join("backups").join(format!(
                 "telechargement-{}",
-                chrono::Utc::now().format("%Y%m%dT%H%M%S")
+                penelope_kernel::time::Timestamp::now().strftime("%Y%m%dT%H%M%S")
             ));
             let dir = penelope_ops::backup::scratch::Scratch::create(dir)
                 .map_err(|e| CliError::Io(e.to_string()))?;

@@ -23,7 +23,9 @@ fn record_file(state_dir: &Path) -> PathBuf {
 }
 
 fn now() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+    penelope_kernel::time::now_local()
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
 }
 
 fn write(state_dir: &Path, r: &Record) {

@@ -690,6 +690,12 @@ impl AgentLoop {
                 ),
                 eager: false,
             },
+            Planned::Ignored => ToolOutcome {
+                value: json!({"state":"ignored"}),
+                is_error: true,
+                text: "Action ignorée par le propriétaire. Ne pas relancer.".into(),
+                eager: false,
+            },
             Planned::InFlight(_) => ToolOutcome {
                 value: json!({"state": "in_flight"}),
                 is_error: true,
@@ -724,6 +730,20 @@ impl AgentLoop {
                 match &result {
                     Ok(o) if !o.is_error => s.effects.complete(&id, o.value.clone()).await?,
                     Ok(o) => s.effects.fail(&id, o.text.clone()).await?,
+                    Err(e) if e.uncertain() => {
+                        if crate::record_uncertain(&s.effects, &s.approvals, &id, &e.to_string())
+                            .await?
+                        {
+                            return Ok(ToolOutcome {
+                                value: json!({"state":"unknown","effect":id.as_str()}),
+                                is_error: true,
+                                text: format!(
+                                    "Résultat inconnu (effet {id}). Attendre la décision du propriétaire, sans relancer."
+                                ),
+                                eager: false,
+                            });
+                        }
+                    }
                     Err(e) => s.effects.fail(&id, e.to_string()).await?,
                 }
                 match result {

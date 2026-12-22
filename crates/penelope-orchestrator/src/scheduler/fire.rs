@@ -1,6 +1,7 @@
 //! Cibles : ce qu'un tir déclenche, et l'alerte quand il échoue.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Déclenche la cible d'un schedule. `items` : éléments d'un `mcp_poll` ; `vars` :
 /// valeurs propres au déclencheur (chemin, événement) ; `batch` : la fournée des heures
@@ -75,11 +76,13 @@ pub(super) async fn fire(
                 None => substitute(template, &vars),
             };
             if let (Some(short), Some(batch)) = (&held, batch) {
-                batch.push(
-                    origin.clone(),
-                    format!("{body}\n({short})"),
-                    Some((sched.id.clone(), items.len())),
-                );
+                let text = format!("{body}\n({short})");
+                if sched.kind == TriggerKind::Event {
+                    penelope_app::quiet::hold(s, &format!("event:{}", sched.id), &origin, &text)
+                        .await?;
+                } else {
+                    batch.push(origin.clone(), text, Some((sched.id.clone(), items.len())));
+                }
             } else {
                 if let Some(note) = &late {
                     body = format!("{note}\n\n{body}");
@@ -160,6 +163,7 @@ pub(super) async fn fire(
                 sched.next_run.clone().unwrap_or_default(),
                 vars.get(MANUAL)
                     .or_else(|| vars.get(DELIVERY))
+                    .or_else(|| vars.get("event_id"))
                     .map(|n| format!(":{n}"))
                     .unwrap_or_default(),
                 items
@@ -298,9 +302,9 @@ pub fn quiet_hours_note(s: &Services, sched: &Schedule) -> Option<String> {
     }
     let cfg = s.config.config();
     let range = cfg.quiet_range()?;
-    let next = chrono::DateTime::parse_from_rfc3339(sched.next_run.as_deref()?)
+    let next = penelope_kernel::time::parse(sched.next_run.as_deref()?)
         .ok()?
-        .timestamp_millis();
+        .as_millisecond();
     if !range.contains_at(next, &cfg.owner.timezone) {
         return None;
     }
@@ -422,9 +426,15 @@ async fn send(ports: &Ports, sched: &Schedule, origin: &Origin, text: &str) {
 /// Jour du propriétaire, `JJ/MM`.
 pub(super) fn local_day(d: &Context) -> String {
     let s = &d.services;
-    let utc = chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-    match s.config.config().owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => utc.with_timezone(&tz).format("%d/%m").to_string(),
-        Err(_) => utc.format("%d/%m").to_string(),
+    let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+    match s
+        .config
+        .config()
+        .owner
+        .timezone
+        .parse::<penelope_kernel::time::Tz>()
+    {
+        Ok(tz) => utc.zoned(tz).strftime("%d/%m").to_string(),
+        Err(_) => utc.strftime("%d/%m").to_string(),
     }
 }

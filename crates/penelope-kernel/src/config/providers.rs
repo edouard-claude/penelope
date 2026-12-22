@@ -414,6 +414,9 @@ impl Default for Models {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Routing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif.
+    pub hybrid: Option<HybridRouting>,
     /// Classer la complexité d'un message pour choisir l'étage du profil actif ; sans
     /// étage autre que le principal, aucun appel au classifieur.
     pub classifier: bool,
@@ -433,6 +436,7 @@ pub struct Routing {
 impl Default for Routing {
     fn default() -> Self {
         Routing {
+            hybrid: None,
             classifier: true,
             low: "fast".into(),
             medium: "main".into(),
@@ -445,5 +449,112 @@ impl Default for Routing {
             .into_iter()
             .collect(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HybridMode {
+    LocalOnly,
+    Balanced,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HybridRouting {
+    pub mode: HybridMode,
+    pub local: String,
+    #[serde(default)]
+    pub cloud: String,
+    #[serde(default = "local_chars")]
+    pub local_chars: usize,
+    #[serde(default = "local_ms")]
+    pub local_ms: u64,
+    #[serde(default)]
+    pub max_usd_per_million: f64,
+}
+
+fn local_chars() -> usize {
+    1500
+}
+fn local_ms() -> u64 {
+    1200
+}
+
+impl Config {
+    /// La consolidation ne reprend jamais le repli distant d'un tour interactif.
+    pub fn memory_model(
+        &self,
+        role: &str,
+        alias: Option<&str>,
+    ) -> std::result::Result<String, String> {
+        if let Some(h) = &self.models.routing.hybrid {
+            if !self.loopback_model(&h.local) {
+                return Err("mémoire hybride : serveur local absent ou hors boucle locale".into());
+            }
+            return Ok(h.local.clone());
+        }
+        let label = alias
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.role_alias(role));
+        self.alias_model(&label)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("aucun modèle pour {label}, rôle {role}"))
+    }
+
+    pub fn local_only(&self) -> bool {
+        self.models
+            .routing
+            .hybrid
+            .as_ref()
+            .is_some_and(|h| h.mode == HybridMode::LocalOnly)
+    }
+    pub fn loopback_model(&self, id: &str) -> bool {
+        let Some(("local" | "openai_compat", model)) = id.split_once(':') else {
+            return false;
+        };
+        let Some((_, endpoint)) = self.providers.local_endpoint(model) else {
+            return false;
+        };
+        !model.is_empty() && loopback_url(&endpoint.base_url)
+    }
+}
+
+pub fn loopback_url(url: &str) -> bool {
+    let Some(("http" | "https", tail)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = tail.split('/').next().unwrap_or_default();
+    authority
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+}
+
+#[test]
+fn memory_stays_local_even_with_an_override() {
+    let mut cfg = Config::sample(42);
+    assert_eq!(
+        cfg.memory_model("dream", None).ok(),
+        cfg.role_model("dream")
+    );
+    cfg.providers.local.enabled = true;
+    for mode in [HybridMode::Balanced, HybridMode::LocalOnly] {
+        cfg.models.routing.hybrid = Some(HybridRouting {
+            mode,
+            local: "local:assistant".into(),
+            cloud: "openrouter:vendor/think".into(),
+            local_chars: 30,
+            local_ms: 1000,
+            max_usd_per_million: 3.0,
+        });
+        cfg.providers.local.base_url = "http://127.0.0.1:8080/v1".into();
+        for role in ["dream", "memory_review"] {
+            assert_eq!(
+                cfg.memory_model(role, Some("main")).unwrap(),
+                "local:assistant"
+            );
+        }
+        cfg.providers.local.base_url = "https://example.org:443/v1".into();
+        assert!(cfg.memory_model("dream", Some("main")).is_err());
     }
 }

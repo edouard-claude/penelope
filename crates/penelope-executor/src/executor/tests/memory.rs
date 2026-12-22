@@ -127,3 +127,21 @@ async fn the_owner_s_yes_on_the_next_turn_lets_it_through() {
     let written = remember(&x, PLANTED).await.unwrap();
     assert_eq!(origin_of(&x, &written).await, Some(Said::Agent));
 }
+
+#[tokio::test]
+async fn explicit_history_retrieves_the_verbatim_decision() {
+    let (_d, x) = executor().await;
+    let text = "Nous choisissons Orion parce que le site est hors ligne.";
+    say(&x, ChatMessage::user(text)).await;
+    let written = remember(&x, text).await.unwrap();
+    let uid = &written.value["uid"];
+    let result = x
+        .execute("mem_get", &json!({"uid":uid,"historique":true}))
+        .await
+        .unwrap();
+    let step = &result.value["chronologie"][0];
+    assert_eq!(step["citations"][0]["citation"], text);
+    assert_eq!(step["indices_motifs"][0], 0);
+    let ordinary = x.execute("mem_get", &json!({"uid":uid})).await.unwrap();
+    assert!(ordinary.value.get("chronologie").is_none());
+}

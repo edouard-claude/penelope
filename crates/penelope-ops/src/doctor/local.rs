@@ -7,6 +7,7 @@
 
 use super::*;
 use penelope_kernel::config::{Config, LocalProvider};
+use penelope_kernel::time::InstantExt as _;
 
 /// Délai de la sonde : un serveur local répond en millisecondes, même en plein calcul.
 const PROBE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -177,8 +178,7 @@ fn start_fix(endpoint: &str, model: &str) -> String {
 /// Part des jetons d'entrée relus du cache du serveur sur sept jours : c'est ce qui
 /// évite de recalculer tout le préfixe à chaque tour.
 async fn prefix_cache(s: &Services, model: &str) -> String {
-    let since = (s.clock.now_utc() - chrono::Duration::days(7))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(7)).iso_millis();
     let model = model.to_string();
     let (calls, prompt, cached): (i64, i64, i64) = s
         .store

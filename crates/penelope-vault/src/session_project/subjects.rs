@@ -375,10 +375,10 @@ pub async fn digest_note(s: &Services) -> Option<String> {
     let raw = s.kv_get(REPORT_KEY).await.ok().flatten()?;
     let r: MigrationReport = serde_json::from_str(&raw).ok()?;
     let today = crate::vault_ops::day(s);
-    let yesterday = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+    let yesterday = penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", &today)
         .ok()
-        .and_then(|d| d.pred_opt())
-        .map(|d| d.format("%Y-%m-%d").to_string())
+        .and_then(|d| d.yesterday().ok())
+        .map(|d| d.strftime("%Y-%m-%d").to_string())
         .unwrap_or_default();
     (r.day == today || r.day == yesterday).then(|| r.line())
 }

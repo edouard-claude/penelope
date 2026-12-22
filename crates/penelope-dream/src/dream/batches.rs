@@ -282,7 +282,7 @@ pub(super) async fn write_batch(
     }
 
     for (ids, op, demotion) in placed {
-        match apply(d, vault, &op, run_id).await {
+        match apply_from(d, vault, &op, run_id, &ids).await {
             Ok(file) => {
                 report.promoted += 1;
                 if is_journal(&op) {
@@ -346,6 +346,9 @@ pub(super) const REASONING_START: u32 = 8_000;
 /// principal s'il est autre (#332). L'ancien rôle `memoire`, lu ici sans exister, valait
 /// déjà le modèle de conversation.
 pub(super) fn reasoning_fallback(cfg: &penelope_kernel::config::Config) -> Option<String> {
+    if cfg.models.routing.hybrid.is_some() {
+        return None;
+    }
     let label = cfg.role_alias("dream");
     if let Some(next) = cfg.fallback_labels(&label).into_iter().next() {
         return Some(next);
@@ -359,7 +362,8 @@ pub(super) const LONE_WATCH: usize = 8;
 
 /// Limite de sortie du modèle de consolidation : celle du catalogue, sinon 16 000.
 pub(super) fn output_cap(d: &Context, cfg: &penelope_kernel::config::Config) -> u32 {
-    cfg.role_model("dream")
+    cfg.memory_model("dream", None)
+        .ok()
         .and_then(|m| d.services.catalog.get(&m))
         .and_then(|i| i.max_output)
         .map(|m| m.min(32_000) as u32)

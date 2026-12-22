@@ -6,6 +6,7 @@
 //! met le run en pause au lieu de le faire échouer. Rangé par session : deux tours qui
 //! échouent en même temps ne se lisent pas l'un l'autre.
 
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::Store;
 use serde::{Deserialize, Serialize};
 
@@ -93,43 +94,41 @@ pub async fn take(store: &Store, session_id: &str) -> Option<CreditStop> {
 
 /// `17 h 40` à l'heure du propriétaire ; `demain 08 h 00`, ou la date, au-delà du jour.
 pub fn clock_at(at_ms: i64, timezone: &str) -> String {
-    let now = chrono::Utc::now();
-    let Some(at) = chrono::DateTime::from_timestamp_millis(at_ms) else {
+    let now = penelope_kernel::time::Timestamp::now();
+    let Some(at) = penelope_kernel::time::millis(at_ms) else {
         return "?".into();
     };
-    match timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => clock_in(at.with_timezone(&tz), now.with_timezone(&tz)),
-        Err(_) => clock_in(at, now),
-    }
+    let tz = timezone.parse().unwrap_or(penelope_kernel::time::Tz::UTC);
+    clock_in(at.zoned(tz).datetime(), now.zoned(tz).datetime())
 }
 
-fn clock_in<Z: chrono::TimeZone>(at: chrono::DateTime<Z>, now: chrono::DateTime<Z>) -> String
-where
-    Z::Offset: std::fmt::Display,
-{
-    let hour = at.format("%H h %M").to_string();
-    let (day, today) = (at.date_naive(), now.date_naive());
+fn clock_in(
+    at: penelope_kernel::time::NaiveDateTime,
+    now: penelope_kernel::time::NaiveDateTime,
+) -> String {
+    let hour = at.strftime("%H h %M").to_string();
+    let (day, today) = (at.date(), now.date());
     if day == today {
         hour
-    } else if Some(day) == today.succ_opt() {
+    } else if Some(day) == today.tomorrow().ok() {
         format!("demain {hour}")
     } else {
-        format!("{} {hour}", at.format("%d/%m"))
+        format!("{} {hour}", at.strftime("%d/%m"))
     }
 }
 
 /// Minuit suivant à l'heure du propriétaire, en millisecondes : le retour d'un budget
 /// journalier atteint.
 pub fn next_midnight_ms(now_ms: i64, timezone: &str) -> i64 {
-    let at = chrono::DateTime::from_timestamp_millis(now_ms).unwrap_or_default();
-    let next = |day: chrono::NaiveDate| day.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0));
-    match timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => next(at.with_timezone(&tz).date_naive())
-            .and_then(|n| n.and_local_timezone(tz).earliest())
-            .map(|d| d.timestamp_millis()),
-        Err(_) => next(at.date_naive()).map(|n| n.and_utc().timestamp_millis()),
-    }
-    .unwrap_or(now_ms + 86_400_000)
+    let at = penelope_kernel::time::millis(now_ms).unwrap_or_default();
+    let tz = timezone.parse().unwrap_or(penelope_kernel::time::Tz::UTC);
+    at.zoned(tz)
+        .date()
+        .tomorrow()
+        .ok()
+        .and_then(|d| tz.earliest(d.at(0, 0, 0, 0)))
+        .map(|t| t.as_millisecond())
+        .unwrap_or(now_ms + 86_400_000)
 }
 
 #[cfg(test)]
@@ -150,7 +149,7 @@ mod tests {
         assert!(text.contains("crédits Codex épuisés"), "{text}");
         assert!(text.ends_with("Reprise au retour du quota."), "{text}");
         let later = CreditStop {
-            until_ms: Some(chrono::Utc::now().timestamp_millis() + 3_600_000),
+            until_ms: Some(penelope_kernel::time::Timestamp::now().as_millisecond() + 3_600_000),
             ..stop
         };
         assert!(later.failure_text("UTC").contains(" h "), "{later:?}");
@@ -170,8 +169,10 @@ mod tests {
         assert_eq!(next_midnight_ms(now, "UTC") - now, 150 * 60_000);
         assert_eq!(
             clock_in(
-                chrono::DateTime::from_timestamp_millis(now + 3_600_000).unwrap(),
-                chrono::DateTime::from_timestamp_millis(now).unwrap()
+                penelope_kernel::time::millis(now + 3_600_000)
+                    .unwrap()
+                    .utc_datetime(),
+                penelope_kernel::time::millis(now).unwrap().utc_datetime()
             ),
             "22 h 30"
         );

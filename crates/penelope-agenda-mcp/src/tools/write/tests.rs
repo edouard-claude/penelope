@@ -8,10 +8,8 @@ const SIMPLE: &str = include_str!("../../../tests/fixtures/simple.ics");
 const WEEKLY: &str = include_str!("../../../tests/fixtures/weekly.ics");
 
 /// Samedi 3 octobre 2026, 06:00 à La Réunion.
-fn now() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-10-03T02:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
+fn now() -> Timestamp {
+    penelope_kernel::time::parse("2026-10-03T02:00:00Z").unwrap()
 }
 
 async fn agenda() -> (FakeCalDav, Agenda) {
@@ -22,7 +20,7 @@ async fn agenda() -> (FakeCalDav, Agenda) {
         user: USER.into(),
         password: PASSWORD.into(),
         token: String::new(),
-        timezone: chrono_tz::Indian::Reunion,
+        timezone: penelope_kernel::time::Tz::REUNION,
         calendars: vec![],
         timeout: std::time::Duration::from_secs(5),
     };
@@ -121,7 +119,7 @@ async fn an_update_keeps_the_duration_and_bumps_the_sequence() {
     let after = ical::events(&ics)[0].clone();
     assert_eq!(after.summary, "Nouveau titre");
     assert_eq!(after.location, before.location);
-    let tz = chrono_tz::Indian::Reunion;
+    let tz = penelope_kernel::time::Tz::REUNION;
     assert_eq!(
         after.end.instant(tz) - after.start.instant(tz),
         before.end.instant(tz) - before.start.instant(tz)

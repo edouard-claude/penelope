@@ -256,8 +256,8 @@ async fn mcp_task_wait(
     let due = task
         .poll_at
         .as_deref()
-        .and_then(|p| chrono::DateTime::parse_from_rfc3339(p).ok())
-        .is_none_or(|at| at.timestamp_millis() <= now);
+        .and_then(|p| penelope_kernel::time::parse(p).ok())
+        .is_none_or(|at| at.as_millisecond() <= now);
     if !due {
         return Ok(StepOutcome::Waiting("tâche MCP en cours".into()));
     }

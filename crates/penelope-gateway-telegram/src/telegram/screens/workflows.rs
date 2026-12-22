@@ -194,10 +194,14 @@ impl TelegramGateway {
                         row.push(stop("⏹").await?);
                     }
                     penelope_workflow::RunState::Paused | penelope_workflow::RunState::Blocked => {
-                        row.push(
-                            self.op("▶️", "run.resume", json!({"run": r.id}), here.clone())
-                                .await?,
-                        );
+                        if r.current_step.is_some()
+                            && s.kv_get(&format!("wf.held.{}", r.id)).await?.is_none()
+                        {
+                            row.push(
+                                self.op("▶️", "run.resume", json!({"run": r.id}), here.clone())
+                                    .await?,
+                            );
+                        }
                         row.push(stop("⏹").await?);
                     }
                     _ => {}
@@ -272,15 +276,24 @@ impl TelegramGateway {
                     );
                 }
                 penelope_workflow::RunState::Paused | penelope_workflow::RunState::Blocked => {
-                    row.push(
-                        self.op(
-                            "▶️ Reprendre",
-                            "run.resume",
-                            json!({"run": id}),
-                            here.clone(),
-                        )
-                        .await?,
-                    );
+                    if let Some(step) = &r.blocked_step {
+                        row.push(self.guarded(
+                            "↻ Relancer l’étape","run.retry",json!({"run":id,"revision":r.revision}),
+                            &format!("Relancer « {step} » ? Vérifie les effets déjà produits avant de confirmer."),here.clone(),
+                        ).await?);
+                    } else if r.current_step.is_some()
+                        && s.kv_get(&format!("wf.held.{}", r.id)).await?.is_none()
+                    {
+                        row.push(
+                            self.op(
+                                "▶️ Reprendre",
+                                "run.resume",
+                                json!({"run": id}),
+                                here.clone(),
+                            )
+                            .await?,
+                        );
+                    }
                 }
                 _ => {}
             }

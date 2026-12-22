@@ -202,7 +202,7 @@ pub fn used_in_answer(entry: &str, asked: &str, answer: &str) -> bool {
 ///
 /// ```text
 ///  réponse suivante                                   signal
-///  sans aucun marqueur de correction                  succès
+///  confirmation explicite                            succès
 ///  ouvre sur une correction (« non, », « je t'ai      contradiction, si elle reprend
 ///  dit… ») et reprend un mot du souvenir              un mot distinctif du souvenir
 ///  tout le reste (« plutôt » au milieu, correction    aucun
@@ -214,7 +214,11 @@ pub fn outcome_of(entry: &str, reply: &str) -> Option<bool> {
         return None;
     }
     if !crate::candidates::looks_like_correction(&r) {
-        return Some(true);
+        let targeted = r.strip_prefix("je confirme pour ").is_none_or(|subject| {
+            let terms = distinctive(subject);
+            !terms.is_empty() && terms.is_subset(&distinctive(entry))
+        });
+        return (targeted && confirms(&r)).then_some(true);
     }
     const OPENERS: &[&str] = &[
         "non",
@@ -235,6 +239,27 @@ pub fn outcome_of(entry: &str, reply: &str) -> Option<bool> {
     let own = distinctive(entry);
     let touches = distinctive(&r).iter().any(|w| own.contains(w));
     (opens && touches).then_some(false)
+}
+
+/// Un changement de sujet ou un simple remerciement ne valide rien.
+pub fn confirms(reply: &str) -> bool {
+    let r = reply.trim().to_lowercase().replace('’', "'");
+    let r = r.trim_end_matches(['.', '!', ' ']);
+    matches!(
+        r,
+        "oui"
+            | "oui, exactement"
+            | "exact"
+            | "exactement"
+            | "c'est exact"
+            | "c'est ça"
+            | "je confirme"
+            | "parfait"
+            | "parfait, merci"
+            | "merci, c'est bon"
+    ) || (r.starts_with("je confirme pour ")
+        && !r.contains(['?', ',', ';', '.'])
+        && !r.contains(" pas "))
 }
 
 /// Intention de rappel détectée dans un message (§6.7 voie 2).

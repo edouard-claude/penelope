@@ -3,6 +3,7 @@
 
 use super::*;
 use penelope_kernel::event::EventDraft;
+use penelope_kernel::time::InstantExt as _;
 use serde_json::json;
 
 #[tokio::test]
@@ -39,7 +40,7 @@ async fn glued_shell_lines_fail_beyond_one_in_five() {
 #[tokio::test]
 async fn a_form_left_open_is_named_with_its_topic() {
     let (_d, s) = services().await;
-    let old = (s.clock.now_utc() - chrono::Duration::hours(2)).to_rfc3339();
+    let old = (s.clock.now_utc() - penelope_kernel::time::Duration::from_hours(2)).to_rfc3339();
     let recent = s.clock.now_utc().to_rfc3339();
     s.kv_set(
         "tg.form.42.7",

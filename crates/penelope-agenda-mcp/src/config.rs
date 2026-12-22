@@ -4,7 +4,7 @@
 //! Pénélope développe `${SECRET:agenda_password}` dans `env` de la déclaration avant de
 //! lancer le processus : le mot de passe n'existe que dans l'environnement du serveur.
 
-use chrono_tz::Tz;
+use penelope_kernel::time::Tz;
 use std::time::Duration;
 
 /// Variables lues ; les trois premières sont obligatoires (le mot de passe, sauf avec
@@ -154,7 +154,7 @@ mod tests {
             (TIMEOUT, "5"),
         ]))
         .unwrap();
-        assert_eq!(s.timezone, chrono_tz::Indian::Reunion);
+        assert_eq!(s.timezone, penelope_kernel::time::Tz::REUNION);
         assert_eq!(s.calendars, vec!["Perso", "Famille"]);
         assert_eq!(s.timeout, Duration::from_secs(5));
     }

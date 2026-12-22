@@ -522,10 +522,9 @@ pub fn rotation_plan(names: &[String], cfg: &penelope_kernel::config::Backup) ->
 
 /// Semaine ISO d'une date `AAAA-MM-JJ`, pour la rotation hebdomadaire.
 fn iso_week(day: &str) -> String {
-    use chrono::Datelike;
-    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+    penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", day)
         .map(|d| {
-            let w = d.iso_week();
+            let w = d.iso_week_date();
             format!("{}-{}", w.year(), w.week())
         })
         .unwrap_or_else(|_| day.to_string())

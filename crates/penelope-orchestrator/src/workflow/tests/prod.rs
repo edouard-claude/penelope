@@ -313,11 +313,13 @@ async fn a_refusal_is_final_and_durable() {
     let d2 = restarted(&b.e);
     b.e.d.services.effects.recover_on_boot().await.unwrap();
     assert_eq!(drive(&d2, &run).await.unwrap(), RunState::Blocked);
-    // Reprendre le run refusé ne rouvre pas le gate : il se termine sans rien proposer.
-    control(&d2, &run, &penelope_workflow::Control::Resume)
-        .await
-        .unwrap();
-    assert_eq!(drive(&d2, &run).await.unwrap(), RunState::Done);
+    // Un refus ne se transforme jamais en livraison réussie.
+    assert!(
+        control(&d2, &run, &penelope_workflow::Control::Resume)
+            .await
+            .is_err()
+    );
+    assert_eq!(drive(&d2, &run).await.unwrap(), RunState::Blocked);
     assert!(b.prod_prs().is_empty(), "un refus ne propose rien");
 }
 

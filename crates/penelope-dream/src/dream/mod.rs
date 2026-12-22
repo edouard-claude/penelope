@@ -169,6 +169,11 @@ async fn run_locked(d: &Context, dry_run: bool) -> anyhow::Result<DreamOutcome> 
                     .push(format!("rattrapage des relectures : {e}")),
             }
             harvest_decisions(s).await?;
+            if let Err(error) = procedures::harvest(s).await {
+                report
+                    .warnings
+                    .push(format!("observation des procédures : {error}"));
+            }
         }
         let candidates = s.candidates.pending(None).await?;
         report.candidates_seen = candidates.len() as u32;
@@ -761,11 +766,13 @@ mod consolidate;
 mod core_budget;
 mod digest;
 mod nightly;
+mod procedures;
 mod runs;
 mod snapshot;
 
 pub use apply::wiki_review;
-use apply::{append_dreams, apply, mutate, target_file, today};
+use apply::{append_dreams, mutate, target_file, today};
+pub(crate) use apply::{apply, apply_from};
 use batches::{
     BatchSizer, LONE_WATCH, OWN_TIMEOUT, OutputBudget, REASONING_START, batch_event,
     consolidate_retrying, output_cap, reasoning_fallback, write_batch,

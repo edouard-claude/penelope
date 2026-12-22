@@ -7,6 +7,7 @@ use penelope_app::services::Services;
 use penelope_kernel::clock::SharedClock;
 use penelope_kernel::config::Config;
 use penelope_mcp::tasks::TaskState;
+use penelope_store::rusqlite::Connection;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,8 +37,8 @@ pub struct ToolJob {
 impl ToolJob {
     /// Âge en secondes, pour `self_status`, `doctor` et `penelope jobs`.
     pub fn age_s(&self, now_ms: i64) -> i64 {
-        chrono::DateTime::parse_from_rfc3339(&self.created_at)
-            .map(|t| (now_ms - t.timestamp_millis()).max(0) / 1000)
+        penelope_kernel::time::parse(&self.created_at)
+            .map(|t| (now_ms - t.as_millisecond()).max(0) / 1000)
             .unwrap_or(0)
     }
 
@@ -225,6 +226,7 @@ impl JobStore {
         state: TaskState,
         result: Option<Value>,
     ) -> anyhow::Result<bool> {
+        anyhow::ensure!(state.is_terminal(), "état final requis");
         let (id, ts) = (id.to_string(), self.clock.now_rfc3339());
         Ok(self
             .store
@@ -283,6 +285,33 @@ impl JobStore {
             .await?)
     }
 
+    /// La limite porte sur les sessions joignables. Les sessions fermées ou
+    /// en attente ne monopolisent pas indéfiniment le premier lot.
+    pub async fn ready(&self, limit: usize) -> anyhow::Result<Vec<ToolJob>> {
+        Ok(self
+            .store
+            .read(move |c| {
+                let mut query = c.prepare(&format!(
+                    "{SELECT} WHERE delivered_at IS NULL AND NOT ({LIVE})
+                 AND session_id IN (SELECT id FROM sessions WHERE state='active')
+                 ORDER BY updated_at, rowid"
+                ))?;
+                let mut jobs = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                let mut rows = query.query([])?;
+                while jobs.len() < limit
+                    && let Some(row) = rows.next()?
+                {
+                    let sid: String = row.get("session_id")?;
+                    if seen.insert(sid.clone()) && gate_in(c, &sid)? == WakeGate::Go {
+                        jobs.push(row_to_job(row)?);
+                    }
+                }
+                Ok(jobs)
+            })
+            .await?)
+    }
+
     /// Marque la livraison faite. Faux si un autre l'a déjà faite : la relance ne part
     /// qu'une fois.
     pub async fn mark_delivered(&self, id: &str) -> anyhow::Result<bool> {
@@ -291,7 +320,7 @@ impl JobStore {
             .store
             .write(move |tx| {
                 let n = tx.execute(
-                    "UPDATE tool_jobs SET delivered_at = ?2 WHERE id = ?1 AND delivered_at IS NULL",
+                    "UPDATE tool_jobs SET delivered_at = ?2 WHERE id = ?1 AND delivered_at IS NULL AND state IN ('completed','failed','cancelled')",
                     params![id, ts],
                 )?;
                 Ok(n > 0)
@@ -301,12 +330,8 @@ impl JobStore {
 
     /// Au démarrage : le processus qui portait le job est mort avec le daemon.
     ///
-    /// Aucun retry d'office, même pour un outil déclaré idempotent (décision 0012) : le
-    /// job devient `failed`, **et son effet aussi**, dans la même transaction et avant
-    /// que le ledger ne passe ses `dispatching` en `unknown`. Un job est observable (son
-    /// processus est mort avec le daemon) : sa complétion n'est pas inconnaissable, la
-    /// carte `effect_unknown` de #83 n'a pas à la poser. La livraison dira au modèle que
-    /// le job est mort, pour qu'il cesse de l'attendre et propose la reprise lui-même.
+    /// Le processus perdu échoue. Une écriture déjà partie peut lui survivre.
+    /// Le ledger classe alors son effet incertain lors de la reprise du daemon.
     pub async fn recover_on_boot(&self) -> anyhow::Result<Vec<ToolJob>> {
         let ts = self.clock.now_rfc3339();
         // Un job servi par un enfant encore vivant, ou fini avec un résultat écrit, reste
@@ -333,6 +358,18 @@ impl JobStore {
         Ok(self
             .store
             .write(move |tx| {
+                // Une coupure après le verdict du ledger peut laisser le job ouvert.
+                // Reconstituer la valeur confirmée avant de compter les processus perdus.
+                tx.execute(&format!("UPDATE tool_jobs SET state='completed', updated_at=?1,
+                    result=(SELECT json_object('value',json(e.result),'text',
+                        coalesce(json_extract(e.result,'$.stdout'),e.result))
+                        FROM effects e WHERE e.id=tool_jobs.effect_id)
+                    WHERE {live} AND EXISTS(SELECT 1 FROM effects e WHERE e.id=tool_jobs.effect_id
+                        AND e.state='completed' AND json_valid(e.result))"),[&ts])?;
+                tx.execute(&format!("UPDATE tool_jobs SET state='failed', updated_at=?1,
+                    result=(SELECT json_object('error',e.error) FROM effects e WHERE e.id=tool_jobs.effect_id)
+                    WHERE {live} AND EXISTS(SELECT 1 FROM effects e WHERE e.id=tool_jobs.effect_id
+                        AND e.state='failed' AND e.error IS NOT NULL)"),[&ts])?;
                 let lost: Vec<ToolJob> = {
                     let mut st = tx.prepare(&format!("{SELECT} WHERE {live}"))?;
                     let rows = st.query_map([], row_to_job)?;
@@ -345,7 +382,7 @@ impl JobStore {
                 tx.execute(
                     &format!(
                         "UPDATE effects SET state = 'failed', error = ?1, updated_at = ?2
-                         WHERE state = 'dispatching'
+                         WHERE state = 'dispatching' AND idempotent=1
                            AND id IN (SELECT effect_id FROM tool_jobs WHERE {live})"
                     ),
                     params![LOST_ON_BOOT, ts],
@@ -504,51 +541,78 @@ pub enum WakeGate {
 /// aucune carte n'attend, et s'il n'a pas déjà été réveillé dix fois de suite par des
 /// résultats sans que le propriétaire écrive.
 pub async fn wake_gate(s: &Services, session_id: &str) -> anyhow::Result<WakeGate> {
-    if s.turns.queued_for(session_id).await? > 0 {
-        return Ok(WakeGate::Wait);
-    }
-    if s.approvals
-        .pending(200)
-        .await?
-        .iter()
-        .any(|a| a.session_id.as_deref() == Some(session_id))
-    {
-        return Ok(WakeGate::Wait);
-    }
-    Ok(
-        if consecutive_wakes(s, session_id).await? >= MAX_WAKES_WITHOUT_OWNER {
-            WakeGate::Capped
-        } else {
-            WakeGate::Go
-        },
-    )
+    let sid = session_id.to_owned();
+    Ok(s.store.read(move |c| gate_in(c, &sid)).await?)
 }
 
-/// Les réveils par résultat de job depuis le dernier message du propriétaire.
-pub async fn consecutive_wakes(s: &Services, session_id: &str) -> anyhow::Result<usize> {
-    let sid = session_id.to_string();
+fn gate_in(c: &Connection, sid: &str) -> penelope_store::Result<WakeGate> {
+    let busy: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turn_queue
+             WHERE session_id=?1 AND state IN ('pending','leased'))
+         OR EXISTS(SELECT 1 FROM approval_requests
+             WHERE session_id=?1 AND state='pending')",
+        [sid],
+        |r| r.get(0),
+    )?;
+    Ok(if busy {
+        WakeGate::Wait
+    } else if wakes_in(c, sid)? >= MAX_WAKES_WITHOUT_OWNER {
+        WakeGate::Capped
+    } else {
+        WakeGate::Go
+    })
+}
+
+/// Un résultat et son réveil sont validés ensemble. Le contrôle final se fait
+/// sous le verrou d'écriture, même si deux livreurs ont lu le même lot.
+pub async fn deliver(s: &Services, job: ToolJob, origin: Value) -> anyhow::Result<bool> {
+    let queue = s.turns.clone();
+    let now = s.clock.now_rfc3339();
+    let payload = json!({"text":delivery_text(&job,s.clock.now_ms()),"origin":origin,"job":job.id});
     Ok(s.store
-        .read(move |c| {
-            let mut st = c.prepare(
-                "SELECT kind, coalesce(dedup_key, '') FROM turn_queue WHERE session_id = ?1
-                 ORDER BY enqueued_at DESC, rowid DESC LIMIT 200",
-            )?;
-            let rows = st.query_map([&sid], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
-            let mut n = 0;
-            for row in rows {
-                let (kind, dedup) = row?;
-                if kind == "message" {
-                    break;
-                }
-                if kind == "nudge" && dedup.starts_with("job:") {
-                    n += 1;
-                }
+        .write(move |tx| {
+            let sid = &job.session_id;
+            if gate_in(tx, sid)? != WakeGate::Go {
+                return Ok(false);
             }
-            Ok(n)
+            let n = tx.execute(
+                &format!(
+                    "UPDATE tool_jobs SET delivered_at=?1
+                 WHERE id=?2 AND session_id=?3 AND updated_at=?4
+                 AND delivered_at IS NULL AND NOT ({LIVE})
+                 AND EXISTS(SELECT 1 FROM sessions WHERE id=?3 AND state='active')"
+                ),
+                params![now, job.id, sid, job.updated_at],
+            )?;
+            if n == 0 {
+                return Ok(false);
+            }
+            let key = format!("job:{}", job.id);
+            if queue.nudge_in(tx, sid, payload, key, 5)?.is_none() {
+                return Err(penelope_store::StoreError::other(
+                    "réveil déjà présent sans accusé de livraison",
+                ));
+            }
+            Ok(true)
         })
         .await?)
+}
+
+pub async fn consecutive_wakes(s: &Services, session_id: &str) -> anyhow::Result<usize> {
+    let sid = session_id.to_owned();
+    Ok(s.store.read(move |c| wakes_in(c, &sid)).await?)
+}
+
+fn wakes_in(c: &Connection, sid: &str) -> penelope_store::Result<usize> {
+    let count: i64 = c.query_row(
+        "SELECT count(*) FROM turn_queue WHERE session_id=?1 AND kind='nudge'
+         AND dedup_key GLOB 'job:*' AND rowid > coalesce((
+             SELECT max(rowid) FROM turn_queue WHERE session_id=?1 AND kind='message'
+         ), 0)",
+        [sid],
+        |r| r.get(0),
+    )?;
+    Ok(count as usize)
 }
 
 // ---------------------------------------------------------------- outils du modèle

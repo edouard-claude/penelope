@@ -20,6 +20,7 @@
 
 use penelope_kernel::clock::SharedClock;
 use penelope_kernel::cron::Cron;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -179,7 +180,7 @@ impl Schedule {
                     .ok_or("`expr` est obligatoire pour un cron")?;
                 Cron::parse(expr).map_err(|e| e.to_string())?;
                 let zone = self.spec.get("tz").and_then(|t| t.as_str()).unwrap_or(tz);
-                zone.parse::<chrono_tz::Tz>()
+                zone.parse::<penelope_kernel::time::Tz>()
                     .map_err(|_| format!("fuseau inconnu : {zone}"))?;
             }
             TriggerKind::Interval => {
@@ -378,6 +379,18 @@ pub struct ScheduleStore {
     timezone: String,
 }
 
+fn baseline(
+    tx: &penelope_store::rusqlite::Transaction<'_>,
+    id: &str,
+) -> penelope_store::Result<()> {
+    let last: i64 = tx.query_row("SELECT COALESCE(MAX(id),0) FROM events", [], |r| r.get(0))?;
+    penelope_store::kv_set(tx, &event_key(id), &last.to_string())
+}
+
+pub fn event_key(id: &str) -> String {
+    format!("scheduler.event_cursor.{id}")
+}
+
 impl ScheduleStore {
     pub fn new(store: Store, clock: SharedClock, timezone: &str) -> Self {
         ScheduleStore {
@@ -433,6 +446,9 @@ impl ScheduleStore {
                         now
                     ],
                 )?;
+                if row.kind == TriggerKind::Event {
+                    baseline(tx, &row.id)?;
+                }
                 Ok(())
             })
             .await
@@ -733,6 +749,14 @@ impl ScheduleStore {
         let (id, state, now) = (id.to_string(), state.to_string(), self.clock.now_rfc3339());
         self.store
             .write(move |tx| {
+                if state == "active" && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?1 AND kind='event' AND state NOT IN ('active','deleted'))",
+                    [&id], |r| r.get::<_,bool>(0))? {
+                    baseline(tx, &id)?;
+                }
+                if state == "deleted" {
+                    tx.execute("DELETE FROM kv WHERE k=?1", [event_key(&id)])?;
+                }
                 let changed = tx.execute(
                     "UPDATE schedules SET state = ?2, updated_at = ?3
                      WHERE id = ?1 AND state != 'deleted'",
@@ -967,9 +991,9 @@ fn row_to_schedule(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 #[cfg(test)]

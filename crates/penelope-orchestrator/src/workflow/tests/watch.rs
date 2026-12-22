@@ -82,6 +82,19 @@ async fn autonomy_comes_from_the_workflow_or_the_owner_and_reaches_sub_runs() {
     assert!(!autonomy::is_autonomous(s, &child.id).await);
     autonomy::set(s, &run.id, true).await.unwrap();
     assert!(autonomy::is_autonomous(s, &child.id).await);
+    s.approvals
+        .create(
+            penelope_hitl::ApprovalKind::EffectUnknown,
+            "shell_exec",
+            penelope_kernel::risk::RiskClass::Unknown,
+            json!({"effect_id":"unresolved"}),
+            vec!["Relancer".into()],
+            Some(child.session_id.as_str()),
+            Some(child.id.as_str()),
+            false,
+        )
+        .await
+        .unwrap();
     assert_eq!(
         pending_of_autonomous(s).await.unwrap(),
         Vec::<String>::new()

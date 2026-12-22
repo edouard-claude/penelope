@@ -52,31 +52,32 @@ pub async fn apply_contradiction(
             let text = format!("{proposed} (quand {quand})");
             match crate::vault_ops::remember(s, &vault, Level::Cure, &text, "dream").await {
                 Ok(_) => format!("🧠 Exception notée : « {proposed} » quand {quand}."),
-                Err(e) => format!("❌ {e}"),
+                Err(e) => anyhow::bail!("{e}"),
             }
         }
-        // Remplacer : l'ancienne entrée est retirée, la nouvelle prend sa place, à son
-        // niveau. Écrite dans `notes.md`, une préférence remplacée quittait le profil et
-        // n'était plus injectée (issue #224).
-        _ => {
-            let level = s
+        "memory_accept" => {
+            let old = s
                 .memory
                 .get(uid)
-                .await
-                .ok()
-                .flatten()
-                .map(|e| e.level)
-                .filter(|l| matches!(l, Level::Profil | Level::Coeur | Level::Projet))
-                .unwrap_or(Level::Cure);
-            let removed = crate::vault_ops::forget(s, &vault, uid)
-                .await
-                .unwrap_or(false);
-            match crate::vault_ops::remember(s, &vault, level, &proposed, "dream").await {
-                Ok(_) if removed => "♻️ Remplacé : l'ancienne entrée est retirée.".to_string(),
-                Ok(_) => "🧠 Écrit : l'ancienne entrée était déjà partie.".to_string(),
-                Err(e) => format!("❌ {e}"),
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("souvenir absent"))?;
+            if let Some(hash) = a.payload["existing_hash"].as_str() {
+                anyhow::ensure!(
+                    hash == penelope_kernel::canonical::sha256_hex(old.text.as_bytes()),
+                    "souvenir modifié depuis la proposition"
+                );
             }
+            let op = penelope_memory::Operation::SupersedeEntry {
+                uid: uid.to_owned(),
+                text: proposed,
+                reason: Some("correction approuvée".into()),
+            };
+            crate::dream::apply_from(d, &vault, &op, approval_id, &ids)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            "♻️ Remplacé : l'ancienne entrée est retirée.".to_string()
         }
+        _ => anyhow::bail!("action de contradiction inconnue"),
     };
     if !note.starts_with("✍️") {
         s.kv_set(&flag, &note).await?;

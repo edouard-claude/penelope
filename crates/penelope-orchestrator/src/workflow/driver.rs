@@ -22,7 +22,10 @@ pub async fn driver_loop(d: Context) {
 
 /// Un passage : chaque run actif non piloté part dans sa propre tâche.
 pub async fn drive_all(d: &Context) -> anyhow::Result<usize> {
-    admit_held(d).await?;
+    {
+        let _guard = d.workflows.admission.lock().await;
+        admit_held(d).await?;
+    }
     credits::resume_due(d).await?;
     let mut started = 0;
     for run in d.services.runs.list(Some(RunState::Running), 500).await? {
@@ -43,37 +46,13 @@ pub async fn drive_all(d: &Context) -> anyhow::Result<usize> {
 /// Admet les runs mis en file dès qu'une place se libère.
 async fn admit_held(d: &Context) -> anyhow::Result<()> {
     let s = &d.services;
-    let mut held: Vec<Run> = s
-        .runs
-        .list(Some(RunState::Paused), 500)
-        .await?
-        .into_iter()
-        .collect();
-    held.sort_by(|a, b| a.started_at.cmp(&b.started_at));
-    for run in held {
-        let key = format!("wf.held.{}", run.id);
-        if s.kv_get(&key).await?.is_none() {
-            continue;
-        }
+    for run in s.runs.waiters().await? {
         let Some(wf) = workflow_of(s, &run).await else {
             continue;
         };
-        let running = s
-            .runs
-            .list(Some(RunState::Running), 500)
-            .await?
-            .iter()
-            .filter(|r| r.workflow_id == run.workflow_id)
-            .count() as u32;
-        if running < wf.settings.concurrency.max_concurrent.max(1) {
-            s.store
-                .write(move |tx| {
-                    tx.execute("DELETE FROM kv WHERE k = ?1", [key])?;
-                    Ok(())
-                })
-                .await?;
-            s.runs.set_state(&run.id, RunState::Running, None).await?;
-        }
+        s.runs
+            .admit_waiter(&run, wf.settings.concurrency.max_concurrent)
+            .await?;
     }
     Ok(())
 }
@@ -83,6 +62,13 @@ pub async fn drive(d: &Context, run_id: &str) -> anyhow::Result<RunState> {
     let Some(cancel) = d.workflows.claim(run_id) else {
         return Ok(RunState::Running);
     };
+    struct Claim<'a>(&'a State, &'a str);
+    impl Drop for Claim<'_> {
+        fn drop(&mut self) {
+            self.0.release(self.1);
+        }
+    }
+    let _claim = Claim(&d.workflows, run_id);
     // La machine ne s'endort pas pendant qu'un run avance (#228) : l'assertion tombe dès
     // qu'il attend, s'arrête ou finit.
     let awake = penelope_app::helpers::keep_awake(&d.services, &format!("run {run_id}"));
@@ -93,7 +79,6 @@ pub async fn drive(d: &Context, run_id: &str) -> anyhow::Result<RunState> {
             .instrument(tracing::info_span!("run", run = run_id))
             .await
     };
-    d.workflows.release(run_id);
     drop(awake);
     result
 }
@@ -123,7 +108,13 @@ async fn drive_claimed(
             }
         }
         let Some(step_id) = run.current_step.clone() else {
-            return finish(d, &run, RunState::Done, "").await;
+            return finish(
+                d,
+                &run,
+                RunState::Blocked,
+                "étape absente : reprise manuelle nécessaire",
+            )
+            .await;
         };
         let Some(step) = wf.step(&step_id).cloned() else {
             return finish(
@@ -157,6 +148,13 @@ async fn drive_claimed(
             metadata: &metadata,
         };
         let next = choose(&step.transitions, &eval);
+        let next = if step.kind == "mission"
+            && (result == StepResult::Blocked || (next == DONE && !result.is_ok()))
+        {
+            BLOCKED.to_string()
+        } else {
+            next
+        };
         // Un arrêt voulu par le workflow dit sa raison (tag de sa transition) : « limite de
         // reprises atteinte », « arrêt demandé par le propriétaire » (#191).
         let stop_reason = step
@@ -192,7 +190,7 @@ async fn drive_claimed(
         let phase = wf.step(&next).map(|n| n.phase.as_str());
         let run = s
             .runs
-            .advance(&run.id, &step.id, &result, output.clone(), &next, phase)
+            .advance_visit(&run, &step.id, &result, output.clone(), &next, phase)
             .await?;
         let _ = s
             .events
@@ -240,9 +238,11 @@ pub(super) async fn owner_wait_ms(s: &Services, run: &Run, wf: &Workflow) -> i64
         .await
         .unwrap_or(0);
     let current = match run.current_step.as_deref().and_then(|id| wf.step(id)) {
-        Some(step) if step.kind == "user" => asked_since(s, run, &step.id)
-            .await
-            .map_or(0, |at| (s.clock.now_ms() - at).max(0)),
+        Some(step) if matches!(step.kind.as_str(), "user" | "mission") => {
+            asked_since(s, run, &step.id)
+                .await
+                .map_or(0, |at| (s.clock.now_ms() - at).max(0))
+        }
         _ => 0,
     };
     answered + current
@@ -267,6 +267,17 @@ async fn execute_with_retry(
     cancel: &CancelToken,
 ) -> anyhow::Result<StepOutcome> {
     let s = &d.services;
+    let checkpoint = format!("wf.checkpoint.{}", run.id);
+    if let Some(raw) = s.kv_get(&checkpoint).await? {
+        let saved: Checkpoint = serde_json::from_str(&raw)?;
+        match saved {
+            Checkpoint::Result { result, output } => return Ok(done(result, output)),
+            Checkpoint::Retry { due_ms } if due_ms > s.clock.now_ms() => {
+                return Ok(StepOutcome::Waiting("relance programmée".into()));
+            }
+            Checkpoint::Retry { .. } => {}
+        }
+    }
     let attempt_key = visit_key("attempt", run, &step.id);
     let mut attempt: u32 = s
         .kv_get(&attempt_key)
@@ -293,22 +304,77 @@ async fn execute_with_retry(
                     && attempt < retry.max =>
             {
                 attempt += 1;
-                s.kv_set(&attempt_key, &attempt.to_string()).await?;
-                let backoff = retry.backoff_ms.saturating_mul(1 << (attempt - 1).min(6));
+                let backoff = retry
+                    .backoff_ms
+                    .saturating_mul(1 << (attempt - 1).min(6))
+                    .min(300_000);
+                let due_ms = s.clock.now_ms().saturating_add(backoff as i64);
+                save_checkpoint(
+                    s,
+                    run,
+                    Checkpoint::Retry { due_ms },
+                    Some((attempt_key.clone(), attempt)),
+                )
+                .await?;
+                if backoff >= 1000 {
+                    return Ok(StepOutcome::Waiting("relance programmée".into()));
+                }
                 // L'attente écoute la pause et l'annulation : jusqu'à 300 s sans rien
                 // regarder, c'était un run qu'on ne pouvait plus arrêter (issue #57).
-                let deadline = tokio::time::Instant::now()
-                    + Duration::from_millis(backoff.min(300_000) as u64);
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(backoff);
                 while tokio::time::Instant::now() < deadline {
                     if cancel.is_cancelled() {
                         return Ok(outcome);
                     }
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    tokio::time::sleep_until(
+                        deadline.min(tokio::time::Instant::now() + Duration::from_millis(200)),
+                    )
+                    .await;
                 }
+            }
+            StepOutcome::Done { result, output } if !cancel.is_cancelled() => {
+                save_checkpoint(
+                    s,
+                    run,
+                    Checkpoint::Result {
+                        result: result.clone(),
+                        output: output.clone(),
+                    },
+                    None,
+                )
+                .await?;
+                return Ok(outcome);
             }
             _ => return Ok(outcome),
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Checkpoint {
+    Retry { due_ms: i64 },
+    Result { result: StepResult, output: Value },
+}
+
+async fn save_checkpoint(
+    s: &Services,
+    run: &Run,
+    state: Checkpoint,
+    attempt: Option<(String, u32)>,
+) -> anyhow::Result<()> {
+    let key = format!("wf.checkpoint.{}", run.id);
+    let value = serde_json::to_string(&state)?;
+    let visit = run.visit();
+    s.store
+        .write(move |tx| {
+            visit.ensure_active(tx)?;
+            if let Some((key, n)) = attempt {
+                penelope_store::kv_set(tx, &key, &n.to_string())?;
+            }
+            penelope_store::kv_set(tx, &key, &value)
+        })
+        .await?;
+    Ok(())
 }
 
 /// Termine un run : état, carte, réveil du parent.
@@ -327,7 +393,7 @@ pub(super) async fn finish(
     // le run n'en a pas encore, l'est (#220).
     if current.map(|r| r.state) != Some(state) || (unexplained && !reason.is_empty()) {
         s.runs
-            .set_state(&run.id, state, (!reason.is_empty()).then_some(reason))
+            .transition(run, state, (!reason.is_empty()).then_some(reason))
             .await?;
     }
     let _ = s

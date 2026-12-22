@@ -442,3 +442,41 @@ fn a_held_slot_is_always_announced_and_says_so() {
         "prévue le 01/01 à 6h58 ; les 2 occurrences manquées partent en une seule livraison"
     );
 }
+
+#[tokio::test]
+async fn event_digest_survives_a_missing_channel_at_wake() {
+    let (d, clock, rec) = quiet_harness().await;
+    d.services
+        .schedules
+        .create(
+            TriggerKind::Event,
+            json!({"event":"sensor.ready"}),
+            json!({"type":"notify","template":"signal de nuit"}),
+            json!({}),
+        )
+        .await
+        .unwrap();
+    d.services
+        .events
+        .append(penelope_kernel::event::EventDraft::new(
+            "sensor.ready",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    tick(&d, &d.scheduler()).await.unwrap();
+    clock.advance_ms(4 * 3_600_000);
+    tick(&d, &Ports::default()).await.unwrap();
+    assert_eq!(
+        penelope_app::quiet::held_count(&d.services).await.unwrap(),
+        1
+    );
+    tick(&d, &d.scheduler()).await.unwrap();
+    tick(&d, &d.scheduler()).await.unwrap();
+    assert_eq!(rec.texts().len(), 1);
+    assert!(rec.texts()[0].contains("signal de nuit"));
+    assert_eq!(
+        penelope_app::quiet::held_count(&d.services).await.unwrap(),
+        0
+    );
+}

@@ -341,3 +341,126 @@ fn classifier_disabled_falls_back_to_default() {
     assert_eq!(d.reason, RouteReason::Default);
     assert_eq!(d.alias, "main");
 }
+
+fn hybrid_config() -> Config {
+    let mut cfg = Config::sample(42);
+    cfg.providers.local.enabled = true;
+    cfg.models.routing.hybrid = Some(penelope_kernel::config::HybridRouting {
+        mode: penelope_kernel::config::HybridMode::Balanced,
+        local: "local:assistant".into(),
+        cloud: "openrouter:vendor/think".into(),
+        local_chars: 30,
+        local_ms: 1000,
+        max_usd_per_million: 3.0,
+    });
+    cfg.validate().unwrap();
+    cfg
+}
+
+#[test]
+fn hybrid_requires_both_prices_and_a_recent_matching_latency_sample() {
+    let cfg = hybrid_config();
+    let cat = Catalog::new();
+    let router = Router::new(cat.clone());
+    let pick = |msg: &str, interactive| {
+        router
+            .hybrid(
+                &cfg,
+                &RouteInput {
+                    message: msg.into(),
+                    ..Default::default()
+                },
+                interactive,
+            )
+            .unwrap()
+            .reason
+    };
+    let long = "Analyse en détail la cohérence de cette architecture";
+    assert_eq!(pick(long, true), RouteReason::LocalPrice);
+    let mut model = ModelInfo::minimal("vendor/think", "vendor", 8192);
+    model.price_prompt = 1e-6;
+    for price in [0.0, 4e-6, f64::NAN] {
+        model.price_completion = price;
+        cat.upsert(vec![model.clone()]);
+        assert_eq!(pick(long, true), RouteReason::LocalPrice);
+    }
+    model.price_completion = 2e-6;
+    cat.upsert(vec![model]);
+    assert_eq!(pick(long, true), RouteReason::CloudLength);
+    assert_eq!(pick(long, false), RouteReason::LocalTask);
+    let short = "Liste mes rendez-vous";
+    cat.observe_local("local:other", std::time::Duration::from_secs(2));
+    assert_eq!(pick(short, true), RouteReason::LocalTask);
+    cat.observe_local("local:assistant", std::time::Duration::from_secs(2));
+    assert_eq!(pick(short, true), RouteReason::CloudLatency);
+    assert_eq!(pick("merci", true), RouteReason::LocalTask);
+    cat.observe_local("local:assistant", std::time::Duration::from_millis(100));
+    assert_eq!(pick(short, true), RouteReason::LocalTask);
+}
+
+#[test]
+fn strict_local_overrides_a_remote_pin_and_rejects_remote_endpoints() {
+    let mut cfg = hybrid_config();
+    cfg.models.routing.hybrid.as_mut().unwrap().mode =
+        penelope_kernel::config::HybridMode::LocalOnly;
+    let router = Router::new(Catalog::new());
+    let input = RouteInput {
+        pinned: Some(StickyModel {
+            alias: "main".into(),
+            model_id: "openrouter:vendor/think".into(),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        router.hybrid(&cfg, &input, true).unwrap().model_id,
+        "local:assistant"
+    );
+    for url in [
+        "https://example.org:8080/v1",
+        "http://127.0.0.1:8080@example.org/v1",
+        "http://192.168.1.1:1234/v1",
+        "http://0.0.0.0:80/v1",
+    ] {
+        cfg.providers.local.base_url = url.into();
+        assert!(cfg.validate().is_err(), "{url}");
+    }
+    cfg.providers.local.base_url = "http://[::1]:8080/v1".into();
+    cfg.validate().unwrap();
+    let mut extra = cfg.providers.local.clone();
+    extra.models = vec!["assistant".into()];
+    extra.base_url = "https://example.org/v1".into();
+    cfg.providers.extra.insert("remote".into(), extra);
+    assert!(cfg.validate().is_err());
+}
+
+#[test]
+fn hybrid_toml_round_trip_and_missing_cloud_secret() {
+    let mut cfg = hybrid_config();
+    for mode in [
+        penelope_kernel::config::HybridMode::Balanced,
+        penelope_kernel::config::HybridMode::LocalOnly,
+    ] {
+        cfg.models.routing.hybrid.as_mut().unwrap().mode = mode;
+        let parsed = Config::from_toml(&cfg.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed.models.routing.hybrid.as_ref().unwrap().mode, mode);
+        let set = crate::build_providers(
+            &parsed,
+            &penelope_platform::MemorySecretStore::new(),
+            Catalog::new(),
+            None,
+        )
+        .unwrap();
+        assert!(set.resolve_loopback("local:assistant").is_ok());
+        assert!(set.resolve_loopback("openrouter:vendor/think").is_err());
+        assert!(set.openrouter.is_none());
+    }
+    let secrets =
+        penelope_platform::MemorySecretStore::with(&[("openrouter_api_key", "test-only")]);
+    let set = crate::build_providers(&cfg, &secrets, Catalog::new(), None).unwrap();
+    assert!(set.openrouter.is_none());
+    let mut legacy = Config::sample(42);
+    legacy.providers.local.enabled = true;
+    legacy.providers.local.base_url = "https://example.org/v1".into();
+    let cached = crate::build_providers(&legacy, &secrets, Catalog::new(), None).unwrap();
+    assert!(cached.resolve_loopback("local:assistant").is_err());
+}

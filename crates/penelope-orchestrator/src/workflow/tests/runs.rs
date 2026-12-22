@@ -681,6 +681,30 @@ async fn a_timed_out_child_does_not_cancel_its_siblings() {
     let run = start_run(&e.d, "para", json!({}), &owner(), None, 0)
         .await
         .unwrap();
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    let s = &e.d.services;
+    let pending = s.approvals.pending(10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, penelope_hitl::ApprovalKind::EffectUnknown);
+    assert_eq!(
+        s.effects
+            .count_by_state(penelope_kernel::effects::EffectState::Completed)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 1);
+    penelope_agent::decide_approval(
+        &e.d.agent,
+        pending[0].id.as_str(),
+        &penelope_hitl::Decision {
+            choice: penelope_agent::EFFECT_DONE.into(),
+            ..penelope_hitl::Decision::approve_once("test")
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Done);
     let log = e.d.services.runs.trace(&run.id).await.unwrap();
     let groupe = log
@@ -692,7 +716,7 @@ async fn a_timed_out_child_does_not_cancel_its_siblings() {
         output["rapide"]["result"], "success",
         "le frère rapide doit aboutir : {output}"
     );
-    assert_eq!(output["lent"]["result"], "timeout", "{output}");
+    assert_eq!(output["lent"]["result"], "success", "{output}");
 }
 
 #[tokio::test]

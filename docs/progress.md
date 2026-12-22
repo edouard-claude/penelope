@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 12 octobre 2026.
+Dernière mise à jour : 22 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,139 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.139
+
+**Remplacer Chrono par Jiff et mettre à jour les dépendances signalées par la CI.**
+
+Les horloges, les récurrences iCalendar, le planificateur et les dates du journal utilisent Jiff. Les tests couvrent les formats persistés, le décalage réunionnais et les deux transitions de Paris. Les mises à jour de serde, serde_json, pin-project-lite, url et zip conservent la politique de contrôle des dépendances.
+
+### 1.0.138
+
+**Retrouver les circonstances d’une décision à partir de ses sources.**
+
+La migration 0032 relie les candidats du propriétaire à la version consolidée sans dupliquer les conversations. Sur demande, `mem_get` restitue au plus douze versions liées du même projet et leurs citations datées. Une citation exacte enregistrée directement est reconnue par son empreinte. Les marqueurs causaux indiquent où lire, sans déduire une motivation. Les sources absentes, expirées, oubliées ou externes ne sont pas reconstruites. La relecture ne rouvre aucun ancien message et ne reconstitue pas les corrections antérieures faites en place.
+
+### 1.0.137
+
+**Qualifier six mois de corrections, de rappels et d’oublis.**
+
+Le scénario local rejoue 180 jours, 120 attentes et 30 requêtes sans résultat. La première passe trouvait les 120 bonnes décisions en tête avec 54 intrus. Les identifiants alphanumériques sont désormais cherchés en entier. La correction relit la note et préserve ses annotations, les instantanés expirent au changement de jour UTC. Les résultats portent sur la recherche lexicale filtrée.
+
+### 1.0.136
+
+**Garder la consolidation sur la boucle locale en mode hybride.**
+
+Les modes balanced et local_only réservent les rôles dream et memory_review au modèle local, y compris les propositions de documents et le découpage. Le repli de raisonnement est désactivé pour ce travail. Hors hybride les rôles existants restent configurables. Les conversations et les embeddings gardent leur propre routage.
+
+### 1.0.135
+
+**Retirer les propositions de procédure après un échec.**
+
+Dans la fenêtre des 2 000 derniers événements, un échec ou une annulation de la même séquence de lecture annule les preuves précédentes. Deux sessions distinctes doivent réussir à nouveau. Seuls les candidats en attente sont supprimés. Aucune exécution automatique.
+
+### 1.0.134
+
+**Empêcher la réapparition des souvenirs explicitement oubliés.**
+
+L’oubli par identifiant ou session invalide les instantanés et conserve un marqueur SQLite sans texte. Les autres retraits restent réversibles. Une panne de lecture des exclusions suspend la fabrication du contexte. Aucun effacement des archives ni détection des paraphrases.
+
+### 1.0.133
+
+**Unifier les corrections de souvenirs et conserver leur filiation.**
+
+Les décisions de remplacement utilisent SupersedeEntry. Les nouvelles cartes portent une empreinte et les erreurs ne valent plus promotion. L’index retire et insère dans une transaction SQLite, distincte de l’écriture Markdown. Les instantanés sont invalidés.
+
+### 1.0.132
+
+**Distinguer preuve, essai et changement de sujet.**
+
+Une réponse ordinaire ne renforce plus la mémoire. Une confirmation ambiguë portant sur plusieurs souvenirs reste neutre. Le tri refuse les préférences et décisions appuyées uniquement sur des formulations d’essai reconnues ou des questions. Les premiers scénarios hors ligne couvrent ces confusions.
+
+### 1.0.131
+
+**Reprise des rappels et livraison des résultats de fond.**
+
+- Pour un rappel déclenché par le sujet d’un message, le compteur, le délai de
+  réutilisation, le contexte du tour et le journal changent dans la même transaction.
+  Le moteur revérifie l’éligibilité au moment d’écrire. Un rejeu retrouve le bloc
+  déjà composé, même vide. Un échec du journal annule toute la consommation.
+- Pour un job, l’accusé de livraison et la mise en file du résultat partagent une
+  transaction. La limite du lot s’applique aux parents disponibles. Le moteur vérifie
+  à nouveau la session, ses tours, les demandes en attente et la limite de réveils
+  avant de livrer. Une annulation explicite du tour reste respectée.
+- À la reprise, une tâche encore ouverte dont le registre d’effets contient déjà le
+  résultat récupère la valeur confirmée. Sa présentation peut différer du texte
+  initial. Une écriture incertaine garde les règles de la 1.0.130.
+- La rétention conserve les résultats non livrés et les rappels des tours en attente.
+  Ces données peuvent donc dépasser la durée habituelle. La purge explicite d’une
+  session supprime ses rappels de tour et efface les résultats de ses jobs.
+- Aucune migration. Les résultats marqués livrés avant cette mise à jour ne sont pas
+  renvoyés rétroactivement.
+
+### 1.0.130
+
+**Fiabilité du moteur et suppression des chemins de reprise concurrents.**
+
+- Une réponse perdue après émission d’une action non idempotente exige une décision,
+  y compris en autonomie. Un processus mort ne démontre rien sur ses écritures externes.
+  La décision et le changement d’état de l’effet sont validés ensemble. Le contrôle
+  d’une requête identique porte sur le nom de l’outil et le JSON canonique, toutes
+  sessions confondues. Il ne couvre ni les requêtes reformulées ni les actions déjà
+  parties en parallèle.
+- Une mission sans vérification passe en `reported`. Un workflow attend un accord
+  explicite avant de valider cette étape. La sortie indique la preuve retenue.
+  Le banc strict exige les trois histoires distinctes. La liste livrée ne transforme
+  plus un résultat partiel en succès par une transition dédiée.
+- Les commandes de workflow comparent la révision dans la transaction d’écriture.
+  Passer une étape suspendue inscrit directement la visite suivante. Une commande
+  d’outil sans orchestrateur échoue. La rétention préserve les points de reprise des
+  runs actifs. Aucun changement de schéma.
+- Tests de reprise après deux démarrages, de décision concurrente, de délai pendant
+  une commande parallèle, de révision périmée et de validation en autonomie.
+
+### 1.0.129
+
+**Dialogue continu, reprise des étapes et apprentissage des habitudes.**
+
+- `penelope voice` capte le micro du Mac pendant le tour et la lecture. Une reprise
+  de parole coupe le flux et le lecteur. Transcription et synthèse sur boucle locale,
+  texte confié au daemon habituel. Essai matériel au casque encore nécessaire.
+- Le pilote conserve le résultat avant transition et l'échéance des relances avec
+  leur compteur. Avancer, rediriger ou annuler efface le point de reprise en transaction.
+- `settings.watchAfterMs` active la surveillance d'un run racine. Après trois succès,
+  le seuil tient compte de la médiane des durées de la même définition.
+- La consolidation propose des procédures de lecture observées dans deux conversations
+  distinctes. Les arguments et résultats restent hors de la proposition.
+
+### 1.0.128
+
+**Routage hybride facultatif des conversations.**
+
+- `models.routing.hybrid` accepte `local_only` et `balanced`. Le premier refuse les fournisseurs distants du daemon. Le second tient compte du type de session, de la longueur du message, du délai HTTP local récent et du prix des deux catégories de jetons.
+- La sélection automatique ne sollicite pas le classifieur. Les replis des profils ne peuvent pas envoyer un échec local vers le cloud. Les épinglages manuels restent prioritaires en mode équilibré.
+- Le serveur local utilise une adresse numérique de boucle locale avec port, sans proxy système ni redirection. Telegram affiche la raison du dernier choix via `/model`.
+- Exemples et limites dans le guide d’installation. Le réglage n’isole pas les outils du réseau et les seuils ne sont pas calibrés sur le Mac du propriétaire.
+
+### 1.0.127
+
+**Déclencheurs événementiels persistants.**
+
+- Entre les passages périodiques, les événements publiés réveillent l’ordonnanceur. La lecture par type et par identifiant utilise l’index SQLite existant. Les événements internes `schedule.*` restent sur le passage périodique pour éviter une boucle rapide.
+- Chaque règle `event` mémorise sa position dès sa création. Une règle antérieure hérite du curseur global ou de celui des heures calmes. Une erreur de livraison directe laisse l’événement disponible au prochain passage. Une réactivation ignore la période de pause.
+- Deux événements distincts donnent deux clés de tour. Une règle `once` ne traite que le premier événement. Les notifications groupées des règles événementielles passent par la file persistante avant envoi.
+- La création d’un tour ou le lancement d’un workflow vaut prise en charge. La fin de son exécution reste suivie par le mécanisme de résultat existant. Une panne entre un effet externe et la sauvegarde du curseur peut répéter cet effet.
+- Tests de reprise sur disque, saturation du canal, échec de livraison, rafale, pause, tir unique et sortie des heures calmes sans messagerie.
+
+### 1.0.126
+
+**Reprise des workflows, annulation et relance explicite.**
+
+- Une transition bloquée ne se termine plus sur une reprise sans curseur. Les pauses ordinaires gardent leur curseur. Une relance explicite depuis le détail du run dans Telegram demande confirmation et vérifie la révision de la carte. Un refus humain reste bloqué.
+- La migration 0031 conserve la définition des nouvelles exécutions, la révision et l'étape récupérable. Les runs historiques sans définition gardent leur résolution antérieure. Les blocages historiques sans curseur doivent être examinés, aucune tâche ne repart automatiquement.
+- Le premier tour de mission et ses références, ainsi que l'enfant de liste et son rattachement, sont publiés atomiquement. Une relance de liste conserve les éléments terminés. Les effets externes d'une tâche échouée restent à vérifier avant de la relancer.
+- Une annulation invalide les descendants et les résultats tardifs. Une réponse de formulaire ne peut plus en remplacer une autre. Le marqueur de fin de mission doit clore le compte rendu. Sans commande de vérification, cette déclaration reste celle du modèle.
+
 
 ### 1.0.125
 

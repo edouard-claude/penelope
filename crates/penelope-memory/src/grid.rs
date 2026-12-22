@@ -115,22 +115,24 @@ impl Verdict {
     }
 }
 
-fn add_days(today: &str, days: i64) -> Option<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")
+fn add_days(today: &str, days: i64) -> Option<penelope_kernel::time::NaiveDate> {
+    penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", today)
         .ok()
-        .map(|d| d + chrono::Duration::days(days))
+        .map(|d| d + penelope_kernel::time::days(days))
 }
 
 /// Expiration d'un état passager : la date demandée si elle est dans les 90 jours, sinon
 /// dans 14 jours.
 pub fn journal_expiry(requested: Option<&str>, today: &str) -> String {
-    let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let fmt = |d: penelope_kernel::time::NaiveDate| d.strftime("%Y-%m-%d").to_string();
     let Some(default) = add_days(today, JOURNAL_DAYS) else {
         return today.to_string();
     };
     let max = add_days(today, JOURNAL_MAX_DAYS).unwrap_or(default);
     let start = add_days(today, 0).unwrap_or(default);
-    match requested.and_then(|r| chrono::NaiveDate::parse_from_str(r.trim(), "%Y-%m-%d").ok()) {
+    match requested
+        .and_then(|r| penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", r.trim()).ok())
+    {
         Some(d) if d >= start && d <= max => fmt(d),
         _ => fmt(default),
     }
@@ -143,7 +145,7 @@ pub const SEEN_BEFORE_RETIRE: u32 = 10;
 /// Date limite du retour d'usage : `today` moins [`UNUSED_DAYS`].
 pub fn unused_cutoff(today: &str) -> String {
     add_days(today, -UNUSED_DAYS)
-        .map(|d| d.format("%Y-%m-%d").to_string())
+        .map(|d| d.strftime("%Y-%m-%d").to_string())
         .unwrap_or_else(|| today.to_string())
 }
 

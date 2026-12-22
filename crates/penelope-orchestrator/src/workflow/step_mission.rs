@@ -99,18 +99,34 @@ async fn start(ctx: &StepCtx<'_>) -> anyhow::Result<Result<String, StepOutcome>>
             )));
         }
     };
-    s.turns
-        .enqueue(
+    let run_id = ctx.run.id.clone();
+    let visit = ctx.run.visit();
+    let key = session_key(ctx);
+    let linked_session = session.clone();
+    let queued = s
+        .turns
+        .enqueue_linked(
             &session,
             TurnKind::Message,
             json!({"text": text, "origin": origin.to_value()}),
             Some(format!("mission:{session}:0")),
             0,
+            move |tx| {
+                visit.ensure_active(tx)?;
+                if penelope_store::kv_get(tx, &key)?.is_some() {
+                    return Err(penelope_store::StoreError::other("mission déjà lancée"));
+                }
+                penelope_store::kv_set(tx, &key, &linked_session)?;
+                penelope_store::kv_set(tx, &current_key(&run_id), &linked_session)
+            },
         )
-        .await?;
+        .await;
+    if !matches!(queued, Ok(Some(_))) {
+        mission::stop(s, &session).await?;
+        queued?;
+        anyhow::bail!("premier tour de mission déjà en file");
+    }
     ctx.d.bus.notify_enqueued();
-    s.kv_set(&session_key(ctx), &session).await?;
-    s.kv_set(&current_key(&ctx.run.id), &session).await?;
     Ok(Ok(session))
 }
 
@@ -138,17 +154,49 @@ pub(super) async fn mission_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
         }
         return Ok(StepOutcome::Waiting(format!("mission {session} en cours")));
     }
+    let mut proof = Value::Null;
+    let mut passed = m.state == State::Done;
+    if m.state == State::Reported
+        || (passed && m.check.as_deref().is_none_or(|v| v.trim().is_empty()))
+    {
+        let prompt = format!(
+            "Mission annoncée sans contrôle automatique. Vérifie le résultat avant de poursuivre.\n{}\nSession {}",
+            m.goal, session
+        );
+        let mut step = ctx.step.clone();
+        step.input.clear();
+        step.choices = review_choices();
+        let review = StepCtx {
+            step: &step,
+            ..*ctx
+        };
+        match super::step_user::question(&review, Some(prompt)).await? {
+            StepOutcome::Done {
+                result: StepResult::Choice(choice),
+                ..
+            } => {
+                passed = choice == ACCEPT;
+                proof = json!({"owner":choice});
+            }
+            waiting => return Ok(waiting),
+        }
+    } else if passed {
+        proof = json!({"check":m.check,"passed":true});
+    }
     let _ = s.kv_delete(&current_key(&ctx.run.id)).await;
     let spent = s.budget.spent_session(&session).await.unwrap_or(0.0);
     let output = json!({
         "session": session,
         "state": m.state.as_str(),
+        "proof":proof,
         "content": m.summary(spent, s.clock.now_ms()),
         "spent_usd": spent,
     });
     Ok(done(
-        if m.state == State::Done {
+        if passed {
             StepResult::Success
+        } else if !output["proof"].is_null() {
+            StepResult::Blocked
         } else {
             StepResult::Failure
         },
@@ -159,19 +207,10 @@ pub(super) async fn mission_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
 /// Le run et ses sous-runs (une story de `backlog`), lui en tête : leurs missions suivent
 /// son sort.
 async fn family(s: &Services, run_id: &str) -> Vec<String> {
-    let all = s.runs.list(None, 500).await.unwrap_or_default();
-    let mut ids = vec![run_id.to_string()];
-    let mut i = 0;
-    while i < ids.len() && ids.len() < 64 {
-        let parent = ids[i].clone();
-        ids.extend(
-            all.iter()
-                .filter(|r| r.parent_run.as_deref() == Some(parent.as_str()))
-                .map(|r| r.id.clone()),
-        );
-        i += 1;
-    }
-    ids
+    s.runs.family(run_id).await.unwrap_or_else(|e| {
+        tracing::error!(%run_id,error=%e,"lecture des descendants impossible");
+        vec![run_id.to_owned()]
+    })
 }
 
 /// Le run s'arrête : sa mission en cours aussi, et celles de ses sous-runs, avec leurs
@@ -179,6 +218,7 @@ async fn family(s: &Services, run_id: &str) -> Vec<String> {
 pub(super) async fn stop_current(d: &Context, run_id: &str) {
     let s = &d.services;
     for id in family(s, run_id).await {
+        d.workflows.interrupt(&id);
         stop_one(s, &id).await;
     }
 }
@@ -332,4 +372,9 @@ pub(super) async fn retired_report(s: &Services) -> Vec<String> {
         tracing::warn!("{line}");
     }
     out
+}
+
+const ACCEPT: &str = "Résultat vérifié";
+pub(super) fn review_choices() -> Vec<String> {
+    vec![ACCEPT.into(), "Refuser".into()]
 }
