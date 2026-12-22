@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.137
+
+**Qualifier six mois de corrections, de rappels et d’oublis.**
+
+Le scénario local rejoue 180 jours, 120 attentes et 30 requêtes sans résultat. La première passe trouvait les 120 bonnes décisions en tête avec 54 intrus. Les identifiants alphanumériques sont désormais cherchés en entier. La correction relit la note et préserve ses annotations, les instantanés expirent au changement de jour UTC. Les résultats portent sur la recherche lexicale filtrée.
+
 ### 1.0.136
 
 **Garder la consolidation sur la boucle locale en mode hybride.**

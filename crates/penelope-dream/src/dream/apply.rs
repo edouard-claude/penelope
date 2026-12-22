@@ -238,18 +238,6 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         ));
     }
     let new_uid = penelope_kernel::ids::Ulid::new().to_string();
-    let annotations = Annotations {
-        uid: Some(new_uid.clone()),
-        importance: old.importance,
-        declencheurs: old.declencheurs.clone(),
-        projet: old.projet.clone(),
-        depuis: Some(day.clone()),
-        source: Some("consolidation".into()),
-        quand: old.quand.clone(),
-        remplace: Some(uid.to_string()),
-        ..Default::default()
-    };
-    let line = edit::entry_line(text, &annotations);
     mutate_as(
         s,
         vault,
@@ -259,6 +247,22 @@ async fn supersede_entry(cx: &ApplyCtx<'_>, uid: &str, text: &str) -> Result<Str
         op.kind(),
         run_id,
         |raw| {
+            let current = penelope_memory::vault::parse_entries(raw)
+                .0
+                .into_iter()
+                .find(|e| e.uid == uid)
+                .ok_or_else(|| format!("uid {uid} absent de {file}"))?;
+            if current.text != old.text {
+                return Err("texte modifié depuis l’indexation".into());
+            }
+            let annotations = Annotations {
+                uid: Some(new_uid.clone()),
+                depuis: Some(day.clone()),
+                source: Some("consolidation".into()),
+                remplace: Some(uid.to_string()),
+                ..current.annotations
+            };
+            let line = edit::entry_line(text, &annotations);
             edit::replace_entry_line(raw, uid, &line)
                 .ok_or_else(|| format!("uid {uid} absent de {file}"))
         },

@@ -81,7 +81,7 @@ pub async fn core_overflow(s: &Services, budget: u64) -> Option<String> {
     })
 }
 
-/// Instantané de l'épisode : calculé au premier tour, relu ensuite.
+/// Instantané de l'épisode : recalculé au changement de jour pour appliquer les expirations.
 pub(crate) async fn frozen_snapshot(
     s: &Services,
     session_id: &str,
@@ -90,11 +90,13 @@ pub(crate) async fn frozen_snapshot(
 ) -> [String; 3] {
     let key = crate::episodes::snapshot_key(session_id, episode);
     let k = key.clone();
+    let now = s.clock.now_rfc3339();
+    let day = now[..10].to_string();
     let stored: Option<String> = s
         .store
         .read(move |c| {
-            let mut st = c.prepare("SELECT v FROM kv WHERE k = ?1")?;
-            let mut rows = st.query([&k])?;
+            let mut st = c.prepare("SELECT v FROM kv WHERE k = ?1 AND substr(ts,1,10) = ?2")?;
+            let mut rows = st.query([&k, &day])?;
             Ok(match rows.next()? {
                 Some(r) => Some(r.get::<_, String>(0)?),
                 None => None,
@@ -115,13 +117,44 @@ pub(crate) async fn frozen_snapshot(
             .write(move |tx| {
                 tx.execute(
                     "INSERT INTO kv(k, v, ts)
-                     VALUES(?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                     VALUES(?1, ?2, ?3)
                      ON CONFLICT(k) DO UPDATE SET v = excluded.v, ts = excluded.ts",
-                    penelope_store::rusqlite::params![key, raw],
+                    penelope_store::rusqlite::params![key, raw, now],
                 )?;
                 Ok(())
             })
             .await;
     }
     blocks
+}
+
+#[tokio::test]
+async fn expiration_and_forgetting_apply_inside_the_same_episode() {
+    use penelope_kernel::clock::TestClock;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = std::sync::Arc::new(TestClock::default());
+    let s = Services::for_tests(dir.path().to_path_buf(), clock.clone())
+        .await
+        .unwrap();
+    let vault = penelope_app::helpers::vault_dir(&s);
+    let mut ids = Vec::new();
+    for text in ["Voyage à Orion", "Réside à Vega"] {
+        ids.push(
+            crate::vault_ops::remember(&s, &vault, Level::Profil, text, "s")
+                .await
+                .unwrap(),
+        );
+    }
+    s.memory
+        .set_flags(&ids[0], false, Some(&s.clock.now_rfc3339()[..10]))
+        .await
+        .unwrap();
+    let blocks = frozen_snapshot(&s, "s", 1, "").await;
+    assert!(blocks[0].contains("Orion"));
+    clock.advance_days(1);
+    let blocks = frozen_snapshot(&s, "s", 1, "").await;
+    assert!(!blocks[0].contains("Orion"));
+    assert!(blocks[0].contains("Vega"));
+    crate::vault_ops::forget(&s, &vault, &ids[1]).await.unwrap();
+    assert!(!frozen_snapshot(&s, "s", 1, "").await[0].contains("Vega"));
 }

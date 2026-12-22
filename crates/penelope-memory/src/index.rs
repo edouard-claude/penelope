@@ -392,6 +392,7 @@ impl MemoryIndex {
                     )? != 1 {
                         return Err(penelope_store::rusqlite::Error::QueryReturnedNoRows.into());
                     }
+                    tx.execute("INSERT INTO mem_flags(uid,sensible,expire) SELECT ?1,sensible,expire FROM mem_flags WHERE uid=?2", params![row.uid,old])?;
                     tx.execute("DELETE FROM mem_fts WHERE uid=?1", [&old])?;
                     tx.execute("DELETE FROM kv WHERE k GLOB 't2.snapshot.*'", [])?;
                 }
@@ -787,6 +788,11 @@ fn stem(term: &str) -> String {
     }
 }
 
+// Les identifiants tels que module1 et module10 désignent des sujets distincts.
+fn exact_identifier(term: &str) -> bool {
+    term.chars().any(|c| c.is_ascii_digit()) && term.chars().any(char::is_alphabetic)
+}
+
 /// Requête FTS assainie.
 pub fn fts_query(q: &str) -> String {
     // Deux mots de même racine font le même parcours : une seule fois.
@@ -795,7 +801,13 @@ pub fn fts_query(q: &str) -> String {
         .iter()
         .map(|w| stem(w))
         .filter(|root| seen.insert(root.clone()))
-        .map(|root| format!("\"{root}\"*"))
+        .map(|root| {
+            if exact_identifier(&root) {
+                format!("\"{root}\"")
+            } else {
+                format!("\"{root}\"*")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" OR ")
 }
@@ -818,7 +830,11 @@ pub fn coverage(terms: &[String], text: &str) -> f64 {
         .iter()
         .filter(|t| {
             let root = fold(&stem(t));
-            words.iter().any(|w| w.starts_with(&root))
+            if exact_identifier(&root) {
+                words.contains(&root)
+            } else {
+                words.iter().any(|w| w.starts_with(&root))
+            }
         })
         .count();
     found as f64 / terms.len() as f64

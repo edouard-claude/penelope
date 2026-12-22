@@ -246,11 +246,35 @@ async fn the_three_buttons_of_a_clash_card_decide() {
             .unwrap();
         assert!(!note.starts_with("❌"), "{action} : {note}");
         let profil = std::fs::read_to_string(vault.join("profil.md")).unwrap_or_default();
+        // L'ancien identifiant subsiste comme filiation, jamais comme entrée active.
+        let (entries, _) = penelope_memory::vault::parse_entries(&profil);
         assert_eq!(
-            profil.contains(&uid),
+            entries.iter().any(|e| e.uid == uid),
             expect_old,
             "{action} : ancienne entrée"
         );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].annotations.remplace.as_deref(),
+            (!expect_old).then_some(uid.as_str())
+        );
+        assert_eq!(
+            s.memory
+                .get(&uid)
+                .await
+                .unwrap()
+                .unwrap()
+                .retired_at
+                .is_none(),
+            expect_old
+        );
+        if !expect_old {
+            assert!(!profil.contains("Toujours répondre en anglais aux clients"));
+            assert_eq!(
+                s.memory.by_level(Level::Profil).await.unwrap()[0].uid,
+                entries[0].uid
+            );
+        }
         let written = std::fs::read_to_string(vault.join(file)).unwrap_or_default();
         assert_eq!(
             written.contains("Jamais de réponse en anglais"),

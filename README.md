@@ -41,6 +41,19 @@ jugent ensuite chaque souvenir servi : un « non, … » compte une contradictio
 ordinaire reste neutre, une confirmation explicite peut renforcer un souvenir ; une entrée contestée n'est plus servie d'office et lui est soumise
 une fois.
 
+En mode hybride, la consolidation et la relecture utilisent le modèle local sur
+la boucle locale, sans repli cloud. Le chat peut toujours transmettre le contexte
+rappelé au fournisseur choisi. Les embeddings suivent leur configuration propre.
+L’oubli exclut un identifiant même après réindexation avec la même base. Les
+sauvegardes, le journal et les copies sous un autre identifiant restent distincts.
+
+Pour rejouer six mois de décisions en quelques secondes, lancer
+`cargo test -p penelope-memory --test long_term -- --nocapture`.
+Les 150 recherches portent sur des identifiants de modules, avec un filtre projet
+explicite, des corrections, des expirations et des oublis. Le test exige au moins
+95 % de premiers résultats corrects et aucun intrus. Le p95 porte sur l’index
+SQLite en mémoire, sans génération, embeddings ni réseau.
+
 Le vault est un wiki Markdown valide à tout instant : frontmatter YAML, identifiants de
 bloc `^uid`, wikilinks. On le lit et on le corrige en SSH pendant que l'agent tourne,
 l'écriture est optimiste et rejoue l'opération ligne à ligne si le fichier a bougé. Les

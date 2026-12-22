@@ -93,3 +93,88 @@ async fn rebuilding_cannot_restore_an_explicitly_forgotten_uid() {
     db.upsert(&two, &p).await.unwrap();
     assert!(db.by_level(Level::Profil).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn six_months_of_project_decisions() {
+    use penelope_kernel::clock::Clock;
+    use penelope_memory::SearchFilter;
+    use std::time::Instant;
+
+    let clock = TestClock::new(1_767_225_600_000);
+    let db = MemoryIndex::new(
+        penelope_store::Store::open_memory().unwrap(),
+        std::sync::Arc::new(clock.clone()),
+    );
+    let mut elapsed = Vec::new();
+    let mut hits = 0;
+    let mut expected = 0;
+    let mut forbidden = 0;
+    let filter = SearchFilter {
+        automatic: true,
+        projet: Some("Atlas".into()),
+        limit: 10,
+        ..Default::default()
+    };
+    for month in 0..6 {
+        let now = clock.now_rfc3339();
+        let day = &now[..10];
+        for i in 0..20 {
+            let topic = format!("module{i}");
+            let mut p = Provenance::owner(&format!("turn{month}"), "interactive", &now);
+            let mut entry = simple_entry(
+                &format!("{month}-{i}"),
+                &format!("Décision {topic} fournisseur série {month}"),
+                Level::Projet,
+                day,
+            );
+            entry.projet = Some("Atlas".into());
+            if month == 0 {
+                for (id, project) in [
+                    ("concurrent", "Vega"),
+                    ("obsolete", "Atlas"),
+                    ("forgotten", "Atlas"),
+                ] {
+                    let mut noise = entry.clone();
+                    noise.uid = format!("{id}-{i}");
+                    noise.projet = Some(project.into());
+                    db.upsert(&noise, &p).await.unwrap();
+                    match id {
+                        "obsolete" => db.set_flags(&noise.uid, false, Some(day)).await.unwrap(),
+                        "forgotten" => db.forget_uid(&noise.uid).await.unwrap(),
+                        _ => {}
+                    }
+                }
+                db.upsert(&entry, &p).await.unwrap();
+            } else {
+                p.supersedes_uid = Some(format!("{}-{i}", month - 1));
+                db.supersede(&entry, &p).await.unwrap();
+            }
+        }
+        clock.advance_days(30);
+        for i in 0..25 {
+            let start = Instant::now();
+            let results = db
+                .search(&format!("module{i}"), None, &filter, &[])
+                .await
+                .unwrap();
+            elapsed.push(start.elapsed());
+            let uid = format!("{month}-{i}");
+            if i < 20 {
+                expected += 1;
+                hits += usize::from(results.first().is_some_and(|r| r.entry.uid == uid));
+            }
+            forbidden += results
+                .iter()
+                .filter(|r| i >= 20 || r.entry.uid != uid)
+                .count();
+        }
+    }
+    elapsed.sort();
+    eprintln!(
+        "{} recherches, top 1 {hits}/{expected}, intrus {forbidden}, p95 {:?}",
+        elapsed.len(),
+        elapsed[(elapsed.len() * 95).div_ceil(100) - 1]
+    );
+    assert!(hits * 100 >= expected * 95);
+    assert_eq!(forbidden, 0);
+}

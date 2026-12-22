@@ -256,6 +256,7 @@ pub fn confirms(reply: &str) -> bool {
             | "je confirme"
             | "parfait"
             | "parfait, merci"
+            | "merci, c'est bon"
     ) || (r.starts_with("je confirme pour ")
         && !r.contains(['?', ',', ';', '.'])
         && !r.contains(" pas "))
