@@ -58,6 +58,12 @@ impl RunState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(skip)]
+    pub revision: i64,
+    #[serde(skip)]
+    pub blocked_step: Option<String>,
+    #[serde(skip)]
+    pub definition: Option<String>,
     pub id: String,
     pub workflow_id: String,
     pub session_id: String,
@@ -124,6 +130,9 @@ pub struct RunStore {
     clock: SharedClock,
 }
 
+mod integrity;
+pub use integrity::Visit;
+
 impl RunStore {
     pub fn new(store: Store, clock: SharedClock) -> Self {
         RunStore { store, clock }
@@ -138,17 +147,29 @@ impl RunStore {
         parent: Option<&str>,
         depth: u32,
     ) -> penelope_store::Result<Run> {
+        let mut run = self.prepare(workflow, session_id, params, parent, depth);
+        run.workdir = workdir.map(String::from);
+        self.insert(run.clone()).await?;
+        Ok(run)
+    }
+
+    pub fn prepare(
+        &self,
+        workflow: &Workflow,
+        session_id: &str,
+        params: Value,
+        parent: Option<&str>,
+        depth: u32,
+    ) -> Run {
         let mut run = self.draft(
             format!("r_{}", penelope_kernel::ids::Ulid::new()),
             workflow,
             session_id,
             params,
         );
-        run.workdir = workdir.map(String::from);
         run.parent_run = parent.map(String::from);
         run.depth = depth;
-        self.insert(run.clone()).await?;
-        Ok(run)
+        run
     }
 
     /// Crée un run de premier niveau sous un identifiant choisi par l'appelant, une seule
@@ -172,6 +193,9 @@ impl RunStore {
 
     fn draft(&self, id: String, workflow: &Workflow, session_id: &str, params: Value) -> Run {
         Run {
+            revision: 0,
+            blocked_step: None,
+            definition: Some(workflow.to_json()),
             id,
             workflow_id: workflow.metadata.id.clone(),
             session_id: session_id.to_string(),
@@ -201,13 +225,34 @@ impl RunStore {
 
     /// Insère la ligne ; `false` si un run de même identifiant existe déjà.
     async fn insert(&self, row: Run) -> penelope_store::Result<bool> {
+        self.publish(row, Vec::new(), None).await
+    }
+
+    /// Ne rendre la nouvelle exécution visible qu'avec sa provenance et son contexte.
+    pub async fn publish(
+        &self,
+        row: Run,
+        metadata: Vec<(String, String)>,
+        item: Option<crate::foreach::Item>,
+    ) -> penelope_store::Result<bool> {
         self.store
             .write(move |tx| {
+                if let Some(parent) = &row.parent_run {
+                    let allowed: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM workflow_runs
+                         WHERE id=?1 AND state='running')",
+                        [parent], |r|r.get(0),
+                    )?;
+                    if !allowed {
+                        return Err(penelope_store::StoreError::other("parent inactif"));
+                    }
+                }
                 let n = tx.execute(
                     "INSERT INTO workflow_runs(id, workflow_id, session_id, params, state,
                         current_step, phase, iterations, max_iterations, step_outputs, workdir,
-                        started_at, updated_at, parent_run, depth)
-                     VALUES(?1,?2,?3,?4,'running',?5,?6,0,?7,'{}',?8,?9,?9,?10,?11)
+                        started_at, updated_at, parent_run, depth, definition, error,finished_at,held_since_ms)
+                     VALUES(?1,?2,?3,?4,?12,?5,?6,0,?7,'{}',?8,?9,?9,?10,?11,?13,?14,
+                         CASE WHEN ?12='failed' THEN ?9 END,?15)
                      ON CONFLICT(id) DO NOTHING",
                     params![
                         row.id,
@@ -220,9 +265,34 @@ impl RunStore {
                         row.workdir,
                         row.started_at,
                         row.parent_run,
-                        row.depth as i64
+                        row.depth as i64,
+                        row.state.as_str(),
+                        row.definition,
+                        row.error,
+                        row.held_since_ms
                     ],
                 )?;
+                if n == 1 {
+                    if let Some(item) = item {
+                        let linked = tx.execute(
+                            "UPDATE workflow_items SET state='running', child_run=?5,
+                                attempts=attempts+(child_run IS NOT NULL),
+                                started_at=COALESCE(started_at,?6),error=NULL
+                             WHERE run_id=?1 AND step_id=?2 AND visit=?3 AND idx=?4
+                               AND child_run IS ?7 AND state IN ('todo','running')",
+                            params![
+                                item.run_id, item.step_id, item.visit, item.idx as i64,
+                                row.id, row.started_at, item.child_run,
+                            ],
+                        )?;
+                        if linked != 1 {
+                            return Err(penelope_store::StoreError::other("élément déjà attribué"));
+                        }
+                    }
+                    for (key, value) in metadata {
+                        penelope_store::kv_set(tx, &key, &value)?;
+                    }
+                }
                 Ok(n == 1)
             })
             .await
@@ -277,6 +347,26 @@ impl RunStore {
         next_step: &str,
         next_phase: Option<&str>,
     ) -> penelope_store::Result<Run> {
+        let current = self
+            .get(run_id)
+            .await?
+            .ok_or_else(|| penelope_store::StoreError::other("run absent"))?;
+        self.advance_visit(&current, step_id, result, output, next_step, next_phase)
+            .await
+    }
+
+    pub async fn advance_visit(
+        &self,
+        expected: &Run,
+        step_id: &str,
+        result: &StepResult,
+        output: Value,
+        next_step: &str,
+        next_phase: Option<&str>,
+    ) -> penelope_store::Result<Run> {
+        let run_id = &expected.id;
+        let visit = expected.visit();
+        let retryable = !matches!(result, StepResult::Choice(_));
         let (id, step, res, next, phase, now) = (
             run_id.to_string(),
             step_id.to_string(),
@@ -288,9 +378,10 @@ impl RunStore {
         let now_ms = self.clock.now_ms();
         self.store
             .write(move |tx| {
+                visit.ensure_active(tx)?;
                 let raw: String = tx.query_row(
-                    "SELECT step_outputs FROM workflow_runs WHERE id = ?1",
-                    [&id],
+                    "SELECT step_outputs FROM workflow_runs WHERE id=?1 AND current_step=?2",
+                    params![id, step],
                     |r| r.get(0),
                 )?;
                 let mut outputs: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
@@ -315,7 +406,9 @@ impl RunStore {
                     "running"
                 };
                 tx.execute(
-                    "UPDATE workflow_runs SET current_step = ?2, phase = ?3,
+                    "UPDATE workflow_runs SET revision=revision+1,
+                        blocked_step=CASE WHEN ?5='blocked' AND ?9 THEN current_step END,
+                        current_step = ?2, phase = ?3,
                         iterations = iterations + 1, step_outputs = ?4, state = ?5,
                         updated_at = ?6, finished_at = CASE WHEN ?7 = 1 AND ?5 = 'done'
                             THEN ?6 ELSE finished_at END,
@@ -330,7 +423,8 @@ impl RunStore {
                         state,
                         now,
                         terminal as i64,
-                        now_ms
+                        now_ms,
+                        retryable
                     ],
                 )?;
 
@@ -427,7 +521,8 @@ impl RunStore {
         self.store
             .write(move |tx| {
                 tx.execute(
-                    "UPDATE workflow_runs SET state = ?2, error = COALESCE(?3, error),
+                    "UPDATE workflow_runs SET revision=revision+1, state = ?2,
+                        error = CASE WHEN ?2='running' THEN ?3 ELSE COALESCE(?3, error) END,
                         updated_at = ?4,
                         finished_at = CASE WHEN ?2 IN ('done','failed','cancelled') THEN ?4
                                            ELSE finished_at END,
@@ -436,9 +531,15 @@ impl RunStore {
                             THEN MAX(?5 - held_since_ms, 0) ELSE 0 END,
                         held_since_ms = CASE WHEN ?2 IN ('paused','blocked')
                             THEN COALESCE(held_since_ms, ?5) ELSE NULL END
-                     WHERE id = ?1",
+                     WHERE id = ?1 AND (state NOT IN ('done','cancelled','failed') OR state=?2)
+                       AND (?2!='running' OR current_step IS NOT NULL)",
                     params![id, s, e, now, now_ms],
                 )?;
+                if tx.changes() == 0 {
+                    return Err(penelope_store::StoreError::other(
+                        "transition refusée : état final ou étape absente",
+                    ));
+                }
                 Ok(())
             })
             .await
@@ -452,19 +553,22 @@ impl RunStore {
             Control::Cancel => RunState::Cancelled,
             Control::RetryStep | Control::SkipStep | Control::Goto(_) => RunState::Running,
         };
-        if let Control::Goto(target) = op {
-            let (id, t) = (run_id.to_string(), target.clone());
-            self.store
-                .write(move |tx| {
-                    tx.execute(
-                        "UPDATE workflow_runs SET current_step = ?2 WHERE id = ?1",
-                        params![id, t],
-                    )?;
-                    Ok(())
-                })
-                .await?;
+        match op {
+            Control::Cancel => self.cancel_tree(run_id).await?,
+            Control::Goto(_) | Control::RetryStep => {
+                let current = self
+                    .get(run_id)
+                    .await?
+                    .ok_or_else(|| penelope_store::StoreError::other("run absent"))?;
+                let target = if let Control::Goto(step) = op {
+                    Some(step.clone())
+                } else {
+                    None
+                };
+                self.redirect(&current, target).await?;
+            }
+            _ => self.set_state(run_id, state, None).await?,
         }
-        self.set_state(run_id, state, None).await?;
         Ok(state)
     }
 
@@ -609,7 +713,7 @@ pub enum Admission {
 
 const SELECT: &str = "SELECT id, workflow_id, session_id, params, state, current_step, phase,
      iterations, max_iterations, step_outputs, workdir, spent_usd, spent_tokens, started_at,
-     finished_at, result, error, parent_run, depth, spent_cached_tokens, held_ms, held_since_ms
+     finished_at, result, error, parent_run, depth, spent_cached_tokens, held_ms, held_since_ms, revision, blocked_step, definition
      FROM workflow_runs";
 
 fn row_to_run(r: &penelope_store::rusqlite::Row<'_>) -> penelope_store::rusqlite::Result<Run> {
@@ -639,6 +743,9 @@ fn row_to_run(r: &penelope_store::rusqlite::Row<'_>) -> penelope_store::rusqlite
         spent_cached_tokens: r.get::<_, i64>(19)? as u64,
         held_ms: r.get(20)?,
         held_since_ms: r.get(21)?,
+        revision: r.get(22)?,
+        blocked_step: r.get(23)?,
+        definition: r.get(24)?,
     })
 }
 

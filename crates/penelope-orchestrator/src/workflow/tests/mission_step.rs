@@ -314,3 +314,125 @@ async fn an_instance_tache_still_loads_and_is_reported() {
     assert_eq!(report.len(), 1, "{report:?}");
     assert!(report[0].contains("`tache`") && report[0].contains("0025"));
 }
+
+#[tokio::test]
+async fn audit_resume_failed_backlog() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = start_list(&e).await;
+    pump(&e.d).await;
+    let first = missions(s).await;
+    finish(s, &first[0].0, State::Blocked).await;
+    pump(&e.d).await;
+    let blocked = s.runs.get(&run.id).await.unwrap().unwrap();
+    assert_eq!(blocked.state, RunState::Blocked);
+    assert!(
+        control(&e.d, &run.id, &penelope_workflow::Control::Resume)
+            .await
+            .is_err()
+    );
+    pump(&e.d).await;
+    assert_eq!(state_of(s, &run).await, RunState::Blocked);
+    assert_eq!(missions(s).await.len(), 1);
+}
+
+#[tokio::test]
+async fn audit_retry_blocked_mission() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = start_one(&e).await;
+    pump(&e.d).await;
+    let first = missions(s).await;
+    finish(s, &first[0].0, State::Blocked).await;
+    pump(&e.d).await;
+    assert_eq!(
+        s.runs.get(&run.id).await.unwrap().unwrap().state,
+        RunState::Blocked
+    );
+    let rev = s.runs.get(&run.id).await.unwrap().unwrap().revision;
+    let op = penelope_workflow::Control::RetryStep;
+    control_at(&e.d, &run.id, &op, Some(rev)).await.unwrap();
+    assert!(control_at(&e.d, &run.id, &op, Some(rev)).await.is_err());
+    pump(&e.d).await;
+    let all = missions(s).await;
+    assert_eq!(all.len(), 2);
+    let next = all.iter().find(|m| m.2 == State::Running).unwrap();
+    assert_ne!(next.0, first[0].0);
+    finish(s, &next.0, State::Done).await;
+    pump(&e.d).await;
+    assert_eq!(state_of(s, &run).await, RunState::Done);
+}
+
+#[tokio::test]
+async fn audit_late_result_after_cancel() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = start_one(&e).await;
+    control(&e.d, &run.id, &penelope_workflow::Control::Cancel)
+        .await
+        .unwrap();
+    let _ = s
+        .runs
+        .advance(&run.id, "m", &StepResult::Success, json!({}), "$done", None)
+        .await;
+    assert_eq!(
+        s.runs.get(&run.id).await.unwrap().unwrap().state,
+        RunState::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn audit_cancel_before_child_first_turn() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = start_list(&e).await;
+    drive(&e.d, &run.id).await.unwrap();
+    assert!(missions(s).await.is_empty());
+    assert_eq!(
+        s.runs
+            .list(Some(RunState::Running), 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    control(&e.d, &run.id, &penelope_workflow::Control::Cancel)
+        .await
+        .unwrap();
+    pump(&e.d).await;
+    assert!(
+        missions(s).await.is_empty(),
+        "a new mission started after cancellation"
+    );
+}
+
+#[tokio::test]
+async fn retry_only_the_failed_story_and_complete_the_list() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = start_list(&e).await;
+    pump(&e.d).await;
+    let first = missions(s).await[0].0.clone();
+    finish(s, &first, State::Done).await;
+    pump(&e.d).await;
+    let second = missions(s)
+        .await
+        .into_iter()
+        .find(|m| m.0 != first)
+        .unwrap();
+    finish(s, &second.0, State::Blocked).await;
+    pump(&e.d).await;
+    assert_eq!(state_of(s, &run).await, RunState::Blocked);
+    control(&e.d, &run.id, &penelope_workflow::Control::RetryStep)
+        .await
+        .unwrap();
+    pump(&e.d).await;
+    let all = missions(s).await;
+    assert_eq!(all.len(), 3);
+    let third = all.iter().find(|m| m.2 == State::Running).unwrap();
+    assert_eq!(third.1, second.1);
+    finish(s, &third.0, State::Done).await;
+    pump(&e.d).await;
+    assert_eq!(state_of(s, &run).await, RunState::Done);
+    assert_eq!(missions(s).await.len(), 3);
+}

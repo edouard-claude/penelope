@@ -255,6 +255,9 @@ mod tests {
             error: error.map(String::from),
             parent_run: None,
             depth: 0,
+            revision: 0,
+            blocked_step: None,
+            definition: None,
         }
     }
 

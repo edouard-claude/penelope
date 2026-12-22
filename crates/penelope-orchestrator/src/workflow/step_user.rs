@@ -23,7 +23,7 @@ pub(super) async fn user_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     let asked_key = visit_key("asked", run, &step.id);
     if s.kv_get(&asked_key).await?.is_none() {
         let text = question_text(ctx).await;
-        let visit = format!("{}.{}", step.id, run.iterations);
+        let visit = super::control::question_id(s, run, &step.id).await?;
         let wants_input = step.input != "none" && !step.input.is_empty();
         let form = step
             .input

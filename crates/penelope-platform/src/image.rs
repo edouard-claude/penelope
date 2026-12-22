@@ -30,6 +30,7 @@ mod tests {
     use super::*;
 
     /// BMP 24 bits non compressé, `w`×`h` pixels gris : l'en-tête se construit à la main.
+    #[cfg(target_os = "macos")]
     fn bmp(w: u32, h: u32) -> Vec<u8> {
         let row = (w * 3).div_ceil(4) * 4;
         let data = row * h;

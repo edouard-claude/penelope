@@ -8,6 +8,16 @@ pub async fn control(
     run_id: &str,
     op: &penelope_workflow::Control,
 ) -> anyhow::Result<RunState> {
+    control_at(d, run_id, op, None).await
+}
+
+/// Une carte de relance ne peut viser que la version qui l'a produite.
+pub async fn control_at(
+    d: &Context,
+    run_id: &str,
+    op: &penelope_workflow::Control,
+    expected: Option<i64>,
+) -> anyhow::Result<RunState> {
     use penelope_workflow::Control;
     let s = &d.services;
     let run = s
@@ -15,8 +25,29 @@ pub async fn control(
         .get(run_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("run {run_id} introuvable"))?;
+    anyhow::ensure!(
+        expected.is_none_or(|v| v == run.revision),
+        "cette carte est périmée, rouvrir /runs"
+    );
     if run.state.is_terminal() {
         anyhow::bail!("run {run_id} déjà {}", run.state.as_str());
+    }
+    if !matches!(op, Control::Cancel | Control::Pause)
+        && s.kv_get(&format!("wf.held.{run_id}")).await?.is_some()
+    {
+        anyhow::bail!("run en file : attendre la libération d'une place");
+    }
+    if matches!(op, Control::Resume) && run.current_step.is_none() {
+        anyhow::bail!(
+            "aucune étape à reprendre : vérifier la cause et relancer explicitement l’étape bloquée"
+        );
+    }
+    if let Control::Goto(target) = op
+        && !workflow_of(s, &run)
+            .await
+            .is_some_and(|wf| wf.step(target).is_some())
+    {
+        anyhow::bail!("étape cible inconnue");
     }
     // Reprendre un run toujours au-dessus de sa borne le re-bloquerait dans la seconde :
     // on le dit au lieu de le faire (issue #136).
@@ -49,20 +80,15 @@ pub async fn control(
             st
         }
         Control::RetryStep => {
-            // La visite repart de zéro : nouveaux effets (tentative suivante), nouvelle question.
-            if let Some(step) = &run.current_step {
-                let attempt_key = visit_key("attempt", &run, step);
-                let n: u32 = s
-                    .kv_get(&attempt_key)
-                    .await?
-                    .and_then(|a| a.parse().ok())
-                    .unwrap_or(0);
-                for what in ["agent", "answer", "asked", "wait", "child", "approval"] {
-                    kv_delete_prefix(s, &visit_key(what, &run, step)).await?;
-                }
-                s.kv_set(&attempt_key, &(n + 1).to_string()).await?;
+            if run.current_step.is_none() {
+                let step = run
+                    .blocked_step
+                    .as_ref()
+                    .and_then(|id| run.step_outputs.get(id));
+                anyhow::ensure!(step.is_some(), "aucune étape récupérable");
             }
-            s.runs.control(run_id, op).await?
+            s.runs.redirect(&run, None).await?;
+            RunState::Running
         }
         Control::SkipStep => {
             let Some(step_id) = run.current_step.clone() else {
@@ -90,11 +116,22 @@ pub async fn control(
                     metadata: &metadata,
                 },
             );
-            s.runs.set_state(run_id, RunState::Running, None).await?;
+            if run.state != RunState::Running {
+                s.runs.set_state(run_id, RunState::Running, None).await?;
+            }
+            let current = s
+                .runs
+                .get(run_id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("run absent"))?;
+            anyhow::ensure!(
+                current.iterations == run.iterations && current.current_step == run.current_step,
+                "étape périmée"
+            );
             let phase = wf.step(&next).map(|n| n.phase.as_str());
             let advanced = s
                 .runs
-                .advance(run_id, &step_id, &result, output, &next, phase)
+                .advance_visit(&current, &step_id, &result, output, &next, phase)
                 .await?;
             advanced.state
         }
@@ -103,7 +140,10 @@ pub async fn control(
             credits::forget(s, run_id).await?;
             s.runs.control(run_id, op).await?
         }
-        other => s.runs.control(run_id, other).await?,
+        Control::Goto(target) => {
+            s.runs.redirect(&run, Some(target.clone())).await?;
+            RunState::Running
+        }
     };
     let _ = s
         .events
@@ -114,6 +154,19 @@ pub async fn control(
         .await;
     d.workflows.wake();
     Ok(state)
+}
+
+fn question_token(run: &Run, step: &str, attempt: Option<&str>) -> String {
+    let base = format!("{step}.{}", run.iterations);
+    match attempt {
+        None | Some("0") => base,
+        Some(n) => format!("{base}.{n}"),
+    }
+}
+
+pub(super) async fn question_id(s: &Services, run: &Run, step: &str) -> anyhow::Result<String> {
+    let n = s.kv_get(&visit_key("attempt", run, step)).await?;
+    Ok(question_token(run, step, n.as_deref()))
 }
 
 /// Enregistre la réponse du propriétaire à une étape `user` et réveille le run.
@@ -134,7 +187,7 @@ pub async fn answer(
         .current_step
         .clone()
         .ok_or_else(|| anyhow::anyhow!("le run n'attend plus de réponse"))?;
-    let expected = format!("{step}.{}", run.iterations);
+    let expected = question_id(s, &run, &step).await?;
     if visit != expected {
         anyhow::bail!("cette question n'est plus d'actualité");
     }
@@ -171,11 +224,26 @@ pub async fn answer(
         }
         None => input.map(|t| json!(t)).unwrap_or(Value::Null),
     };
-    s.kv_set(
-        &visit_key("answer", &run, &step),
-        &json!({"choice": choice, "input": input}).to_string(),
-    )
-    .await?;
+    let key = visit_key("answer", &run, &step);
+    let value = json!({"choice":choice,"input":input}).to_string();
+    let attempt = visit_key("attempt", &run, &step);
+    let expected = visit.to_owned();
+    s.store
+        .write(move |tx| {
+            run.visit().ensure_active(tx)?;
+            let n = penelope_store::kv_get(tx, &attempt)?;
+            if question_token(&run, &step, n.as_deref()) != expected {
+                return Err(penelope_store::StoreError::other("question périmée"));
+            }
+            match penelope_store::kv_get(tx, &key)? {
+                Some(old) if old != value => Err(penelope_store::StoreError::other(
+                    "réponse déjà enregistrée",
+                )),
+                Some(_) => Ok(()),
+                None => penelope_store::kv_set(tx, &key, &value),
+            }
+        })
+        .await?;
     d.workflows.wake();
     Ok(())
 }
@@ -184,7 +252,7 @@ pub async fn answer(
 pub async fn form_of(s: &Services, run_id: &str, visit: &str) -> Option<Value> {
     let run = s.runs.get(run_id).await.ok()??;
     let step = run.current_step.clone()?;
-    if visit != format!("{step}.{}", run.iterations) {
+    if visit != question_id(s, &run, &step).await.ok()? {
         return None;
     }
     let wf = workflow_of(s, &run).await?;

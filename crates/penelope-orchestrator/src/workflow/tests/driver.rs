@@ -235,3 +235,15 @@ async fn the_wall_clock_bound_does_not_count_the_owner_wait() {
         "la borne tient toujours pour le travail"
     );
 }
+
+#[tokio::test]
+async fn simultaneous_starts_respect_one_slot() {
+    let e = env().await;
+    install(&e.d, waiting("single", "hold")).await;
+    let sender = owner();
+    let launch = || start_run(&e.d, "single", json!({}), &sender, None, 0);
+    let (a, b) = tokio::join!(launch(), launch());
+    let states = [a.unwrap().state, b.unwrap().state];
+    assert!(states.contains(&RunState::Running));
+    assert!(states.contains(&RunState::Paused));
+}

@@ -183,6 +183,25 @@ impl TurnQueue {
         dedup_key: Option<String>,
         priority: i64,
     ) -> Result<Option<TurnId>> {
+        self.enqueue_linked(session_id, kind, payload, dedup_key, priority, |_| Ok(()))
+            .await
+    }
+
+    /// Publie le tour et sa référence métier dans la même transaction.
+    pub async fn enqueue_linked<F>(
+        &self,
+        session_id: &str,
+        kind: TurnKind,
+        payload: Value,
+        dedup_key: Option<String>,
+        priority: i64,
+        link: F,
+    ) -> Result<Option<TurnId>>
+    where
+        F: FnOnce(&penelope_store::rusqlite::Transaction<'_>) -> penelope_store::Result<()>
+            + Send
+            + 'static,
+    {
         if kind == TurnKind::Message && is_empty_message(&payload) {
             return Err(KernelError::other(
                 "message vide : ni texte ni image, rien à mettre en file",
@@ -208,6 +227,9 @@ impl TurnQueue {
                         dedup_key
                     ],
                 )?;
+                if n > 0 {
+                    link(tx)?;
+                }
                 Ok(n > 0)
             })
             .await?;

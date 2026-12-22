@@ -103,7 +103,17 @@ async fn blocked_runs_can_be_resumed() {
         .unwrap();
     assert_eq!(r.state, RunState::Blocked);
 
-    rs.control(&run.id, &Control::Resume).await.unwrap();
+    assert!(rs.control(&run.id, &Control::Resume).await.is_err());
+    rs.control(&run.id, &Control::RetryStep).await.unwrap();
+    assert_eq!(
+        rs.get(&run.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .current_step
+            .as_deref(),
+        Some("un")
+    );
     assert_eq!(
         rs.get(&run.id).await.unwrap().unwrap().state,
         RunState::Running
@@ -347,6 +357,9 @@ fn limits_are_checked() {
         error: None,
         parent_run: None,
         depth: 0,
+        revision: 0,
+        blocked_step: None,
+        definition: None,
     };
     let t0 = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
         .unwrap()
@@ -421,3 +434,24 @@ async fn a_run_created_under_a_chosen_id_exists_once() {
 }
 
 mod budget;
+
+#[tokio::test]
+async fn stale_attempt_cannot_finish_after_pause_and_resume() {
+    let rs = runs(TestClock::default()).await;
+    let run = rs
+        .create(&workflow(), "s1", json!({}), None, None, 0)
+        .await
+        .unwrap();
+    rs.control(&run.id, &Control::Pause).await.unwrap();
+    rs.control(&run.id, &Control::Resume).await.unwrap();
+    assert!(
+        rs.advance_visit(&run, "un", &StepResult::Success, json!({}), DONE, None)
+            .await
+            .is_err()
+    );
+    assert!(rs.trace(&run.id).await.unwrap().is_empty());
+    assert_eq!(
+        rs.get(&run.id).await.unwrap().unwrap().state,
+        RunState::Running
+    );
+}

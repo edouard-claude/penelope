@@ -514,6 +514,15 @@ pub enum Next {
     Finish(State, String),
 }
 
+/// Le protocole historique termine le compte rendu par une phrase de verdict.
+/// Une citation dans le texte ou une négation ne vaut pas une décision.
+fn verdict(text: &str, marker: &str) -> bool {
+    let line = text.trim_end().trim_end_matches(['.', '!', ' ']);
+    line.strip_suffix(marker).is_some_and(|prefix| {
+        prefix.is_empty() || prefix.ends_with('\n') || prefix.trim_end().ends_with(['.', '!', '?'])
+    })
+}
+
 /// Ce qu'il faut faire d'une issue de tour, la vérification lancée si besoin.
 pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Next {
     if m.state != State::Running {
@@ -533,10 +542,10 @@ pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Nex
         None
     };
     match outcome {
-        TurnOutcome::Answered { text, .. } if text.contains(BLOCKED) => {
+        TurnOutcome::Answered { text, .. } if verdict(text, BLOCKED) => {
             return Next::Finish(State::Blocked, format!("🧱 Mission bloquée : {}", m.goal));
         }
-        TurnOutcome::Answered { text, .. } if text.contains(DONE) => {
+        TurnOutcome::Answered { text, .. } if verdict(text, DONE) => {
             m.idle = 0;
             m.failures = 0;
             let Some(check) = m.check.clone() else {

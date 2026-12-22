@@ -326,7 +326,7 @@ fn purge_session_work(
         [sid],
     )?;
     let runs = tx.execute(
-        "UPDATE workflow_runs SET params = '{}', step_outputs = '{}', result = NULL,
+        "UPDATE workflow_runs SET definition = NULL, params = '{}', step_outputs = '{}', result = NULL,
             error = NULL,
             state = CASE WHEN state IN ('running','paused','blocked')
                          THEN 'cancelled' ELSE state END,

@@ -703,3 +703,18 @@ async fn a_parked_mission_stops_and_the_owners_wait_is_left_alone() {
     assert_eq!(waiting.state, State::Waiting);
     assert!(!waiting.parked() && !waiting.live());
 }
+
+#[tokio::test]
+async fn audit_marker_in_negative_sentence() {
+    let (_d, s) = services().await;
+    started(&s, None).await;
+    let ports = Ports::default();
+    after_turn(
+        &s,
+        &ports,
+        "s1",
+        &answered("Je ne peux pas annoncer MISSION TERMINÉE car les tests échouent encore."),
+    )
+    .await;
+    assert_ne!(load(&s, "s1").await.unwrap().state, State::Done);
+}

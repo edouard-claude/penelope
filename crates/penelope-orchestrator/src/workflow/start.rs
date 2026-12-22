@@ -48,6 +48,35 @@ pub async fn start_run_briefed(
     depth: u32,
     brief: Option<&str>,
 ) -> Result<Run, String> {
+    launch(
+        d,
+        workflow_id,
+        params,
+        origin,
+        parent,
+        depth,
+        Launch::Brief(brief),
+    )
+    .await
+}
+
+pub(super) enum Launch<'a> {
+    Brief(Option<&'a str>),
+    Item(
+        &'a penelope_workflow::foreach::Item,
+        Option<&'a penelope_workflow::model::Budget>,
+    ),
+}
+
+pub(super) async fn launch(
+    d: &Context,
+    workflow_id: &str,
+    params: Value,
+    origin: &Origin,
+    parent: Option<&str>,
+    depth: u32,
+    source: Launch<'_>,
+) -> Result<Run, String> {
     let s = &d.services;
     let wf = s
         .workflows
@@ -66,6 +95,7 @@ pub async fn start_run_briefed(
         .unwrap_or_default()
         .to_string();
 
+    let admission_guard = d.workflows.admission.lock().await;
     let concurrency = &wf.settings.concurrency;
     let admission = if parent.is_some() {
         Admission::Start
@@ -102,11 +132,10 @@ pub async fn start_run_briefed(
         .create(SessionKind::WorkflowRun, Some(wf.metadata.name.clone()))
         .await
         .map_err(|e| e.to_string())?;
-    let run = s
+    let mut run = s
         .runs
-        .create(&wf, session.id.as_str(), params, None, parent, depth)
-        .await
-        .map_err(|e| e.to_string())?;
+        .prepare(&wf, session.id.as_str(), params, parent, depth);
+    let mut metadata = vec![(origin_key(&run.id), origin.to_value().to_string())];
     // Un sous-workflow travaille dans l'espace de son parent (le dépôt cloné, par exemple),
     // sauf s'il demande son propre espace persistant.
     let parent_workdir = match parent {
@@ -119,10 +148,12 @@ pub async fn start_run_briefed(
             Ok(wt) => wt.path,
             Err(e) => {
                 let why = format!("worktree non ouvert : {e}");
-                let _ = s
-                    .runs
-                    .set_state(&run.id, RunState::Failed, Some(&why))
-                    .await;
+                run.state = RunState::Failed;
+                run.error = Some(why.clone());
+                s.runs
+                    .publish(run, metadata, None)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 return Err(why);
             }
         }
@@ -130,13 +161,7 @@ pub async fn start_run_briefed(
         workdir_for(s, &wf, &run.id, parent_workdir)
     };
     std::fs::create_dir_all(&workdir).map_err(|e| format!("{}: {e}", workdir.display()))?;
-    s.runs
-        .set_workdir(&run.id, &workdir.to_string_lossy())
-        .await
-        .map_err(|e| e.to_string())?;
-    let _ = s
-        .kv_set(&origin_key(&run.id), &origin.to_value().to_string())
-        .await;
+    run.workdir = Some(workdir.to_string_lossy().into_owned());
     // Lancé par une planification, ou sous-workflow d'un run qui l'est : sous la garde.
     let schedule = match (SCHEDULED.try_with(Clone::clone).ok(), parent) {
         (Some(id), _) => Some(id),
@@ -144,11 +169,20 @@ pub async fn start_run_briefed(
         (None, None) => None,
     };
     if let Some(id) = schedule {
-        let _ = s.kv_set(&scheduled_key(&run.id), &id).await;
+        metadata.push((scheduled_key(&run.id), id));
     }
     // Un sous-workflow sans brief propre hérite de celui de son parent (#343) : chaque
     // élément d'un `foreach` (une story de `backlog`) lit les consignes de la conversation
     // qui a lancé la liste, pas seulement la première étape du parent.
+    let (brief, item) = match source {
+        Launch::Brief(brief) => (brief, None),
+        Launch::Item(it, caps) => {
+            if let Some(b) = caps {
+                metadata.push(super::budget::item_caps(&run.id, b));
+            }
+            (None, Some(it.clone()))
+        }
+    };
     let inherited = match (brief, parent) {
         (None, Some(p)) => Some(brief_of(s, p).await),
         _ => None,
@@ -159,15 +193,23 @@ pub async fn start_run_briefed(
         .filter(|b| !b.is_empty())
     {
         let brief: String = brief.chars().take(BRIEF_CHARS).collect();
-        let _ = s.kv_set(&brief_key(&run.id), &brief).await;
+        metadata.push((brief_key(&run.id), brief));
     }
     if admission == Admission::Hold {
-        s.runs
-            .set_state(&run.id, RunState::Paused, Some("en attente d'admission"))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _ = s.kv_set(&format!("wf.held.{}", run.id), "1").await;
+        run.state = RunState::Paused;
+        run.held_since_ms = Some(s.clock.now_ms());
+        run.error = Some("en attente d'admission".into());
+        metadata.push((format!("wf.held.{}", run.id), "1".into()));
     }
+    if !s
+        .runs
+        .publish(run.clone(), metadata, item)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err("identifiant de run déjà utilisé".into());
+    }
+    drop(admission_guard);
     let _ = s
         .events
         .append(

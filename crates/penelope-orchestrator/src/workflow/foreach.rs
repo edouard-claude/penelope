@@ -250,27 +250,22 @@ async fn start_item(ctx: &StepCtx<'_>, it: &Item, total: usize) -> anyhow::Resul
         }
     }
     let origin = origin_of(s, &run.id).await;
-    match start_run(
+    match super::start::launch(
         ctx.d,
         &step.workflow_id,
         params,
         &origin,
         Some(&run.id),
         run.depth + 1,
+        super::start::Launch::Item(it, step.item_budget.as_ref()),
     )
     .await
     {
-        Ok(child) => {
-            items_of(s).start(it, &child.id).await?;
-            if let Some(b) = &step.item_budget {
-                set_caps(s, &child.id, b).await?;
-            }
-            Ok(StepOutcome::Waiting(format!(
-                "{} {}/{total}",
-                noun(step),
-                it.idx + 1
-            )))
-        }
+        Ok(_) => Ok(StepOutcome::Waiting(format!(
+            "{} {}/{total}",
+            noun(step),
+            it.idx + 1
+        ))),
         Err(e) => {
             items_of(s).finish(it, ItemState::Failed, Some(&e)).await?;
             Ok(done(

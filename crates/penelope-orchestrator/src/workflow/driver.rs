@@ -22,7 +22,10 @@ pub async fn driver_loop(d: Context) {
 
 /// Un passage : chaque run actif non piloté part dans sa propre tâche.
 pub async fn drive_all(d: &Context) -> anyhow::Result<usize> {
-    admit_held(d).await?;
+    {
+        let _guard = d.workflows.admission.lock().await;
+        admit_held(d).await?;
+    }
     credits::resume_due(d).await?;
     let mut started = 0;
     for run in d.services.runs.list(Some(RunState::Running), 500).await? {
@@ -43,37 +46,13 @@ pub async fn drive_all(d: &Context) -> anyhow::Result<usize> {
 /// Admet les runs mis en file dès qu'une place se libère.
 async fn admit_held(d: &Context) -> anyhow::Result<()> {
     let s = &d.services;
-    let mut held: Vec<Run> = s
-        .runs
-        .list(Some(RunState::Paused), 500)
-        .await?
-        .into_iter()
-        .collect();
-    held.sort_by(|a, b| a.started_at.cmp(&b.started_at));
-    for run in held {
-        let key = format!("wf.held.{}", run.id);
-        if s.kv_get(&key).await?.is_none() {
-            continue;
-        }
+    for run in s.runs.waiters().await? {
         let Some(wf) = workflow_of(s, &run).await else {
             continue;
         };
-        let running = s
-            .runs
-            .list(Some(RunState::Running), 500)
-            .await?
-            .iter()
-            .filter(|r| r.workflow_id == run.workflow_id)
-            .count() as u32;
-        if running < wf.settings.concurrency.max_concurrent.max(1) {
-            s.store
-                .write(move |tx| {
-                    tx.execute("DELETE FROM kv WHERE k = ?1", [key])?;
-                    Ok(())
-                })
-                .await?;
-            s.runs.set_state(&run.id, RunState::Running, None).await?;
-        }
+        s.runs
+            .admit_waiter(&run, wf.settings.concurrency.max_concurrent)
+            .await?;
     }
     Ok(())
 }
@@ -83,6 +62,13 @@ pub async fn drive(d: &Context, run_id: &str) -> anyhow::Result<RunState> {
     let Some(cancel) = d.workflows.claim(run_id) else {
         return Ok(RunState::Running);
     };
+    struct Claim<'a>(&'a State, &'a str);
+    impl Drop for Claim<'_> {
+        fn drop(&mut self) {
+            self.0.release(self.1);
+        }
+    }
+    let _claim = Claim(&d.workflows, run_id);
     // La machine ne s'endort pas pendant qu'un run avance (#228) : l'assertion tombe dès
     // qu'il attend, s'arrête ou finit.
     let awake = penelope_app::helpers::keep_awake(&d.services, &format!("run {run_id}"));
@@ -93,7 +79,6 @@ pub async fn drive(d: &Context, run_id: &str) -> anyhow::Result<RunState> {
             .instrument(tracing::info_span!("run", run = run_id))
             .await
     };
-    d.workflows.release(run_id);
     drop(awake);
     result
 }
@@ -123,7 +108,13 @@ async fn drive_claimed(
             }
         }
         let Some(step_id) = run.current_step.clone() else {
-            return finish(d, &run, RunState::Done, "").await;
+            return finish(
+                d,
+                &run,
+                RunState::Blocked,
+                "étape absente : reprise manuelle nécessaire",
+            )
+            .await;
         };
         let Some(step) = wf.step(&step_id).cloned() else {
             return finish(
@@ -192,7 +183,7 @@ async fn drive_claimed(
         let phase = wf.step(&next).map(|n| n.phase.as_str());
         let run = s
             .runs
-            .advance(&run.id, &step.id, &result, output.clone(), &next, phase)
+            .advance_visit(&run, &step.id, &result, output.clone(), &next, phase)
             .await?;
         let _ = s
             .events

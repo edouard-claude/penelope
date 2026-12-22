@@ -51,6 +51,7 @@ const SHELL_TIMEOUT: Duration = Duration::from_secs(600);
 pub struct State {
     driving: Mutex<HashMap<String, CancelToken>>,
     wake: tokio::sync::Notify,
+    admission: tokio::sync::Mutex<()>,
     /// Branchements reçus de la composition, lus au moment de s'en servir.
     pub ports: Ports,
     /// Compactions en cours des sessions de run (#335).
@@ -129,17 +130,6 @@ fn done(result: StepResult, output: Value) -> StepOutcome {
 }
 
 // ------------------------------------------------------------------ kv
-
-async fn kv_delete_prefix(s: &Services, prefix: &str) -> anyhow::Result<()> {
-    let p = format!("{prefix}%");
-    s.store
-        .write(move |tx| {
-            tx.execute("DELETE FROM kv WHERE k LIKE ?1", [p])?;
-            Ok(())
-        })
-        .await?;
-    Ok(())
-}
 
 /// Clé d'un marqueur de la visite courante d'une étape.
 fn visit_key(what: &str, run: &Run, step_id: &str) -> String {
@@ -244,9 +234,9 @@ mod watch;
 pub mod worktree;
 
 pub use budget::{budget_view, effective_budget, raise_budget, runs_listing};
-use budget::{limit_reason, limits_now, set_caps};
+use budget::{limit_reason, limits_now};
 pub use context::Context;
-pub use control::{answer, control, form_of};
+pub use control::{answer, control, control_at, form_of};
 use delivery::delivery_step;
 use driver::{asked_since, finish, owner_wait_ms, session_metadata};
 pub use driver::{drive, drive_all, driver_loop};

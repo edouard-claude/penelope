@@ -429,3 +429,37 @@ fn memory_dates_go_back_to_the_last_known_change() {
     }
     assert_eq!(rows.len(), expected.len());
 }
+
+#[test]
+fn upgrade_preserves_legacy_blocked_runs_without_guessing_a_retry_target() {
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE schema_migrations(version TEXT PRIMARY KEY, applied_at TEXT);")
+        .unwrap();
+    for m in MIGRATIONS
+        .iter()
+        .take_while(|m| m.version != "0031_workflow_integrity")
+    {
+        c.execute_batch(m.sql).unwrap();
+        c.execute(
+            "INSERT INTO schema_migrations(version) VALUES(?1)",
+            [m.version],
+        )
+        .unwrap();
+    }
+    c.execute_batch(
+        "INSERT INTO workflow_runs(id,workflow_id,session_id,state,started_at,updated_at,error)
+        VALUES('legacy','prod','session','blocked','t','t','refus');",
+    )
+    .unwrap();
+    migrate(&mut c).unwrap();
+    let preserved: bool = c
+        .query_row(
+            "SELECT state='blocked' AND error='refus' AND revision=0
+        AND definition IS NULL AND blocked_step IS NULL AND current_step IS NULL
+        FROM workflow_runs WHERE id='legacy'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(preserved);
+}

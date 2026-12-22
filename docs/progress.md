@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 12 octobre 2026.
+Dernière mise à jour : 22 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,16 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.126
+
+**Reprise des workflows, annulation et relance explicite.**
+
+- Une transition bloquée ne se termine plus sur une reprise sans curseur. Les pauses ordinaires gardent leur curseur. Une relance explicite depuis le détail du run dans Telegram demande confirmation et vérifie la révision de la carte. Un refus humain reste bloqué.
+- La migration 0031 conserve la définition des nouvelles exécutions, la révision et l'étape récupérable. Les runs historiques sans définition gardent leur résolution antérieure. Les blocages historiques sans curseur doivent être examinés, aucune tâche ne repart automatiquement.
+- Le premier tour de mission et ses références, ainsi que l'enfant de liste et son rattachement, sont publiés atomiquement. Une relance de liste conserve les éléments terminés. Les effets externes d'une tâche échouée restent à vérifier avant de la relancer.
+- Une annulation invalide les descendants et les résultats tardifs. Une réponse de formulaire ne peut plus en remplacer une autre. Le marqueur de fin de mission doit clore le compte rendu. Sans commande de vérification, cette déclaration reste celle du modèle.
+
 
 ### 1.0.125
 
