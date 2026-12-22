@@ -273,3 +273,38 @@ fn the_trace_role_sees_the_masked_list_of_the_narrated_scenario() {
         "jeton en clair dans une requête"
     );
 }
+
+/// Le chemin instrumenté varie, mais la raison du refus de mise à jour
+/// doit toujours être comparée et le champ fautif nommé.
+#[test]
+fn rpc_upgrade_mask_preserves_the_reason_for_refusal() {
+    let name = "rpc-mise-a-jour";
+    let spec = scenario::load(&root().join(name)).unwrap().spec;
+    let mut normaliser = scenario::normalise::Normaliser::new(0, &root())
+        .with_masks(&spec.masks)
+        .unwrap();
+    let mut outcome = |path: &str, reason: &str| {
+        serde_json::json!({"type":"outcome","error":{
+            "message": normaliser.text(&format!("{path} {reason}"))
+        }})
+    };
+    let plain = "/tmp/target/debug/deps/scenarios-abcd";
+    let instrumented = "/tmp/target/llvm-cov-target/debug/deps/scenarios-1234";
+    let expected = [outcome(plain, "est un binaire de compilation")];
+    scenario::compare_world(
+        name,
+        &expected,
+        &[outcome(instrumented, "est un binaire de compilation")],
+    )
+    .unwrap();
+    let diff = scenario::compare_world(
+        name,
+        &expected,
+        &[outcome(instrumented, "est indisponible")],
+    )
+    .unwrap_err();
+    assert!(
+        diff.contains(".error.message") && diff.contains("indisponible"),
+        "{diff}"
+    );
+}
