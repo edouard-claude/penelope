@@ -38,7 +38,7 @@ silence ; la substitution d'une valeur par une autre (tu contre vous, une langue
 devise, un jour) compte comme une contradiction. « Retiens que… » reste sa parole même
 reformulé : une phrase de son message du même tour endosse le candidat. Ses réponses
 jugent ensuite chaque souvenir servi : un « non, … » compte une contradiction, un message
-ordinaire un succès ; une entrée contestée n'est plus servie d'office et lui est soumise
+ordinaire reste neutre, une confirmation explicite peut renforcer un souvenir ; une entrée contestée n'est plus servie d'office et lui est soumise
 une fois.
 
 Le vault est un wiki Markdown valide à tout instant : frontmatter YAML, identifiants de

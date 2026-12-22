@@ -744,8 +744,8 @@ fn predicates_are_lowercased_and_sparse() {
 #[test]
 fn the_next_owner_reply_judges_a_used_memory_conservatively() {
     let rule = "Facturer ACME en euros";
-    assert_eq!(outcome_of(rule, "Parfait, envoie-la."), Some(true));
-    assert_eq!(outcome_of(rule, "Merci. Et pour Albatros ?"), Some(true));
+    assert_eq!(outcome_of(rule, "Parfait, envoie-la."), None);
+    assert_eq!(outcome_of(rule, "Merci. Et pour Albatros ?"), None);
     assert_eq!(
         outcome_of(rule, "Non, ici pour ACME on facture en dollars."),
         Some(false)
@@ -766,7 +766,7 @@ fn the_next_owner_reply_judges_a_used_memory_conservatively() {
     );
     assert_eq!(
         outcome_of(rule, "nonobstant, la facture ACME est prête"),
-        Some(true)
+        None
     );
     assert_eq!(outcome_of(rule, "   "), None);
 }

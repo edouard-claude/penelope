@@ -101,6 +101,29 @@ pub fn gate(g: &CandidateGroup, gates: &PromotionGates) -> Gate {
         return Gate::Reject("origine non promouvable (contenu non fiable ou système)".into());
     }
 
+    if matches!(g.ctype, CandidateType::Preference | CandidateType::Decision)
+        && g.members.iter().all(|m| {
+            let text = m
+                .owner_quote
+                .as_deref()
+                .unwrap_or(&m.text)
+                .to_lowercase()
+                .replace('’', "'");
+            [
+                "je teste ",
+                "j'essaie ",
+                "j'évalue ",
+                "pour cet essai",
+                "à l'essai",
+                "juste un essai",
+            ]
+            .iter()
+            .any(|marker| text.contains(marker))
+                || text.trim_end().ends_with('?')
+        })
+    {
+        return Gate::Reject("exploration ponctuelle sans préférence confirmée".into());
+    }
     match g.ctype {
         // Plus de comptage ni d'importance : une règle dite une fois, explicitement, passe
         // la grille ; un état passager part au journal ; le propriétaire ne valide rien à

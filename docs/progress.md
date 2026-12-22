@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.132
+
+**Distinguer preuve, essai et changement de sujet.**
+
+Une réponse ordinaire ne renforce plus la mémoire. Une confirmation ambiguë portant sur plusieurs souvenirs reste neutre. Le tri refuse les préférences et décisions appuyées uniquement sur des formulations d’essai reconnues ou des questions. Les premiers scénarios hors ligne couvrent ces confusions.
+
 ### 1.0.131
 
 **Reprise des rappels et livraison des résultats de fond.**
