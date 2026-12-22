@@ -7,8 +7,8 @@
 //! Rien ne sort de la machine.
 
 use super::*;
-use chrono::NaiveDate;
 use clap::Subcommand;
+use penelope_kernel::time::NaiveDate;
 use rusqlite::Connection;
 use std::io::Write;
 use std::path::Path;
@@ -34,9 +34,9 @@ pub(super) fn run(cli: &Cli, cmd: &DatasetCmd) -> CliResult<()> {
     let DatasetCmd::Export { since, out, .. } = cmd;
     let since = match since {
         Some(d) => Some(
-            NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            NaiveDate::strptime("%Y-%m-%d", d)
                 .map_err(|_| CliError::Usage(format!("`--since {d}` : attendu AAAA-MM-JJ")))?
-                .format("%Y-%m-%d")
+                .strftime("%Y-%m-%d")
                 .to_string(),
         ),
         None => None,

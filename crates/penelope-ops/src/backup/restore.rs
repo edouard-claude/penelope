@@ -55,7 +55,9 @@ pub fn restore_archive(
     dry_run: bool,
     which: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<Value> {
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S").to_string();
+    let stamp = penelope_kernel::time::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%S")
+        .to_string();
     // Dossier de travail en 0700, effacé quand il sort de portée : succès, erreur ou
     // panique, rien de déchiffré ne reste sur le disque. Un `kill` le laisse : le daemon
     // le retire à sa passe de maintenance suivante (#465).

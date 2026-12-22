@@ -1,6 +1,7 @@
 //! Contrôles des secrets : caviardage, formulaires, intégrité, trousseau, journaux.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// #153 : le rédacteur rend, sur un corpus fixe, dans un délai.
 ///
@@ -66,8 +67,7 @@ pub async fn redactor_check() -> DoctorCheck {
 pub async fn glued_lines_check(s: &Services) -> DoctorCheck {
     const ID: &str = "shell_lines";
     const LABEL: &str = "Lignes de commande collées";
-    let since = (s.clock.now_utc() - chrono::Duration::days(7))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(7)).iso_millis();
     let rows: Vec<(String, i64)> = s
         .store
         .read(move |c| {
@@ -139,8 +139,8 @@ pub async fn open_forms_check(s: &Services) -> DoctorCheck {
         let pending: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
         let since = pending["since"]
             .as_str()
-            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.timestamp_millis());
+            .and_then(|t| penelope_kernel::time::parse(t).ok())
+            .map(|t| t.as_millisecond());
         // Sans horodatage (formulaire ouvert avant #149), on ne présume rien.
         if since.is_some_and(|t| now - t > STALE_MS) {
             let place = key.rsplit_once('.').map(|(_, t)| t).unwrap_or_default();
@@ -354,9 +354,9 @@ pub fn secret_roundtrip_of(store: &dyn penelope_platform::secrets::SecretStore) 
 pub async fn stored_secret_check(s: &Services) -> DoctorCheck {
     const ID: &str = "stored_secrets";
     const LABEL: &str = "Aucun secret dans les demandes ni la file Telegram";
-    let since = chrono::DateTime::from_timestamp_millis(s.clock.now_ms() - 30 * 86_400_000)
+    let since = penelope_kernel::time::millis(s.clock.now_ms() - 30 * 86_400_000)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        .iso_millis();
     let rows: Vec<(String, String, String)> = s
         .store
         .read(move |c| {

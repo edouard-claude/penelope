@@ -5,6 +5,7 @@
 use penelope_app::ports::McpAdmin;
 use penelope_app::services::Services;
 use penelope_kernel::api::DoctorCheck;
+use penelope_kernel::time::InstantExt as _;
 use std::sync::Arc;
 
 /// Les contrôles de `doctor::run` avec ceux du daemon à leur rang (après la rétention),
@@ -208,8 +209,7 @@ pub(super) async fn prompt_stability_check(s: &Services) -> DoctorCheck {
     const LABEL: &str = "Stabilité du prompt système";
     /// Au-delà, ce n'est plus un rechargement isolé mais un préfixe qui ne tient pas.
     const MAX_PER_DAY: i64 = 5;
-    let since = (s.clock.now_utc() - chrono::Duration::days(1))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(1)).iso_millis();
     let rows: Vec<(String, i64)> = s
         .store
         .read(move |c| {

@@ -26,10 +26,8 @@ fn card(id: &'static str, command: &str, state: &'static str) -> Card {
     }
 }
 
-fn now() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-09-25T12:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
+fn now() -> Timestamp {
+    penelope_kernel::time::parse("2026-09-25T12:00:00Z").unwrap()
 }
 
 fn fixture() -> Vec<Card> {
@@ -74,8 +72,7 @@ fn seed(store: &Store, cards: Vec<Card>) {
     store
         .write_blocking(move |tx| {
             for c in cards {
-                let created = (reference - Duration::days(c.age_days))
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let created = (reference - penelope_kernel::time::days(c.age_days)).iso_millis();
                 let payload = json!({
                     "tool": c.subject,
                     "arguments": {"command": c.command},
@@ -216,7 +213,7 @@ fn the_window_is_counted_in_days() {
     assert_eq!(wide.sans_motif, 8);
     assert_eq!(wide.plus_frequentes[0].cartes, 4);
     // Une base vide de cartes : rien à mesurer, pas de part de oui.
-    let none = measure(&conn, now() - Duration::days(365), 30).unwrap();
+    let none = measure(&conn, now() - penelope_kernel::time::days(365), 30).unwrap();
     assert_eq!((none.cartes_shell, none.part_oui), (0, None));
     assert!(!none.verdict.go);
     store.close();

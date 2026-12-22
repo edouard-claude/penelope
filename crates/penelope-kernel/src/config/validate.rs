@@ -156,9 +156,12 @@ impl Config {
                 "owner.telegram_user_id est obligatoire (aucun propriétaire = bot ouvert)",
             ));
         }
-        self.owner.timezone.parse::<chrono_tz::Tz>().map_err(|_| {
-            KernelError::config(format!("fuseau inconnu : {}", self.owner.timezone))
-        })?;
+        self.owner
+            .timezone
+            .parse::<crate::time::Tz>()
+            .map_err(|_| {
+                KernelError::config(format!("fuseau inconnu : {}", self.owner.timezone))
+            })?;
 
         if !self.observability.runtime_consumers.is_empty() {
             let bind = self

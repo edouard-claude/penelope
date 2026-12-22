@@ -6,6 +6,7 @@
 
 use crate::error::Result;
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -150,9 +151,9 @@ impl TaskStore {
         let now_ms = self.clock.now_ms();
         let (id, ts) = (id.to_string(), self.clock.now_rfc3339());
         let poll_at = next_poll_ms.map(|d| {
-            chrono::DateTime::from_timestamp_millis(now_ms + d)
+            penelope_kernel::time::millis(now_ms + d)
                 .unwrap_or_default()
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                .iso_millis()
         });
         self.store
             .write(move |tx| {

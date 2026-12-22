@@ -13,7 +13,7 @@
 //! qu'un code seul : c'est ce que le propriétaire lit dans le message de la nuit.
 
 use super::sigv4::{self, Credentials};
-use chrono::Utc;
+
 use penelope_kernel::config::BackupS3;
 use penelope_platform::SecretStore;
 use std::path::Path;
@@ -193,7 +193,7 @@ impl S3Client {
                 query,
                 headers: &headers,
                 payload_hash: &hash,
-                now: Utc::now(),
+                now: penelope_kernel::time::Timestamp::now(),
                 region: &self.region,
                 service: "s3",
             },

@@ -134,9 +134,9 @@ async fn a_vault_note_left_in_the_workspace_is_reported() {
 #[tokio::test]
 async fn recall_misses_name_the_turns_nobody_waited_for() {
     let (_d, s) = services().await;
-    let today = chrono::DateTime::from_timestamp_millis(s.clock.now_ms())
+    let today = penelope_kernel::time::millis(s.clock.now_ms())
         .unwrap()
-        .format("%Y-%m-%d")
+        .strftime("%Y-%m-%d")
         .to_string();
     let total = format!("memory.recall.misses.{today}");
     let unattended = format!("memory.recall.misses.unattended.{today}");

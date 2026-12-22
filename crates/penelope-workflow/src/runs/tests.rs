@@ -361,9 +361,9 @@ fn limits_are_checked() {
         blocked_step: None,
         definition: None,
     };
-    let t0 = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+    let t0 = penelope_kernel::time::parse("2026-01-01T00:00:00Z")
         .unwrap()
-        .timestamp_millis();
+        .as_millisecond();
     assert_eq!(check_limits(&base, &budget, t0), Limit::Ok);
     assert_eq!(
         check_limits(

@@ -325,9 +325,9 @@ impl MemoryIndex {
     /// réponse (planification, relance), compté en plus sous
     /// `memory.recall.misses.unattended.<jour>` (#450).
     pub async fn count_recall_miss(&self, unattended: bool) {
-        let day = chrono::DateTime::from_timestamp_millis(self.clock.now_ms())
+        let day = penelope_kernel::time::millis(self.clock.now_ms())
             .unwrap_or_default()
-            .format("%Y-%m-%d")
+            .strftime("%Y-%m-%d")
             .to_string();
         let mut keys = vec![format!("memory.recall.misses.{day}")];
         if unattended {

@@ -334,10 +334,10 @@ impl Normaliser {
     }
 
     fn stamp_token(&self, raw: &str) -> String {
-        let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        let Ok(parsed) = penelope_kernel::time::parse(raw) else {
             return "{{ts?}}".into();
         };
-        let delta = parsed.timestamp_millis() - self.start_ms;
+        let delta = parsed.as_millisecond() - self.start_ms;
         match delta {
             0 => "{{ts}}".into(),
             d if d % 1000 == 0 => format!("{{{{ts{:+}s}}}}", d / 1000),

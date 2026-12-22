@@ -3,6 +3,7 @@
 
 use super::*;
 use penelope_kernel::api::DoctorCheck;
+use penelope_kernel::time::InstantExt as _;
 
 /// État des sauvegardes, pour `doctor` et `self_status`.
 pub async fn status(s: &Services) -> Value {
@@ -255,18 +256,24 @@ pub async fn doctor_check(s: &Services) -> DoctorCheck {
 
 /// Date et heure d'un instant RFC 3339, dans le fuseau du propriétaire.
 fn local_day(s: &Services, at: &str) -> String {
-    let Ok(t) = chrono::DateTime::parse_from_rfc3339(at) else {
+    let Ok(t) = penelope_kernel::time::parse(at) else {
         return at.to_string();
     };
-    match s.config.config().owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => t.with_timezone(&tz).format("%Y-%m-%d à %H:%M").to_string(),
-        Err(_) => t.format("%Y-%m-%d à %H:%M UTC").to_string(),
+    match s
+        .config
+        .config()
+        .owner
+        .timezone
+        .parse::<penelope_kernel::time::Tz>()
+    {
+        Ok(tz) => t.zoned(tz).strftime("%Y-%m-%d à %H:%M").to_string(),
+        Err(_) => t.strftime("%Y-%m-%d à %H:%M UTC").to_string(),
     }
 }
 
 pub(super) fn age_hours(s: &Services, created: &str) -> i64 {
-    let then = chrono::DateTime::parse_from_rfc3339(created)
-        .map(|t| t.timestamp_millis())
+    let then = penelope_kernel::time::parse(created)
+        .map(|t| t.as_millisecond())
         .unwrap_or(0);
     ((s.clock.now_ms() - then) / 3_600_000).max(0)
 }

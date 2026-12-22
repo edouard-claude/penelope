@@ -1,6 +1,5 @@
 use super::*;
-use chrono::Datelike;
-use chrono_tz::Indian::Reunion;
+const REUNION: Tz = Tz::REUNION;
 
 const SIMPLE: &str = include_str!("../../tests/fixtures/simple.ics");
 const ALLDAY: &str = include_str!("../../tests/fixtures/allday.ics");
@@ -10,21 +9,20 @@ const YEARLY: &str = include_str!("../../tests/fixtures/yearly.ics");
 const MONTHLY: &str = include_str!("../../tests/fixtures/monthly.ics");
 const UTC_DURATION: &str = include_str!("../../tests/fixtures/utc_duration.ics");
 
-fn utc(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+fn utc(s: &str) -> Timestamp {
+    penelope_kernel::time::parse(s).unwrap()
 }
 
 /// Une fenêtre de jours entiers à La Réunion, fin exclue.
 fn days(from: &str, to: &str) -> Window {
     let local = |d: &str| {
-        Reunion
-            .from_local_datetime(
-                &NaiveDate::parse_from_str(d, "%Y-%m-%d")
+        REUNION
+            .earliest(
+                NaiveDate::strptime("%Y-%m-%d", d)
                     .unwrap()
-                    .and_time(NaiveTime::MIN),
+                    .to_datetime(NaiveTime::MIN),
             )
             .unwrap()
-            .with_timezone(&Utc)
     };
     Window {
         start: local(from),
@@ -36,8 +34,8 @@ fn starts_local(occ: &[Occurrence]) -> Vec<String> {
     occ.iter()
         .map(|o| {
             o.start_utc
-                .with_timezone(&Reunion)
-                .format("%Y-%m-%d %H:%M")
+                .zoned(REUNION)
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .collect()
@@ -89,11 +87,11 @@ fn a_timed_event_with_tzid_is_an_instant() {
     );
     assert!(!e.all_day());
     // 09:00 à Paris (UTC+2 en octobre) : 07:00Z, soit 11:00 à La Réunion.
-    assert_eq!(e.start.instant(Reunion), utc("2026-10-03T07:00:00Z"));
-    assert_eq!(e.end.instant(Reunion), utc("2026-10-03T07:45:00Z"));
-    let occ = occurrences(&ev, days("2026-10-03", "2026-10-04"), Reunion);
+    assert_eq!(e.start.instant(REUNION), utc("2026-10-03T07:00:00Z"));
+    assert_eq!(e.end.instant(REUNION), utc("2026-10-03T07:45:00Z"));
+    let occ = occurrences(&ev, days("2026-10-03", "2026-10-04"), REUNION);
     assert_eq!(starts_local(&occ), vec!["2026-10-03 11:00"]);
-    assert!(occurrences(&ev, days("2026-10-04", "2026-10-05"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-10-04", "2026-10-05"), REUNION).is_empty());
 }
 
 #[test]
@@ -104,25 +102,25 @@ fn all_day_events_span_their_dates() {
     assert!(fete.all_day());
     assert_eq!(
         fete.end,
-        When::Date(NaiveDate::from_ymd_opt(2026, 10, 4).unwrap()),
+        When::Date(NaiveDate::new(2026, 10, 4).unwrap()),
         "sans DTEND, une date vaut la journée"
     );
-    let today = occurrences(&ev, days("2026-10-03", "2026-10-04"), Reunion);
+    let today = occurrences(&ev, days("2026-10-03", "2026-10-04"), REUNION);
     assert_eq!(today.len(), 1);
     assert_eq!(today[0].summary, "Fête");
     assert!(today[0].all_day());
     // Le congé du 5 au 7 (DTEND exclu) couvre le 6, pas le 8.
-    let sixth = occurrences(&ev, days("2026-10-06", "2026-10-07"), Reunion);
+    let sixth = occurrences(&ev, days("2026-10-06", "2026-10-07"), REUNION);
     assert_eq!(sixth.len(), 1);
     assert_eq!(sixth[0].summary, "Congé");
-    assert!(occurrences(&ev, days("2026-10-08", "2026-10-09"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-10-08", "2026-10-09"), REUNION).is_empty());
 }
 
 #[test]
 fn weekly_rule_expands_with_byday_exdate_count_and_overrides() {
     let ev = events(WEEKLY);
     assert_eq!(ev.len(), 3, "le maître et deux surcharges");
-    let occ = occurrences(&ev, days("2026-09-01", "2026-10-01"), Reunion);
+    let occ = occurrences(&ev, days("2026-09-01", "2026-10-01"), REUNION);
     assert_eq!(
         starts_local(&occ),
         vec![
@@ -136,21 +134,21 @@ fn weekly_rule_expands_with_byday_exdate_count_and_overrides() {
         ]
     );
     let moved = occ.iter().find(|o| o.summary == "Piano (déplacé)").unwrap();
-    assert_eq!(moved.end_utc - moved.start_utc, Duration::hours(1));
+    assert_eq!(moved.end_utc - moved.start_utc, Duration::from_hours(1));
     // COUNT=8 compte les instances générées, EXDATE comprise : rien en octobre.
-    assert!(occurrences(&ev, days("2026-10-01", "2026-11-01"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-10-01", "2026-11-01"), REUNION).is_empty());
 }
 
 #[test]
 fn daily_until_stops_at_the_bound_given_in_utc() {
     let ev = events(DAILY_UNTIL);
-    let occ = occurrences(&ev, days("2026-09-25", "2026-10-20"), Reunion);
+    let occ = occurrences(&ev, days("2026-09-25", "2026-10-20"), REUNION);
     let paris: Vec<String> = occ
         .iter()
         .map(|o| {
             o.start_utc
-                .with_timezone(&chrono_tz::Europe::Paris)
-                .format("%m-%d %H:%M")
+                .zoned(penelope_kernel::time::Tz::PARIS)
+                .strftime("%m-%d %H:%M")
                 .to_string()
         })
         .collect();
@@ -170,30 +168,27 @@ fn daily_until_stops_at_the_bound_given_in_utc() {
 #[test]
 fn a_yearly_all_day_birthday_falls_every_year() {
     let ev = events(YEARLY);
-    let occ = occurrences(&ev, days("2026-04-01", "2026-05-01"), Reunion);
+    let occ = occurrences(&ev, days("2026-04-01", "2026-05-01"), REUNION);
     assert_eq!(occ.len(), 1);
     assert_eq!(occ[0].summary, "Anniversaire de Paul");
     assert_eq!(
         occ[0].start,
-        When::Date(NaiveDate::from_ymd_opt(2026, 4, 15).unwrap())
+        When::Date(NaiveDate::new(2026, 4, 15).unwrap())
     );
     assert!(occ[0].all_day());
-    assert!(occurrences(&ev, days("2026-05-01", "2026-06-01"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-05-01", "2026-06-01"), REUNION).is_empty());
 }
 
 #[test]
 fn monthly_by_month_day_and_last_friday() {
     let ev = events(MONTHLY);
-    let occ = occurrences(&ev, days("2026-10-01", "2026-11-01"), Reunion);
+    let occ = occurrences(&ev, days("2026-10-01", "2026-11-01"), REUNION);
     let names: Vec<(&str, String)> = occ
         .iter()
         .map(|o| {
             (
                 o.summary.as_str(),
-                o.start_utc
-                    .with_timezone(&Reunion)
-                    .format("%Y-%m-%d")
-                    .to_string(),
+                o.start_utc.zoned(REUNION).strftime("%Y-%m-%d").to_string(),
             )
         })
         .collect();
@@ -205,7 +200,7 @@ fn monthly_by_month_day_and_last_friday() {
         ]
     );
     // Février 2026 : le 15 existe, le dernier vendredi est le 27.
-    let feb = occurrences(&ev, days("2026-02-01", "2026-03-01"), Reunion);
+    let feb = occurrences(&ev, days("2026-02-01", "2026-03-01"), REUNION);
     assert_eq!(
         starts_local(&feb),
         vec!["2026-02-15 00:00", "2026-02-27 18:30"]
@@ -216,7 +211,7 @@ fn monthly_by_month_day_and_last_friday() {
 fn utc_duration_floating_and_unknown_frequency() {
     let ev = events(UTC_DURATION);
     assert_eq!(ev.len(), 3);
-    let occ = occurrences(&ev, days("2026-10-03", "2026-10-04"), Reunion);
+    let occ = occurrences(&ev, days("2026-10-03", "2026-10-04"), REUNION);
     let found: Vec<(String, String)> = occ
         .iter()
         .map(|o| {
@@ -224,8 +219,8 @@ fn utc_duration_floating_and_unknown_frequency() {
                 o.summary.clone(),
                 format!(
                     "{}–{}",
-                    o.start_utc.with_timezone(&Reunion).format("%H:%M"),
-                    o.end_utc.with_timezone(&Reunion).format("%H:%M")
+                    o.start_utc.zoned(REUNION).strftime("%H:%M"),
+                    o.end_utc.zoned(REUNION).strftime("%H:%M")
                 ),
             )
         })
@@ -255,13 +250,13 @@ fn an_unknown_tzid_falls_back_to_the_default_timezone() {
     let raw = "BEGIN:VEVENT\nUID:w\nDTSTART;TZID=Romance Standard Time:20261003T090000\n\
                DTEND;TZID=Romance Standard Time:20261003T100000\nSUMMARY:Réunion\nEND:VEVENT\n";
     let ev = events(raw);
-    assert_eq!(ev[0].start.tz(Reunion), Reunion);
-    assert_eq!(ev[0].start.instant(Reunion), utc("2026-10-03T05:00:00Z"));
+    assert_eq!(ev[0].start.tz(REUNION), REUNION);
+    assert_eq!(ev[0].start.instant(REUNION), utc("2026-10-03T05:00:00Z"));
     assert_eq!(
         tz_named("/freeassociation.sourceforge.net/Europe/Paris"),
-        Some(chrono_tz::Europe::Paris)
+        Some(penelope_kernel::time::Tz::PARIS)
     );
-    assert_eq!(tz_named("Indian/Reunion"), Some(Reunion));
+    assert_eq!(tz_named("Indian/Reunion"), Some(REUNION));
     assert_eq!(tz_named("Mars/Olympus"), None);
 }
 
@@ -271,14 +266,14 @@ fn a_window_keeps_what_overlaps_it() {
                DTEND;TZID=Indian/Reunion:20261004T010000\nSUMMARY:Garde de nuit\nEND:VEVENT\n";
     let ev = events(raw);
     assert_eq!(
-        occurrences(&ev, days("2026-10-03", "2026-10-04"), Reunion).len(),
+        occurrences(&ev, days("2026-10-03", "2026-10-04"), REUNION).len(),
         1
     );
     assert_eq!(
-        occurrences(&ev, days("2026-10-04", "2026-10-05"), Reunion).len(),
+        occurrences(&ev, days("2026-10-04", "2026-10-05"), REUNION).len(),
         1
     );
-    assert!(occurrences(&ev, days("2026-10-05", "2026-10-06"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-10-05", "2026-10-06"), REUNION).is_empty());
     let w = days("2026-10-03", "2026-10-04");
     // Sans durée, un événement compte s'il commence dans la fenêtre.
     assert!(w.overlaps(w.start, w.start));
@@ -287,11 +282,15 @@ fn a_window_keeps_what_overlaps_it() {
 
 #[test]
 fn durations_are_read() {
-    assert_eq!(parse_duration("PT1H30M"), Some(Duration::minutes(90)));
-    assert_eq!(parse_duration("P1D"), Some(Duration::days(1)));
-    assert_eq!(parse_duration("-P1W"), Some(Duration::weeks(-1)));
-    assert_eq!(parse_duration("P1DT12H"), Some(Duration::hours(36)));
-    assert_eq!(parse_duration("PT15S"), Some(Duration::seconds(15)));
+    assert_eq!(parse_duration("P9223372036854775807W"), None);
+    assert_eq!(parse_duration("PT1H30M"), Some(Duration::from_mins(90)));
+    assert_eq!(parse_duration("P1D"), Some(penelope_kernel::time::days(1)));
+    assert_eq!(
+        parse_duration("-P1W"),
+        Some(penelope_kernel::time::days(-7))
+    );
+    assert_eq!(parse_duration("P1DT12H"), Some(Duration::from_hours(36)));
+    assert_eq!(parse_duration("PT15S"), Some(Duration::from_secs(15)));
     assert_eq!(
         parse_duration("P1M"),
         None,
@@ -307,13 +306,13 @@ fn rrule_parsing_covers_the_served_parts() {
     assert_eq!(r.freq, Freq::Weekly);
     assert_eq!(r.interval, 2);
     assert_eq!(r.count, Some(5));
-    assert_eq!(r.wkst, chrono::Weekday::Sun);
+    assert_eq!(r.wkst, penelope_kernel::time::Weekday::Sunday);
     assert_eq!(
         r.by_day,
         vec![
-            (None, chrono::Weekday::Mon),
-            (Some(-1), chrono::Weekday::Sun),
-            (Some(2), chrono::Weekday::Tue)
+            (None, penelope_kernel::time::Weekday::Monday),
+            (Some(-1), penelope_kernel::time::Weekday::Sunday),
+            (Some(2), penelope_kernel::time::Weekday::Tuesday)
         ]
     );
     let r = RRule::parse("FREQ=YEARLY;BYMONTH=3,13;BYMONTHDAY=-1").unwrap();
@@ -328,14 +327,8 @@ fn rrule_parsing_covers_the_served_parts() {
 fn rule_bounds_hold_without_until_or_count() {
     // Une série infinie est coupée à la fenêtre, pas à un garde-fou.
     let r = RRule::parse("FREQ=DAILY").unwrap();
-    let first = NaiveDate::from_ymd_opt(2026, 1, 1)
-        .unwrap()
-        .and_hms_opt(8, 0, 0)
-        .unwrap();
-    let limit = NaiveDate::from_ymd_opt(2026, 1, 11)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap();
+    let first = NaiveDate::new(2026, 1, 1).unwrap().at(8, 0, 0, 0);
+    let limit = NaiveDate::new(2026, 1, 11).unwrap().at(0, 0, 0, 0);
     assert_eq!(r.starts(first, limit, None).len(), 10);
     // Tous les jours de semaine : BYDAY filtre une règle quotidienne.
     let r = RRule::parse("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR").unwrap();
@@ -345,19 +338,13 @@ fn rule_bounds_hold_without_until_or_count() {
     assert!(
         starts
             .iter()
-            .all(|s| s.weekday().num_days_from_monday() < 5)
+            .all(|s| s.weekday().to_monday_zero_offset() < 5)
     );
     // Le 31 de chaque mois saute les mois courts.
     let r = RRule::parse("FREQ=MONTHLY").unwrap();
-    let first = NaiveDate::from_ymd_opt(2026, 1, 31)
-        .unwrap()
-        .and_hms_opt(9, 0, 0)
-        .unwrap();
-    let limit = NaiveDate::from_ymd_opt(2026, 6, 1)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap();
-    let months: Vec<u32> = r
+    let first = NaiveDate::new(2026, 1, 31).unwrap().at(9, 0, 0, 0);
+    let limit = NaiveDate::new(2026, 6, 1).unwrap().at(0, 0, 0, 0);
+    let months: Vec<i8> = r
         .starts(first, limit, None)
         .iter()
         .map(|s| s.month())
@@ -370,5 +357,5 @@ fn until_before_the_window_yields_nothing() {
     let raw = "BEGIN:VEVENT\nUID:fini\nDTSTART;VALUE=DATE:20250101\n\
                RRULE:FREQ=DAILY;UNTIL=20250110\nSUMMARY:Fini\nEND:VEVENT\n";
     let ev = events(raw);
-    assert!(occurrences(&ev, days("2026-10-03", "2026-10-04"), Reunion).is_empty());
+    assert!(occurrences(&ev, days("2026-10-03", "2026-10-04"), REUNION).is_empty());
 }

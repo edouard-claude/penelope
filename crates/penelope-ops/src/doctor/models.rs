@@ -1,6 +1,7 @@
 //! Contrôles des modèles : rôles, raisonnement, appel d'outils, abonnement Codex.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Un alias qui sert un rôle d'extraction structurée : il rend du JSON, pas de la prose,
 /// et son budget de sortie ne doit pas partir en raisonnement (issue #152).
@@ -49,8 +50,7 @@ pub async fn reasoning_effort_check(s: &Services) -> DoctorCheck {
         )
     };
     // Part de raisonnement réellement observée sur sept jours.
-    let since = (s.clock.now_utc() - chrono::Duration::days(7))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(7)).iso_millis();
     let (reasoning, completion): (i64, i64) = s
         .store
         .read(move |c| {

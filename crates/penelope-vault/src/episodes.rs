@@ -19,6 +19,7 @@ use penelope_app::ports::ProviderSource;
 use penelope_app::services::Services;
 use penelope_kernel::event::EventDraft;
 use penelope_kernel::session::{Session, SessionKind};
+use penelope_kernel::time::InstantExt as _;
 use penelope_llm::provider::{CancelToken, collect_stream};
 use penelope_llm::types::{ChatMessage, ChatRequest, Role};
 use penelope_memory::{Level, Origin, Provenance};
@@ -82,9 +83,9 @@ fn streak_key(session_id: &str) -> String {
 }
 
 fn ms_of(rfc3339: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
+    penelope_kernel::time::parse(rfc3339)
         .ok()
-        .map(|t| t.timestamp_millis())
+        .map(|t| t.as_millisecond())
 }
 
 /// Racines des mots significatifs : « migration » et « migre », « facturation » et
@@ -272,7 +273,7 @@ pub async fn catch_up(
     days: i64,
     limit: usize,
 ) -> anyhow::Result<usize> {
-    let since = chrono::DateTime::from_timestamp_millis(s.clock.now_ms() - days * 86_400_000)
+    let since = penelope_kernel::time::millis(s.clock.now_ms() - days * 86_400_000)
         .unwrap_or_default()
         .to_rfc3339();
     let sessions: Vec<(String, i64)> = s

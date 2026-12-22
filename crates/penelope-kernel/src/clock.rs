@@ -1,5 +1,6 @@
 //! Horloge injectable : indispensable aux suites déterministes (§20.1).
 
+use crate::time::InstantExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -9,13 +10,12 @@ pub trait Clock: Send + Sync + 'static {
     /// Millisecondes depuis l'epoch Unix (UTC).
     fn now_ms(&self) -> i64;
 
-    fn now_utc(&self) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::from_timestamp_millis(self.now_ms()).unwrap_or_default()
+    fn now_utc(&self) -> crate::time::Timestamp {
+        crate::time::millis(self.now_ms()).unwrap_or_default()
     }
 
     fn now_rfc3339(&self) -> String {
-        self.now_utc()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        self.now_utc().iso_millis()
     }
 }
 

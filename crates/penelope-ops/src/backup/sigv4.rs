@@ -6,9 +6,9 @@
 //!  service, aws4_request) ─► en-tête Authorization
 //! ```
 
-use chrono::{DateTime, Utc};
 use penelope_kernel::canonical::hex;
 use penelope_kernel::hmac::hmac_sha256 as hmac;
+use penelope_kernel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
 /// Identifiants d'accès.
@@ -35,15 +35,15 @@ pub struct Request<'a> {
     pub headers: &'a [(String, String)],
     /// SHA-256 hexadécimal du corps (`sha256("")` pour un corps vide).
     pub payload_hash: &'a str,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub region: &'a str,
     pub service: &'a str,
 }
 
 /// En-têtes à poser : `x-amz-date` et `authorization`.
 pub fn sign(req: &Request<'_>, creds: &Credentials) -> Vec<(String, String)> {
-    let amz_date = req.now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date = req.now.format("%Y%m%d").to_string();
+    let amz_date = req.now.strftime("%Y%m%dT%H%M%SZ").to_string();
+    let date = req.now.strftime("%Y%m%d").to_string();
 
     let mut headers: Vec<(String, String)> = req
         .headers
@@ -145,7 +145,6 @@ pub fn payload_hash(body: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn signature_of(headers: &[(String, String)]) -> String {
         headers
@@ -191,7 +190,7 @@ mod tests {
                 query: &[],
                 headers: &headers,
                 payload_hash: EMPTY,
-                now: Utc.with_ymd_and_hms(2015, 8, 30, 12, 36, 0).unwrap(),
+                now: penelope_kernel::time::parse("2015-08-30T12:36:00Z").unwrap(),
                 region: "us-east-1",
                 service: "service",
             },
@@ -237,7 +236,7 @@ mod tests {
                 query: &[],
                 headers: &headers,
                 payload_hash: &hash,
-                now: Utc.with_ymd_and_hms(2015, 8, 30, 12, 36, 0).unwrap(),
+                now: penelope_kernel::time::parse("2015-08-30T12:36:00Z").unwrap(),
                 region: "us-east-1",
                 service: "service",
             },
@@ -264,7 +263,7 @@ mod tests {
                 query: &[],
                 headers: &headers,
                 payload_hash: EMPTY,
-                now: Utc.with_ymd_and_hms(2013, 5, 24, 0, 0, 0).unwrap(),
+                now: penelope_kernel::time::parse("2013-05-24T00:00:00Z").unwrap(),
                 region: "us-east-1",
                 service: "s3",
             },
@@ -298,7 +297,7 @@ mod tests {
                 query: &[],
                 headers: &headers,
                 payload_hash: &hash,
-                now: Utc.with_ymd_and_hms(2013, 5, 24, 0, 0, 0).unwrap(),
+                now: penelope_kernel::time::parse("2013-05-24T00:00:00Z").unwrap(),
                 region: "us-east-1",
                 service: "s3",
             },
@@ -318,7 +317,7 @@ mod tests {
             ("Host", "examplebucket.s3.amazonaws.com"),
             ("x-amz-content-sha256", EMPTY),
         ]);
-        let now = Utc.with_ymd_and_hms(2013, 5, 24, 0, 0, 0).unwrap();
+        let now = penelope_kernel::time::parse("2013-05-24T00:00:00Z").unwrap();
         let listing = [
             ("max-keys".to_string(), "2".to_string()),
             ("prefix".to_string(), "J".to_string()),

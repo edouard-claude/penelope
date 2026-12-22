@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.139
+
+**Remplacer Chrono par Jiff et mettre à jour les dépendances signalées par la CI.**
+
+Les horloges, les récurrences iCalendar, le planificateur et les dates du journal utilisent Jiff. Les tests couvrent les formats persistés, le décalage réunionnais et les deux transitions de Paris. Les mises à jour de serde, serde_json, pin-project-lite, url et zip conservent la politique de contrôle des dépendances.
+
 ### 1.0.138
 
 **Retrouver les circonstances d’une décision à partir de ses sources.**

@@ -48,8 +48,8 @@ async fn waiting(s: &Services, runs: &[Run]) -> anyhow::Result<Option<String>> {
         else {
             continue;
         };
-        let at = chrono::DateTime::parse_from_rfc3339(&a.created_at)
-            .map(|t| t.timestamp_millis())
+        let at = penelope_kernel::time::parse(&a.created_at)
+            .map(|t| t.as_millisecond())
             .unwrap_or(now);
         return Ok(Some(format!(
             "bloqué : en attente d'approbation `{}` depuis {} (run {}, approbation {})",

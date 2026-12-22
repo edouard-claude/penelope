@@ -16,7 +16,6 @@ anyhow.workspace = true
 tracing.workspace = true
 tokio.workspace = true
 futures.workspace = true
-chrono.workspace = true
 regex.workspace = true
 sha2.workspace = true
 # Scénarios rejouables (R11) : `scenario.toml` est lu avec le `toml` du workspace, et

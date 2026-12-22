@@ -6,6 +6,7 @@
 use crate::provenance::Origin;
 use crate::vault::When;
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -584,8 +585,7 @@ impl CandidateStore {
 
     /// Marque les écarts non promus depuis N jours comme expirés (§6.8, élagage).
     pub async fn expire_stale(&self, days: i64) -> penelope_store::Result<usize> {
-        let cutoff = (self.clock.now_utc() - chrono::Duration::days(days))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let cutoff = (self.clock.now_utc() - penelope_kernel::time::days(days)).iso_millis();
         self.store
             .write(move |tx| {
                 Ok(tx.execute(

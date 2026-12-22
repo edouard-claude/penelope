@@ -25,6 +25,7 @@
 use crate::clock::SharedClock;
 use crate::error::{KernelError, Result};
 use crate::ids::TurnId;
+use crate::time::InstantExt as _;
 use penelope_store::Store;
 use penelope_store::rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -750,9 +751,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    crate::time::millis(ms).unwrap_or_default().iso_millis()
 }
 
 #[cfg(test)]

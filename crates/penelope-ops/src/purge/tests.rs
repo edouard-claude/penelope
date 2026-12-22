@@ -187,9 +187,9 @@ async fn purging_a_session_takes_the_prompts_only_it_used() {
 async fn retention_only_drops_prompts_nothing_points_to() {
     let (_dir, s, clock) = services().await;
     clock.set_ms(
-        chrono::DateTime::parse_from_rfc3339("2026-09-01T00:00:00Z")
+        penelope_kernel::time::parse("2026-09-01T00:00:00Z")
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     );
     s.store
         .write(|tx| {

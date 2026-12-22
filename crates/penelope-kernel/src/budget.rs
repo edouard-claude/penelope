@@ -6,6 +6,7 @@
 use crate::clock::SharedClock;
 use crate::error::Result;
 use crate::event::{EventDraft, EventLog};
+use crate::time::InstantExt as _;
 use penelope_store::Store;
 use penelope_store::rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -211,14 +212,14 @@ impl BudgetLedger {
 
     /// Jour du propriétaire à l'instant `ms` (`AAAA-MM-JJ`).
     pub fn day_at(&self, ms: i64) -> String {
-        let utc = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
+        let utc = crate::time::millis(ms).unwrap_or_default();
         match self
             .timezone
             .as_ref()
-            .and_then(|f| f().parse::<chrono_tz::Tz>().ok())
+            .and_then(|f| f().parse::<crate::time::Tz>().ok())
         {
-            Some(tz) => utc.with_timezone(&tz).format("%Y-%m-%d").to_string(),
-            None => utc.format("%Y-%m-%d").to_string(),
+            Some(tz) => utc.zoned(tz).strftime("%Y-%m-%d").to_string(),
+            None => utc.strftime("%Y-%m-%d").to_string(),
         }
     }
 
@@ -231,9 +232,9 @@ impl BudgetLedger {
     /// le fuseau actuel : changement de `owner.timezone`, ou lignes d'une version qui
     /// comptait en UTC. Le total du jour peut alors être décalé (`doctor`, #79).
     pub async fn mixed_days(&self) -> Result<u64> {
-        let since = chrono::DateTime::from_timestamp_millis(self.clock.now_ms() - 48 * 3_600_000)
+        let since = crate::time::millis(self.clock.now_ms() - 48 * 3_600_000)
             .unwrap_or_default()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            .iso_millis();
         let rows: Vec<(String, String)> = self
             .store
             .read(move |c| {
@@ -249,8 +250,8 @@ impl BudgetLedger {
         Ok(rows
             .iter()
             .filter(|(ts, day)| {
-                chrono::DateTime::parse_from_rfc3339(ts)
-                    .map(|t| self.day_at(t.timestamp_millis()) != *day)
+                crate::time::parse(ts)
+                    .map(|t| self.day_at(t.as_millisecond()) != *day)
                     .unwrap_or(false)
             })
             .count() as u64)
@@ -436,8 +437,8 @@ impl BudgetLedger {
             })
             .await?;
         Ok(row.map(|(ts, mut p)| {
-            p.ts_ms = chrono::DateTime::parse_from_rfc3339(&ts)
-                .map(|t| t.timestamp_millis())
+            p.ts_ms = crate::time::parse(&ts)
+                .map(|t| t.as_millisecond())
                 .unwrap_or(0);
             p
         }))

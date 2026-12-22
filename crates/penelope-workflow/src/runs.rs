@@ -7,6 +7,7 @@
 
 use crate::model::{BLOCKED, DONE, StepResult, Workflow};
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -685,8 +686,8 @@ impl RunStore {
         &self,
         retention_days: i64,
     ) -> penelope_store::Result<Vec<(String, String)>> {
-        let cutoff = (self.clock.now_utc() - chrono::Duration::days(retention_days))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let cutoff =
+            (self.clock.now_utc() - penelope_kernel::time::days(retention_days)).iso_millis();
         self.store
             .read(move |c| {
                 let mut st = c.prepare(
@@ -824,8 +825,8 @@ pub enum Limit {
 /// Temps de travail d'un run à `now_ms` : depuis son départ, moins le temps passé
 /// `paused` ou `blocked`, attente en cours comprise (#337).
 pub fn work_ms(run: &Run, now_ms: i64) -> i64 {
-    let started = chrono::DateTime::parse_from_rfc3339(&run.started_at)
-        .map(|d| d.timestamp_millis())
+    let started = penelope_kernel::time::parse(&run.started_at)
+        .map(|d| d.as_millisecond())
         .unwrap_or(now_ms);
     let holding = run.held_since_ms.map_or(0, |h| (now_ms - h).max(0));
     (now_ms - started - run.held_ms - holding).max(0)

@@ -26,9 +26,7 @@ tokio.workspace = true
 # Le client HTTP du workspace, en rustls : PROPFIND et REPORT sont des méthodes
 # étendues, `reqwest` les accepte telles quelles.
 reqwest.workspace = true
-chrono.workspace = true
-# Les TZID des événements (`Europe/Paris`) et le fuseau du propriétaire.
-chrono-tz.workspace = true
+penelope-kernel.workspace = true
 url.workspace = true
 # Lecture des réponses `multistatus` (voir le `Cargo.toml` du workspace).
 roxmltree.workspace = true

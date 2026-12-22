@@ -2,6 +2,7 @@
 //! frontières (#82), classifieur de complexité.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 use penelope_app::model_route::last_model_why_key;
 /// Libellé d'une frontière, pour `/model`.
@@ -140,9 +141,9 @@ impl Core {
         if s.clock.now_ms() - previous.ts_ms >= penelope_llm::cache::CACHE_TTL_MS {
             return Some("cache");
         }
-        let since = chrono::DateTime::from_timestamp_millis(previous.ts_ms)
+        let since = penelope_kernel::time::millis(previous.ts_ms)
             .unwrap_or_default()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            .iso_millis();
         let sid = session_id.to_string();
         let kinds: Vec<String> = s
             .store

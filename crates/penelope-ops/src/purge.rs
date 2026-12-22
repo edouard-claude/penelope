@@ -39,6 +39,7 @@
 use penelope_app::services::Services;
 use penelope_context::HistoryStore;
 use penelope_kernel::event::EventDraft;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::rusqlite::params;
 use serde_json::{Value, json};
 
@@ -486,9 +487,9 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
     let cfg = s.config.config();
     let now = s.clock.now_ms();
     let cutoff = |days: u32| {
-        chrono::DateTime::from_timestamp_millis(now - days as i64 * 86_400_000)
+        penelope_kernel::time::millis(now - days as i64 * 86_400_000)
             .unwrap_or_default()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .iso_millis()
     };
     let days = cfg.retention.days;
     let history_days = cfg.retention.memory_history_days;

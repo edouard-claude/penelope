@@ -1,6 +1,7 @@
 //! Destination d'une planification : canal de retour, nom lisible, déplacement (#124).
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// Canal de retour déclaré : celui de la conversation qui a créé le schedule, ou celui
 /// où il a été déplacé (#124). `None` : le défaut, la conversation du propriétaire.
@@ -106,37 +107,43 @@ pub async fn due_today(s: &Services) -> Vec<String> {
 
 /// Les mêmes, avec l'heure locale qui les range : le digest les mêle aux rendez-vous de
 /// l'agenda (#295).
-pub(super) async fn due_today_dated(s: &Services) -> Vec<(chrono::NaiveTime, String)> {
+pub(super) async fn due_today_dated(
+    s: &Services,
+) -> Vec<(penelope_kernel::time::NaiveTime, String)> {
     let tz = s
         .config
         .config()
         .owner
         .timezone
-        .parse::<chrono_tz::Tz>()
+        .parse::<penelope_kernel::time::Tz>()
         .ok();
-    let local = |t: chrono::DateTime<chrono::Utc>| match tz {
-        Some(tz) => t.with_timezone(&tz).naive_local(),
-        None => t.naive_utc(),
+    let local = |t: penelope_kernel::time::Timestamp| match tz {
+        Some(tz) => t.zoned(tz).datetime(),
+        None => t.utc_datetime(),
     };
-    let now = local(chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default());
+    let now = local(penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default());
     let mut rows = Vec::new();
     for sched in s.schedules.list().await.unwrap_or_default() {
         let Some(next) = sched
             .next_run
             .as_deref()
             .filter(|_| sched.state == "active")
-            .and_then(|n| chrono::DateTime::parse_from_rfc3339(n).ok())
+            .and_then(|n| penelope_kernel::time::parse(n).ok())
         else {
             continue;
         };
-        let at = local(next.with_timezone(&chrono::Utc));
+        let at = local(next);
         if at.date() != now.date() {
             continue;
         }
         let (_, to) = destination(s, &sched).await;
         rows.push((
             at,
-            format!("- {} {} → {to}", at.format("%H:%M"), label(s, &sched).await),
+            format!(
+                "- {} {} → {to}",
+                at.strftime("%H:%M"),
+                label(s, &sched).await
+            ),
         ));
     }
     rows.sort_by_key(|(at, _)| *at);

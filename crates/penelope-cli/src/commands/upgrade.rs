@@ -1,6 +1,7 @@
 //! `penelope upgrade` : par le daemon s'il tourne, sinon hors ligne, ici.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 /// `penelope upgrade` : par le daemon s'il tourne (il redémarre ensuite), sinon ici.
 pub(super) async fn upgrade(cli: &Cli) -> CliResult<()> {
@@ -49,7 +50,7 @@ async fn upgrade_offline(cli: &Cli, p: &Value) -> CliResult<Value> {
             current: &current,
             install_dir: &install_dir,
             state_dir: &state,
-            now: chrono::Utc::now().to_rfc3339(),
+            now: penelope_kernel::time::Timestamp::now().to_rfc3339(),
             codesign: up::codesign_of(&cfg),
             host: &up::SystemHost,
         })
@@ -66,7 +67,7 @@ async fn upgrade_offline(cli: &Cli, p: &Value) -> CliResult<Value> {
         force: p["force"].as_bool().unwrap_or(false),
         binary: &binary,
         state_dir: &state,
-        now: chrono::Utc::now().to_rfc3339(),
+        now: penelope_kernel::time::Timestamp::now().to_rfc3339(),
         codesign: up::codesign_of(&cfg),
     })
     .await

@@ -4,12 +4,13 @@
 //! Écrit à la main (#295) : aucune crate raisonnable ne couvrait les récurrences sans
 //! tirer son propre modèle de dates.
 
+use penelope_kernel::time::InstantExt as _;
 mod rrule;
 #[cfg(test)]
 mod tests;
 
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use penelope_kernel::time::Tz;
+use penelope_kernel::time::{Duration, NaiveDate, NaiveDateTime, NaiveTime, Timestamp};
 pub use rrule::{Freq, RRule};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,7 +193,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
         None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
     let s = s.strip_prefix('P')?;
-    let mut total = Duration::zero();
+    let mut total = Duration::ZERO;
     let mut digits = String::new();
     let mut in_time = false;
     for c in s.chars() {
@@ -206,14 +207,15 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
         }
         let n: i64 = digits.parse().ok()?;
         digits.clear();
-        total += match c {
-            'W' => Duration::weeks(n),
-            'D' => Duration::days(n),
-            'H' if in_time => Duration::hours(n),
-            'M' if in_time => Duration::minutes(n),
-            'S' if in_time => Duration::seconds(n),
+        let scale = match c {
+            'W' => 604_800,
+            'D' => 86_400,
+            'H' if in_time => 3_600,
+            'M' if in_time => 60,
+            'S' if in_time => 1,
             _ => return None,
         };
+        total = total.checked_add(Duration::from_secs(n.checked_mul(scale)?))?;
     }
     if !digits.is_empty() {
         return None;
@@ -231,7 +233,7 @@ pub enum When {
     Date(NaiveDate),
     /// Heure sans fuseau : lue dans le fuseau par défaut.
     Floating(NaiveDateTime),
-    Utc(DateTime<Utc>),
+    Utc(Timestamp),
     Zoned {
         local: NaiveDateTime,
         tzid: String,
@@ -239,8 +241,8 @@ pub enum When {
 }
 
 fn parse_naive(v: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M"))
+    NaiveDateTime::strptime("%Y%m%dT%H%M%S", v)
+        .or_else(|_| NaiveDateTime::strptime("%Y%m%dT%H%M", v))
         .ok()
 }
 
@@ -265,17 +267,10 @@ pub fn tz_named(tzid: &str) -> Option<Tz> {
 
 /// Heure locale vers instant. Une heure ambiguë (retour à l'heure d'hiver) prend la
 /// première ; une heure inexistante (passage à l'heure d'été) avance d'une heure.
-fn local_to_utc(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
-    match tz.from_local_datetime(&local) {
-        chrono::LocalResult::Single(t) | chrono::LocalResult::Ambiguous(t, _) => {
-            t.with_timezone(&Utc)
-        }
-        chrono::LocalResult::None => tz
-            .from_local_datetime(&(local + Duration::hours(1)))
-            .earliest()
-            .map(|t| t.with_timezone(&Utc))
-            .unwrap_or_else(|| Utc.from_utc_datetime(&local)),
-    }
+fn local_to_utc(tz: Tz, local: NaiveDateTime) -> Timestamp {
+    tz.earliest(local)
+        .or_else(|| tz.earliest(local + Duration::from_hours(1)))
+        .unwrap_or_else(|| penelope_kernel::time::utc(local))
 }
 
 impl When {
@@ -283,10 +278,10 @@ impl When {
     pub fn parse(value: &str, tzid: Option<&str>, value_type: Option<&str>) -> Option<When> {
         let v = value.trim();
         if value_type == Some("DATE") || (v.len() == 8 && !v.contains('T')) {
-            return NaiveDate::parse_from_str(v, "%Y%m%d").ok().map(When::Date);
+            return NaiveDate::strptime("%Y%m%d", v).ok().map(When::Date);
         }
         if let Some(utc) = v.strip_suffix('Z') {
-            return Some(When::Utc(Utc.from_utc_datetime(&parse_naive(utc)?)));
+            return Some(When::Utc(penelope_kernel::time::utc(parse_naive(utc)?)));
         }
         let local = parse_naive(v)?;
         Some(match tzid {
@@ -314,10 +309,10 @@ impl When {
 
     /// L'instant. Une date vaut minuit dans `default` ; une heure flottante y est lue ;
     /// un `TZID` inconnu y est rabattu.
-    pub fn instant(&self, default: Tz) -> DateTime<Utc> {
+    pub fn instant(&self, default: Tz) -> Timestamp {
         match self {
             When::Utc(t) => *t,
-            When::Date(d) => local_to_utc(default, d.and_time(NaiveTime::MIN)),
+            When::Date(d) => local_to_utc(default, d.to_datetime(NaiveTime::MIN)),
             When::Floating(n) => local_to_utc(default, *n),
             When::Zoned { local, tzid } => local_to_utc(tz_named(tzid).unwrap_or(default), *local),
         }
@@ -327,11 +322,9 @@ impl When {
     /// une occurrence, et le point de départ d'une récurrence.
     pub fn local_in(&self, tz: Tz, default: Tz) -> NaiveDateTime {
         match self {
-            When::Date(d) => d.and_time(NaiveTime::MIN),
+            When::Date(d) => d.to_datetime(NaiveTime::MIN),
             When::Floating(n) => *n,
-            When::Utc(_) | When::Zoned { .. } => {
-                self.instant(default).with_timezone(&tz).naive_local()
-            }
+            When::Utc(_) | When::Zoned { .. } => self.instant(default).zoned(tz).datetime(),
         }
     }
 
@@ -340,7 +333,7 @@ impl When {
         match self {
             When::Date(_) => When::Date(local.date()),
             When::Floating(_) => When::Floating(local),
-            When::Utc(_) => When::Utc(Utc.from_utc_datetime(&local)),
+            When::Utc(_) => When::Utc(penelope_kernel::time::utc(local)),
             When::Zoned { tzid, .. } => When::Zoned {
                 local,
                 tzid: tzid.clone(),
@@ -351,7 +344,7 @@ impl When {
     /// La valeur décalée de `d`, de même nature (une date avance par jours entiers).
     pub fn shifted(&self, d: Duration) -> When {
         match self {
-            When::Date(date) => When::Date(*date + Duration::days(d.num_days())),
+            When::Date(date) => When::Date(*date + penelope_kernel::time::days(d.as_hours() / 24)),
             When::Floating(n) => When::Floating(*n + d),
             When::Utc(t) => When::Utc(*t + d),
             When::Zoned { local, tzid } => When::Zoned {
@@ -393,7 +386,7 @@ impl Event {
             None => match c.prop("DURATION").and_then(|p| parse_duration(&p.value)) {
                 Some(d) => start.shifted(d),
                 // Sans fin : une date vaut la journée, une heure un instant (§3.6.1).
-                None if start.is_date() => start.shifted(Duration::days(1)),
+                None if start.is_date() => start.shifted(penelope_kernel::time::days(1)),
                 None => start.clone(),
             },
         };
@@ -455,8 +448,8 @@ pub struct Occurrence {
     pub description: Option<String>,
     pub start: When,
     pub end: When,
-    pub start_utc: DateTime<Utc>,
-    pub end_utc: DateTime<Utc>,
+    pub start_utc: Timestamp,
+    pub end_utc: Timestamp,
 }
 
 impl Occurrence {
@@ -468,14 +461,14 @@ impl Occurrence {
 /// Une plage d'instants, fin exclue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
 }
 
 impl Window {
     /// Vrai si `[s, e)` touche la fenêtre ; un événement sans durée compte s'il commence
     /// dedans.
-    pub fn overlaps(&self, s: DateTime<Utc>, e: DateTime<Utc>) -> bool {
+    pub fn overlaps(&self, s: Timestamp, e: Timestamp) -> bool {
         s < self.end && (e > self.start || s >= self.start)
     }
 }
@@ -540,9 +533,9 @@ fn instances(e: &Event, window: &Window, tz: Tz, default: Tz) -> Vec<(When, When
     let first = e.start.local_in(tz, default);
     // Durée à l'heure murale : un cours d'une heure dure une heure le jour du changement
     // d'heure aussi.
-    let length = e.end.local_in(tz, default) - first;
+    let length = e.end.local_in(tz, default).duration_since(first);
     // Au-delà de la fin de la fenêtre plus un jour de marge, rien ne peut la recouvrir.
-    let limit = window.end.with_timezone(&tz).naive_local() + Duration::days(1);
+    let limit = window.end.zoned(tz).datetime() + penelope_kernel::time::days(1);
     let until = rule.until.as_ref().map(|u| u.local_in(tz, default));
     rule.starts(first, limit, until)
         .into_iter()

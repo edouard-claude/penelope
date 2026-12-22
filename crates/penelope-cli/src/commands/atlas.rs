@@ -41,7 +41,9 @@ fn current(vault: &Path, cache: &Mutex<Cache>) -> serde_json::Value {
             Ok(v) => {
                 c.json = Some(v);
                 c.fingerprint = fp;
-                c.computed_at = chrono::Local::now().format("%d/%m/%Y %H:%M:%S").to_string();
+                c.computed_at = penelope_kernel::time::now_local()
+                    .strftime("%d/%m/%Y %H:%M:%S")
+                    .to_string();
                 c.error = None;
             }
             Err(e) => {

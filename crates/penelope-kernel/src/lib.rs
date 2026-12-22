@@ -30,6 +30,7 @@ pub mod journal;
 pub mod risk;
 pub mod schema;
 pub mod session;
+pub mod time;
 pub mod turn;
 
 pub use clock::{Clock, SharedClock, SystemClock, TestClock};

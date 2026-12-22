@@ -8,6 +8,7 @@
 //! vers la question d'où elle vient.
 
 use penelope_app::services::Services;
+use penelope_kernel::time::InstantExt as _;
 use penelope_memory::{Level, Provenance};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -223,10 +224,10 @@ fn kv_current() -> &'static str {
 
 fn today(s: &Services) -> String {
     let cfg = s.config.config();
-    let utc = chrono::DateTime::from_timestamp_millis(s.clock.now_ms()).unwrap_or_default();
-    match cfg.owner.timezone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => utc.with_timezone(&tz).format("%Y-%m-%d").to_string(),
-        Err(_) => utc.format("%Y-%m-%d").to_string(),
+    let utc = penelope_kernel::time::millis(s.clock.now_ms()).unwrap_or_default();
+    match cfg.owner.timezone.parse::<penelope_kernel::time::Tz>() {
+        Ok(tz) => utc.zoned(tz).strftime("%Y-%m-%d").to_string(),
+        Err(_) => utc.strftime("%Y-%m-%d").to_string(),
     }
 }
 

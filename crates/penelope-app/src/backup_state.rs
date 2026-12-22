@@ -16,8 +16,8 @@ pub const ALERT_AFTER_MS: i64 = 24 * 3_600_000;
 pub fn created_ms(report: &Value) -> Option<i64> {
     report["manifest"]["created_at"]
         .as_str()
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.timestamp_millis())
+        .and_then(|t| penelope_kernel::time::parse(t).ok())
+        .map(|t| t.as_millisecond())
 }
 
 /// Libellé court d'un fournisseur.

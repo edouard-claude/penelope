@@ -1,6 +1,7 @@
 //! Digest du matin : familles de rejets, résumé de la nuit.
 
 use super::*;
+use penelope_kernel::time::InstantExt as _;
 
 // ------------------------------------------------------------------ digest
 
@@ -268,8 +269,8 @@ pub async fn digest_text(
         t.push_str(&format!("\n⚠️ {w}\n"));
     }
     // Journal de la veille, à ouvrir dans le wiki (issue #29).
-    let yesterday_note = (s.clock.now_utc() - chrono::Duration::days(1))
-        .format("%Y-%m-%d")
+    let yesterday_note = (s.clock.now_utc() - penelope_kernel::time::days(1))
+        .strftime("%Y-%m-%d")
         .to_string();
     if crate::helpers::vault_dir(s)
         .join(format!("journal/{yesterday_note}.md"))
@@ -291,7 +292,7 @@ pub async fn digest_text(
         ));
     }
     // Le lundi, l'audit de la mémoire et son écart sur la semaine (issue #23).
-    if chrono::Datelike::weekday(&s.clock.now_utc()) == chrono::Weekday::Mon {
+    if s.clock.now_utc().utc_datetime().weekday() == penelope_kernel::time::Weekday::Monday {
         match crate::mem_audit::run(s, mcp).await {
             Ok(audit) => {
                 let delta = audit
@@ -315,8 +316,8 @@ pub async fn digest_text(
             Err(e) => tracing::warn!(error = %e, "audit hebdomadaire de la mémoire"),
         }
     }
-    let yesterday = (s.clock.now_utc() - chrono::Duration::days(1))
-        .format("%Y-%m-%d")
+    let yesterday = (s.clock.now_utc() - penelope_kernel::time::days(1))
+        .strftime("%Y-%m-%d")
         .to_string();
     let by_day = s.budget.report("day", None, Some(&yesterday), 2).await?;
     if let Some(row) = by_day.iter().find(|r| r.key == yesterday) {
@@ -340,10 +341,10 @@ pub(crate) async fn fresh(s: &Services, key: &str, fingerprint: &str) -> bool {
     });
     let previous = s.kv_get(key).await.ok().flatten().unwrap_or_default();
     let (seen_hash, seen_day) = previous.split_once('|').unwrap_or(("", ""));
-    let stale = chrono::NaiveDate::parse_from_str(seen_day, "%Y-%m-%d")
+    let stale = penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", seen_day)
         .ok()
-        .zip(chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").ok())
-        .is_none_or(|(seen, now)| (now - seen).num_days() >= ALERT_REMINDER_DAYS);
+        .zip(penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", &today).ok())
+        .is_none_or(|(seen, now)| now.duration_since(seen).as_hours() / 24 >= ALERT_REMINDER_DAYS);
     if seen_hash == hash && !stale {
         return false;
     }

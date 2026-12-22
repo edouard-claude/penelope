@@ -194,9 +194,9 @@ impl<'a> Harness<'a> {
         let spec = &scenario.spec;
         let clock = Arc::new(match &spec.clock {
             Some(raw) => TestClock::new(
-                chrono::DateTime::parse_from_rfc3339(raw)
+                penelope_kernel::time::parse(raw)
                     .with_context(|| format!("horloge de départ `{raw}`"))?
-                    .timestamp_millis(),
+                    .as_millisecond(),
             ),
             None => TestClock::default(),
         });

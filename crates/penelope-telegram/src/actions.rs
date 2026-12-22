@@ -6,6 +6,7 @@
 //! jour, sans rejouer l'effet.
 
 use penelope_kernel::clock::SharedClock;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -193,9 +194,9 @@ fn row_to_action(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 /// Mention ajoutée à la carte après décision (§14.8).

@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use penelope_kernel::time::InstantExt as _;
 pub mod cmdline;
 pub mod policy;
 pub mod powers;
@@ -781,14 +782,14 @@ fn row_to_request(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 fn rfc3339_to_ms(s: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(s)
-        .map(|d| d.timestamp_millis())
+    penelope_kernel::time::parse(s)
+        .map(|d| d.as_millisecond())
         .unwrap_or(0)
 }
 

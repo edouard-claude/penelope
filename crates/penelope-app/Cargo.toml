@@ -22,8 +22,6 @@ tokio.workspace = true
 futures.workspace = true
 async-trait.workspace = true
 # Heure locale du propriétaire (`helpers::local_now`).
-chrono.workspace = true
-chrono-tz.workspace = true
 # Pièces jointes encodées pour le modèle (`media`).
 base64.workspace = true
 # Validation des adresses que présente une élicitation MCP (`elicitation`), règle

@@ -126,9 +126,9 @@ fn an_upgrade_that_never_booted_is_reported() {
            "attempts":0,"installed_at":"2026-09-17T10:16:06Z","first_boot_ms":null}"#,
     )
     .unwrap();
-    let installed = chrono::DateTime::parse_from_rfc3339("2026-09-17T10:16:06Z")
+    let installed = penelope_kernel::time::parse("2026-09-17T10:16:06Z")
         .unwrap()
-        .timestamp_millis();
+        .as_millisecond();
     assert!(
         pending_upgrade(state, installed + 60_000).ok,
         "encore récent"

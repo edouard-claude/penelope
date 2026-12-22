@@ -64,9 +64,9 @@ pub async fn recall_misses_check(s: &Services) -> DoctorCheck {
     // même réglage.
     let (mut total, mut unattended) = (0u64, 0u64);
     for d in 0..7 {
-        let day = chrono::DateTime::from_timestamp_millis(now - d * 86_400_000)
+        let day = penelope_kernel::time::millis(now - d * 86_400_000)
             .unwrap_or_default()
-            .format("%Y-%m-%d")
+            .strftime("%Y-%m-%d")
             .to_string();
         for (key, sum) in [
             (format!("memory.recall.misses.{day}"), &mut total),

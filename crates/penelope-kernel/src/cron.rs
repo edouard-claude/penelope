@@ -12,13 +12,13 @@
 //! (`mon`..`sun`, `jan`..`dec`).
 
 use crate::error::{KernelError, Result};
-use chrono::{Datelike, Offset, TimeZone, Timelike};
+use crate::time::InstantExt as _;
 
-type Local = chrono::DateTime<chrono_tz::Tz>;
+type Local = crate::time::ZonedDateTime;
 
 /// Décalage du fuseau à cet instant, en secondes à l'est d'UTC.
 fn offset_s(t: &Local) -> i64 {
-    i64::from(t.offset().fix().local_minus_utc())
+    i64::from(t.offset().seconds())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,17 +73,18 @@ impl Cron {
     ///   tire dans les deux passages de l'heure répétée et ne rattrape rien au saut.
     pub fn next_after(
         &self,
-        after: chrono::DateTime<chrono::Utc>,
-        tz: chrono_tz::Tz,
-    ) -> Option<chrono::DateTime<chrono::Utc>> {
-        let minute = chrono::Duration::minutes(1);
+        after: crate::time::Timestamp,
+        tz: crate::time::Tz,
+    ) -> Option<crate::time::Timestamp> {
+        let minute = crate::time::Duration::from_mins(1);
         // 5 ans, borne de sécurité franche.
-        let limit = after.checked_add_signed(chrono::Duration::days(5 * 366))?;
-        let start = chrono::DateTime::from_timestamp(after.timestamp().div_euclid(60) * 60, 0)?;
-        let mut prev = start.with_timezone(&tz);
-        let mut t = start.checked_add_signed(minute)?;
+        let limit = after.checked_add(crate::time::days(5 * 366)).ok()?;
+        let start = crate::time::Timestamp::new(after.as_second().div_euclid(60) * 60, 0).ok()?;
+        let zone = tz.zone();
+        let mut prev = start.to_zoned_datetime(zone.clone());
+        let mut t = start.checked_add(minute).ok()?;
         while t <= limit {
-            let local = t.with_timezone(&tz);
+            let local = t.to_zoned_datetime(zone.clone());
             if self.fires(&prev, &local) {
                 return Some(t);
             }
@@ -96,15 +97,15 @@ impl Cron {
     /// Vrai si l'expression tire à `local`. `prev` est l'instant examiné juste avant : un
     /// décalage qui a grandi entre les deux dit quelles heures locales ont été sautées.
     fn fires(&self, prev: &Local, local: &Local) -> bool {
-        let naive = local.naive_local();
+        let naive = local.datetime();
         if self.matches_naive(&naive) {
             if self.every_hour() {
                 return true;
             }
             // Second passage d'une heure ambiguë : le premier a déjà tiré.
-            match local.timezone().from_local_datetime(&naive) {
-                chrono::LocalResult::Ambiguous(first, _) if first != *local => {}
-                _ => return true,
+            let first = local.time_zone().to_ambiguous_timestamp(naive).earlier();
+            if first.is_ok_and(|at| at == local.timestamp()) {
+                return true;
             }
         }
         let jump = offset_s(local) - offset_s(prev);
@@ -114,7 +115,8 @@ impl Cron {
         // Les heures locales de `naive - jump` à `naive` n'ont pas existé.
         (1..=jump / 60).any(|back| {
             naive
-                .checked_sub_signed(chrono::Duration::minutes(back))
+                .checked_sub(crate::time::Duration::from_mins(back))
+                .ok()
                 .is_some_and(|missing| self.matches_naive(&missing))
         })
     }
@@ -123,27 +125,27 @@ impl Cron {
     /// suivante si l'heure ne convient pas, sinon la minute suivante. Un saut ne traverse
     /// jamais un changement d'heure : si le décalage diffère à l'arrivée, on raccourcit,
     /// jusqu'à la minute, et [`Cron::fires`] voit le changement entre deux minutes.
-    fn step(
-        &self,
-        t: chrono::DateTime<chrono::Utc>,
-        local: &Local,
-    ) -> Option<chrono::DateTime<chrono::Utc>> {
+    fn step(&self, t: crate::time::Timestamp, local: &Local) -> Option<crate::time::Timestamp> {
         let to_hour = 60 - i64::from(local.minute());
         let to_day = (23 - i64::from(local.hour())) * 60 + to_hour;
-        let wanted = if !self.matches_date(&local.naive_local()) {
+        let wanted = if !self.matches_date(&local.datetime()) {
             to_day
-        } else if !self.hours.contains(&local.hour()) {
+        } else if !self.hours.contains(&(local.hour() as u32)) {
             to_hour
         } else {
             1
         };
         for minutes in [wanted, to_hour.min(wanted)] {
-            let next = t.checked_add_signed(chrono::Duration::minutes(minutes))?;
-            if minutes == 1 || offset_s(&next.with_timezone(&local.timezone())) == offset_s(local) {
+            let next = t
+                .checked_add(crate::time::Duration::from_mins(minutes))
+                .ok()?;
+            if minutes == 1
+                || offset_s(&next.to_zoned_datetime(local.time_zone().clone())) == offset_s(local)
+            {
                 return Some(next);
             }
         }
-        t.checked_add_signed(chrono::Duration::minutes(1))
+        t.checked_add(crate::time::Duration::from_mins(1)).ok()
     }
 
     /// Toutes les heures du jour : le cron suit le temps réel aux changements d'heure.
@@ -152,20 +154,22 @@ impl Cron {
     }
 
     fn matches_local(&self, t: &Local) -> bool {
-        self.matches_naive(&t.naive_local())
+        self.matches_naive(&t.datetime())
     }
 
-    fn matches_naive(&self, t: &chrono::NaiveDateTime) -> bool {
-        self.minutes.contains(&t.minute()) && self.hours.contains(&t.hour()) && self.matches_date(t)
+    fn matches_naive(&self, t: &crate::time::NaiveDateTime) -> bool {
+        self.minutes.contains(&(t.minute() as u32))
+            && self.hours.contains(&(t.hour() as u32))
+            && self.matches_date(t)
     }
 
-    fn matches_date(&self, t: &chrono::NaiveDateTime) -> bool {
-        if !self.months.contains(&t.month()) {
+    fn matches_date(&self, t: &crate::time::NaiveDateTime) -> bool {
+        if !self.months.contains(&(t.month() as u32)) {
             return false;
         }
-        let dom_ok = self.doms.contains(&t.day());
-        let dow = t.weekday().num_days_from_sunday();
-        let dow_ok = self.dows.contains(&dow);
+        let dom_ok = self.doms.contains(&(t.day() as u32));
+        let dow = t.weekday().to_sunday_zero_offset();
+        let dow_ok = self.dows.contains(&(dow as u32));
 
         // Sémantique POSIX : si les deux champs sont restreints, c'est un OU.
         match (self.dom_star, self.dow_star) {
@@ -178,20 +182,20 @@ impl Cron {
 
     /// Prochaine occurrence à partir d'un instant en millisecondes epoch.
     pub fn next_after_ms(&self, after_ms: i64, tz: &str) -> Option<i64> {
-        let tz: chrono_tz::Tz = tz.parse().ok()?;
-        let after = chrono::DateTime::from_timestamp_millis(after_ms)?;
-        self.next_after(after, tz).map(|d| d.timestamp_millis())
+        let tz: crate::time::Tz = tz.parse().ok()?;
+        let after = crate::time::millis(after_ms)?;
+        self.next_after(after, tz).map(|d| d.as_millisecond())
     }
 
     /// Vrai si l'instant donné correspond exactement à l'expression (à la minute).
     pub fn matches_ms(&self, ms: i64, tz: &str) -> bool {
-        let Ok(tz) = tz.parse::<chrono_tz::Tz>() else {
+        let Ok(tz) = tz.parse::<crate::time::Tz>() else {
             return false;
         };
-        let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) else {
+        let Some(dt) = crate::time::millis(ms) else {
             return false;
         };
-        let local = tz.from_utc_datetime(&dt.naive_utc());
+        let local = dt.zoned(tz);
         self.matches_local(&local)
     }
 }
@@ -306,10 +310,8 @@ fn parse_one(s: &str, names: &[(&str, u32)], min: u32, max: u32) -> Result<u32> 
 mod tests {
     use super::*;
 
-    fn utc(s: &str) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
+    fn utc(s: &str) -> crate::time::Timestamp {
+        crate::time::parse(s).unwrap()
     }
 
     #[test]
@@ -329,7 +331,7 @@ mod tests {
     #[test]
     fn dreaming_cron_fires_at_local_0330() {
         let c = Cron::parse("30 3 * * *").unwrap();
-        let tz: chrono_tz::Tz = "Indian/Reunion".parse().unwrap();
+        let tz: crate::time::Tz = "Indian/Reunion".parse().unwrap();
         // La Réunion = UTC+4 toute l'année : 03:30 local = 23:30 UTC la veille.
         let next = c.next_after(utc("2026-09-16T10:00:00Z"), tz).unwrap();
         assert_eq!(next.to_rfc3339(), "2026-09-16T23:30:00+00:00");
@@ -338,9 +340,9 @@ mod tests {
     #[test]
     fn steps_and_lists() {
         let c = Cron::parse("*/15 * * * *").unwrap();
-        let tz: chrono_tz::Tz = "UTC".parse().unwrap();
+        let tz: crate::time::Tz = "UTC".parse().unwrap();
         let n = c.next_after(utc("2026-01-01T10:02:00Z"), tz).unwrap();
-        assert_eq!(n.minute(), 15);
+        assert_eq!(n.utc_datetime().minute(), 15);
         let c = Cron::parse("0,30 9-17 * * mon-fri").unwrap();
         // Samedi 10:05 → lundi 09:00.
         let n = c.next_after(utc("2026-01-03T10:05:00Z"), tz).unwrap();
@@ -350,7 +352,7 @@ mod tests {
     #[test]
     fn dom_and_dow_are_or_when_both_restricted() {
         let c = Cron::parse("0 0 1 * mon").unwrap();
-        let tz: chrono_tz::Tz = "UTC".parse().unwrap();
+        let tz: crate::time::Tz = "UTC".parse().unwrap();
         // 2026-01-01 est un jeudi : doit quand même tirer (jour du mois = 1).
         let n = c.next_after(utc("2025-12-31T12:00:00Z"), tz).unwrap();
         assert_eq!(n.to_rfc3339(), "2026-01-01T00:00:00+00:00");
@@ -359,14 +361,14 @@ mod tests {
     #[test]
     fn impossible_date_returns_none() {
         let c = Cron::parse("0 0 30 2 *").unwrap();
-        let tz: chrono_tz::Tz = "UTC".parse().unwrap();
+        let tz: crate::time::Tz = "UTC".parse().unwrap();
         assert!(c.next_after(utc("2026-01-01T00:00:00Z"), tz).is_none());
     }
 
     #[test]
     fn next_is_strictly_after() {
         let c = Cron::parse("0 * * * *").unwrap();
-        let tz: chrono_tz::Tz = "UTC".parse().unwrap();
+        let tz: crate::time::Tz = "UTC".parse().unwrap();
         let t = utc("2026-01-01T10:00:00Z");
         let n = c.next_after(t, tz).unwrap();
         assert!(n > t);
@@ -380,7 +382,7 @@ mod tests {
         (0..count)
             .map(|_| {
                 t = c.next_after(t, tz).expect("un prochain tir");
-                t.format("%d %H:%M").to_string()
+                t.strftime("%d %H:%M").to_string()
             })
             .collect()
     }
@@ -478,7 +480,7 @@ mod tests {
         let c = Cron::parse("30 3 * * *").unwrap();
         let next = c
             .next_after_ms(
-                utc("2026-09-16T10:00:00Z").timestamp_millis(),
+                utc("2026-09-16T10:00:00Z").as_millisecond(),
                 "Indian/Reunion",
             )
             .unwrap();

@@ -18,9 +18,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-chrono.workspace = true
 # Jour du vault dans le fuseau du propriétaire (`vault_ops::day`, `mem_audit`).
-chrono-tz.workspace = true
 # `Services`, les ports (`ProviderSource`, `McpAdmin`), les helpers, les doubles de test.
 penelope-app.workspace = true
 # Configuration, sessions, frontmatter, journal, horloge.

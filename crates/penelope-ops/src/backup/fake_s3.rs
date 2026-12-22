@@ -216,9 +216,10 @@ fn authorize(req: &Request, creds: &Credentials) -> Result<(), &'static str> {
         return Err("XAmzContentSHA256Mismatch");
     }
     let amz_date = header(req, "x-amz-date").ok_or("MissingDate")?;
-    let now = chrono::NaiveDateTime::parse_from_str(amz_date, "%Y%m%dT%H%M%SZ")
-        .map_err(|_| "MalformedDate")?
-        .and_utc();
+    let now = penelope_kernel::time::utc(
+        penelope_kernel::time::NaiveDateTime::strptime("%Y%m%dT%H%M%SZ", amz_date)
+            .map_err(|_| "MalformedDate")?,
+    );
     let headers: Vec<(String, String)> = signed_headers
         .split(';')
         .filter(|h| *h != "x-amz-date")

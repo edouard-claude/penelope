@@ -12,6 +12,7 @@
 //! n'active rien qui exécute : serveurs et hooks attendent la politique du propriétaire.
 
 use crate::plugin_install::{SOURCE_FILE, fetch, fetch_remote, name_of};
+use penelope_kernel::time::InstantExt as _;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,7 @@ fn write_json(path: &Path, v: &Value) -> Result<(), String> {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    penelope_kernel::time::Timestamp::now().iso_millis()
 }
 
 /// La source d'un `known_marketplaces.json` : `github`, `git` ou `directory`.

@@ -20,6 +20,7 @@
 
 use penelope_kernel::clock::SharedClock;
 use penelope_kernel::cron::Cron;
+use penelope_kernel::time::InstantExt as _;
 use penelope_store::{Store, rusqlite::params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -179,7 +180,7 @@ impl Schedule {
                     .ok_or("`expr` est obligatoire pour un cron")?;
                 Cron::parse(expr).map_err(|e| e.to_string())?;
                 let zone = self.spec.get("tz").and_then(|t| t.as_str()).unwrap_or(tz);
-                zone.parse::<chrono_tz::Tz>()
+                zone.parse::<penelope_kernel::time::Tz>()
                     .map_err(|_| format!("fuseau inconnu : {zone}"))?;
             }
             TriggerKind::Interval => {
@@ -990,9 +991,9 @@ fn row_to_schedule(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    penelope_kernel::time::millis(ms)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .iso_millis()
 }
 
 #[cfg(test)]

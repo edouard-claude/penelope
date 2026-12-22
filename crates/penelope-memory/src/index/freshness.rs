@@ -49,7 +49,7 @@ pub(super) const UPSERT: &str =
 /// saisie de travers ne doit pas devenir une date de fraîcheur.
 pub(super) fn validated_on(revue: Option<&str>) -> Option<String> {
     let day = revue?.trim();
-    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+    penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", day)
         .is_ok()
         .then(|| day.to_string())
 }
@@ -57,14 +57,14 @@ pub(super) fn validated_on(revue: Option<&str>) -> Option<String> {
 /// Âge en jours d'une date de fraîcheur (`AAAA-MM-JJ` ou RFC 3339) ; 0 si elle est
 /// illisible ou dans le futur.
 pub(super) fn age_days(maj: &str, now_ms: i64) -> f64 {
-    let parsed = chrono::NaiveDate::parse_from_str(maj, "%Y-%m-%d")
+    let parsed = penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", maj)
         .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|dt| dt.and_utc().timestamp_millis())
+        .map(|d| d.at(0, 0, 0, 0))
+        .map(|dt| penelope_kernel::time::utc(dt).as_millisecond())
         .or_else(|| {
-            chrono::DateTime::parse_from_rfc3339(maj)
+            penelope_kernel::time::parse(maj)
                 .ok()
-                .map(|d| d.timestamp_millis())
+                .map(|d| d.as_millisecond())
         });
     match parsed {
         Some(ms) => ((now_ms - ms).max(0) as f64) / 86_400_000.0,

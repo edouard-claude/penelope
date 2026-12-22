@@ -13,8 +13,8 @@ mod tests;
 use super::{Agenda, success};
 use crate::caldav::{Calendar, Resource};
 use crate::ical::{self, When};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use penelope_kernel::time::Tz;
+use penelope_kernel::time::{Duration, NaiveDate, NaiveDateTime, Timestamp};
 use serde_json::{Value, json};
 use std::hash::BuildHasher;
 
@@ -29,7 +29,7 @@ const RENEWED: &[&str] = &["DTSTAMP", "LAST-MODIFIED", "SEQUENCE"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {
     Day(NaiveDate),
-    At(DateTime<Utc>),
+    At(Timestamp),
 }
 
 impl Moment {
@@ -37,18 +37,17 @@ impl Moment {
     /// RFC 3339.
     fn parse(raw: &str, tz: Tz, key: &str) -> Result<Moment, String> {
         let raw = raw.trim();
-        if let Ok(d) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        if let Ok(d) = NaiveDate::strptime("%Y-%m-%d", raw) {
             return Ok(Moment::Day(d));
         }
-        if let Ok(t) = DateTime::parse_from_rfc3339(raw) {
-            return Ok(Moment::At(t.with_timezone(&Utc)));
+        if let Ok(t) = penelope_kernel::time::parse(raw) {
+            return Ok(Moment::At(t));
         }
         for f in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"] {
-            if let Ok(n) = NaiveDateTime::parse_from_str(raw, f) {
+            if let Ok(n) = NaiveDateTime::strptime(f, raw) {
                 return tz
-                    .from_local_datetime(&n)
-                    .earliest()
-                    .map(|t| Moment::At(t.with_timezone(&Utc)))
+                    .earliest(n)
+                    .map(Moment::At)
                     .ok_or_else(|| format!("`{key}` : heure inexistante dans {}", tz.name()));
             }
         }
@@ -64,15 +63,15 @@ fn span(start: Moment, end: Option<Moment>) -> Result<(String, String), String> 
     match (start, end) {
         (Moment::Day(s), None) => Ok((
             date_prop("DTSTART", s),
-            date_prop("DTEND", s + Duration::days(1)),
+            date_prop("DTEND", s + penelope_kernel::time::days(1)),
         )),
         (Moment::Day(s), Some(Moment::Day(e))) if e >= s => Ok((
             date_prop("DTSTART", s),
-            date_prop("DTEND", e + Duration::days(1)),
+            date_prop("DTEND", e + penelope_kernel::time::days(1)),
         )),
         (Moment::At(s), None) => Ok((
             utc_prop("DTSTART", s),
-            utc_prop("DTEND", s + Duration::hours(1)),
+            utc_prop("DTEND", s + Duration::from_hours(1)),
         )),
         (Moment::At(s), Some(Moment::At(e))) if e > s => {
             Ok((utc_prop("DTSTART", s), utc_prop("DTEND", e)))
@@ -85,11 +84,11 @@ fn span(start: Moment, end: Option<Moment>) -> Result<(String, String), String> 
 }
 
 fn date_prop(name: &str, d: NaiveDate) -> String {
-    format!("{name};VALUE=DATE:{}", d.format("%Y%m%d"))
+    format!("{name};VALUE=DATE:{}", d.strftime("%Y%m%d"))
 }
 
-fn utc_prop(name: &str, t: DateTime<Utc>) -> String {
-    format!("{name}:{}", t.format("%Y%m%dT%H%M%SZ"))
+fn utc_prop(name: &str, t: Timestamp) -> String {
+    format!("{name}:{}", t.strftime("%Y%m%dT%H%M%SZ"))
 }
 
 /// Un texte iCalendar (RFC 5545 §3.3.11).
@@ -136,8 +135,8 @@ fn text_props(args: &Value) -> Vec<String> {
 }
 
 /// Un `UID` neuf, sans dépendance : l'heure et un aléa du processus.
-fn new_uid(now: DateTime<Utc>) -> String {
-    let nanos = now.timestamp_nanos_opt().unwrap_or_default();
+fn new_uid(now: Timestamp) -> String {
+    let nanos = now.as_nanosecond();
     let noise = std::collections::hash_map::RandomState::new().hash_one(nanos);
     format!("{nanos:x}-{noise:016x}@penelope")
 }
@@ -375,7 +374,7 @@ fn moments_of(
     let (old_start, old_end) = (as_moment(&current.start), as_moment(&current.end));
     // La fin d'une journée entière est exclue en iCalendar, incluse côté outil.
     let old_end = match old_end {
-        Moment::Day(d) => Moment::Day(d - Duration::days(1)),
+        Moment::Day(d) => Moment::Day(d - penelope_kernel::time::days(1)),
         m => m,
     };
     match (start, end) {

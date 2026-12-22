@@ -37,8 +37,8 @@ pub struct ToolJob {
 impl ToolJob {
     /// Âge en secondes, pour `self_status`, `doctor` et `penelope jobs`.
     pub fn age_s(&self, now_ms: i64) -> i64 {
-        chrono::DateTime::parse_from_rfc3339(&self.created_at)
-            .map(|t| (now_ms - t.timestamp_millis()).max(0) / 1000)
+        penelope_kernel::time::parse(&self.created_at)
+            .map(|t| (now_ms - t.as_millisecond()).max(0) / 1000)
             .unwrap_or(0)
     }
 

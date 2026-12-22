@@ -8,6 +8,7 @@ use penelope_app::services::Services;
 use penelope_context::projector::CatchUp;
 use penelope_context::store::seal::SealReport;
 use penelope_kernel::api::DoctorCheck;
+use penelope_kernel::time::InstantExt as _;
 use serde_json::Value;
 
 /// Fenêtre de la ligne `doctor` : les sessions mises à jour dans la semaine. Vérifier
@@ -74,8 +75,7 @@ pub async fn catch_up(s: &Services, session_id: &str) {
 pub async fn doctor_check(s: &Services) -> DoctorCheck {
     const ID: &str = "history.journal";
     const LABEL: &str = "Historique et journal";
-    let since = (s.clock.now_utc() - chrono::Duration::days(DOCTOR_DAYS))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (s.clock.now_utc() - penelope_kernel::time::days(DOCTOR_DAYS)).iso_millis();
     let report = match s.context.history.verify(None, Some(&since)).await {
         Ok(r) => r,
         Err(e) => return DoctorCheck::fail(ID, LABEL, e.to_string(), None),

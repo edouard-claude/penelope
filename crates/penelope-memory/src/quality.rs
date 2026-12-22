@@ -142,10 +142,10 @@ pub fn is_about_penelope(text: &str) -> bool {
 
 /// Date d'expiration d'un état passager.
 pub fn expiry_from(today: &str) -> String {
-    chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")
+    penelope_kernel::time::NaiveDate::strptime("%Y-%m-%d", today)
         .map(|d| {
-            (d + chrono::Duration::days(TEMPORAL_DAYS))
-                .format("%Y-%m-%d")
+            (d + penelope_kernel::time::days(TEMPORAL_DAYS))
+                .strftime("%Y-%m-%d")
                 .to_string()
         })
         .unwrap_or_else(|_| today.to_string())

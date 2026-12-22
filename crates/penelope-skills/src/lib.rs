@@ -476,7 +476,7 @@ pub fn write_skill(root: &Path, proposal: &SkillProposal) -> Result<PathBuf, Str
     if path.exists() {
         let backup = dir.join(format!(
             "SKILL.{}.bak.md",
-            chrono::Utc::now().format("%Y%m%d%H%M%S")
+            penelope_kernel::time::Timestamp::now().strftime("%Y%m%d%H%M%S")
         ));
         std::fs::copy(&path, backup).map_err(|e| e.to_string())?;
     }
