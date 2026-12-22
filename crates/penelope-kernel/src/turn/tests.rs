@@ -576,3 +576,62 @@ async fn reused_runner_name_does_not_restore_an_old_lease() {
     q.heartbeat(&next).await.unwrap();
     q.complete(&next).await.unwrap();
 }
+
+#[tokio::test]
+async fn empty_linked_message_does_not_reserve_its_key() {
+    let store = Store::open_memory().unwrap();
+    let q = queue(store.clone(), TestClock::default());
+    store
+        .write(move |tx| {
+            assert!(
+                matches!(q.message_in(tx, "s", " \n", Value::Null, "suite".into()),
+            Err(penelope_store::StoreError::Other(ref msg)) if msg == "message vide")
+            );
+            assert!(
+                q.message_in(tx, "s", "suite", Value::Null, "suite".into())?
+                    .is_some()
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn linked_close_requires_both_a_readable_lease_and_a_leased_turn() {
+    let store = Store::open_memory().unwrap();
+    let q = queue(store.clone(), TestClock::default());
+    q.enqueue("s", TurnKind::Message, json!({"text":"tour"}), None, 0)
+        .await
+        .unwrap();
+    let turn = q.claim("runner").await.unwrap().unwrap();
+    store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE leases RENAME TO unavailable")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let never = |_: &penelope_store::rusqlite::Transaction<'_>| panic!("suite sans clôture");
+    let err = q
+        .finish_linked(&turn, Closure::Done, never)
+        .await
+        .unwrap_err();
+    assert!(!err.is_lease_lost());
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "ALTER TABLE unavailable RENAME TO leases;
+                          UPDATE turn_queue SET state='cancelled'",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        q.finish_linked(&turn, Closure::Done, never)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
+}
