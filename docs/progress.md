@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.153
+
+**Contrôler les résultats sur cent tâches synthétiques (#515).**
+
+Neuf familles, un pilote et trois passages locaux séparent le rejeu scripté du moteur des décisions structurées de Qwen2. Une déclaration sans fichier vérifiable ne suffit pas. Les mesures et les limites du juge figurent dans le README des évaluations.
+
 ### 1.0.152
 
 **Évaluer la mémoire jusqu’à la réponse sourcée (#514).**
