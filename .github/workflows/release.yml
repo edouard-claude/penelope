@@ -229,7 +229,7 @@ jobs:
           cat SHA256SUMS
 
       # Signature de SHA256SUMS (`penelope upgrade` la vérifie). Clé créée sans mot de
-      # passe (`minisign -G -W`) : c'est le secret du dépôt qui la protège.
+      # passe (`minisign -G -W -E`) : c'est le secret du dépôt qui la protège.
       - name: Signer les sommes
         env:
           VERSION: ${{ inputs.tag || github.ref_name }}
@@ -248,9 +248,9 @@ jobs:
           brew install minisign
           umask 077
           key="${RUNNER_TEMP}/minisign.key"
+          trap 'rm -f "$key"' EXIT
           printf '%s\n' "${MINISIGN_SECRET_KEY}" > "$key"
           minisign -S -s "$key" -m dist/SHA256SUMS -t "penelope ${VERSION}" < /dev/null
-          rm -f "$key"
           if [ -n "${MINISIGN_PUBLIC_KEY}" ]; then
             minisign -V -P "${MINISIGN_PUBLIC_KEY}" -m dist/SHA256SUMS
           fi

@@ -814,3 +814,21 @@ fn anchors_follow_github() {
     assert!(a.contains("limites-actuelles") && a.contains("limites-actuelles-1"));
     assert!(!a.contains("pas-un-titre"));
 }
+
+/// #180 : depuis minisign 2, le format par défaut produit un fichier .minisig2
+/// que le vérificateur Ed25519 de Pénélope ne peut pas lire.
+#[test]
+fn the_signing_guide_selects_ed25519_for_minisign_2() {
+    let guide = read(&root().join("docs/install-headless.md"));
+    let commands: Vec<_> = guide
+        .lines()
+        .filter(|line| line.starts_with("minisign -G "))
+        .collect();
+    assert!(!commands.is_empty(), "commande de génération absente");
+    for command in commands {
+        assert!(
+            command.split_whitespace().any(|arg| arg == "-E"),
+            "minisign 2 exige -E pour produire des signatures .minisig"
+        );
+    }
+}

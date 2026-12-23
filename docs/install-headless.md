@@ -4120,25 +4120,44 @@ binaire universel. Compter une douzaine de minutes entre la fusion et l'appariti
 Signature : quand les releases sont signées, `penelope upgrade` vérifie `SHA256SUMS`
 avec minisign avant de faire confiance aux sommes. La clé publique vient de
 `upgrade.minisign_pubkey`, sinon de celle intégrée au binaire de release ; dès qu'une clé
-est connue, une release non signée est refusée. Pour signer les releases du dépôt, une
-fois :
+est connue, une release non signée est refusée.
+
+Pour une première activation, attendre la fin des publications en cours et travailler
+dans un répertoire privé hors du dépôt. Avec **Minisign 2**, sélectionner Ed25519
+avec `-E`. Le format par défaut produit un fichier `.minisig2` incompatible avec
+le vérificateur de Pénélope. Une clé Ed25519 existante reste valable.
 
 ```bash
-minisign -G -W -p minisign.pub -s minisign.key
+umask 077
+minisign -G -W -E -p minisign.pub -s minisign.key
 ```
+
+La clé privée est sans phrase de passe. La sauvegarder immédiatement dans le
+gestionnaire de mots de passe du propriétaire. Vérifier la restauration en signant
+un essai avec la **copie restaurée** et en le vérifiant avec la clé publique d’origine.
 
 ```bash
-gh secret set MINISIGN_SECRET_KEY < minisign.key
+printf 'essai\n' > essai
+minisign -S -s restauree.key -m essai
+minisign -V -p minisign.pub -m essai -x essai.minisig
 ```
+
+Si la vérification réussit, poser le secret puis la variable publique sur le même
+dépôt, sans lancer de publication entre les deux opérations. Depuis ce répertoire
+hors dépôt, préciser le dépôt cible.
 
 ```bash
-gh variable set MINISIGN_PUBLIC_KEY --body "$(tail -n 1 minisign.pub)"
+repo=edouard-claude/penelope
+gh secret set MINISIGN_SECRET_KEY --repo "$repo" < restauree.key &&
+  gh variable set MINISIGN_PUBLIC_KEY --repo "$repo" --body "$(tail -n 1 minisign.pub)"
 ```
 
-puis conserver `minisign.key` dans le gestionnaire de mots de passe du propriétaire du
-dépôt et effacer la copie de travail. Cette clé n'a pas de phrase de passe : le
-gestionnaire est sa protection. Les binaires publiés ensuite portent la clé publique et
-n'acceptent plus que des releases signées.
+Supprimer les deux copies de travail de la clé privée. Les binaires construits
+ensuite intègrent la clé publique. Pour vérifier la première mise à jour depuis
+un ancien binaire, renseigner `upgrade.minisign_pubkey` avec la clé publique
+obtenue directement du propriétaire avant de lancer `penelope upgrade`.
+Vérifier la présence de `SHA256SUMS.minisig` sur la release et la mention
+« vérifiée » sur l’instance.
 
 #### Rotation ou perte de la clé minisign
 
@@ -4146,7 +4165,7 @@ Si le secret GitHub est perdu mais que `minisign.key` est encore dans le gestion
 mots de passe, restaurer **la même clé** :
 
 ```bash
-gh secret set MINISIGN_SECRET_KEY < minisign.key
+gh secret set MINISIGN_SECRET_KEY --repo edouard-claude/penelope < minisign.key
 ```
 
 Garder `MINISIGN_PUBLIC_KEY` : les instances déjà installées peuvent continuer à
