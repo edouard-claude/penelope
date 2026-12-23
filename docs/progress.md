@@ -16,7 +16,7 @@ La charte et les spécifications sont dans `design/v1/`.
 
 **Libérer la session après une suite en échec (#520).**
 
-Une reprise bornée précède la mise en attente avec avis. Un arrêt libère le reçu et la reprise isole les données illisibles sans rejouer les vérifications.
+Après vérification, seule la mise en attente est retentée. Un second refus reste visible dans les journaux. Un arrêt libère le reçu et la reprise isole les données illisibles sans rejouer les vérifications.
 
 ### 1.0.145
 
