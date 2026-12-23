@@ -219,6 +219,12 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
             else {
                 return Ok(None);
             };
+            if next.state == State::Stopped {
+                tx.execute(
+                    "DELETE FROM kv WHERE k=?1",
+                    [continuation::slot(&next.session_id)],
+                )?;
+            }
             next.hold = stored.hold.filter(|_| next.state == State::Running);
             penelope_store::kv_set(tx, &k, &serde_json::to_string(&next)?)?;
             Ok(Some(next))

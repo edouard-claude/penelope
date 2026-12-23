@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.146
+
+**Libérer la session après une suite en échec (#520).**
+
+Après vérification, seule la mise en attente est retentée. Un second refus reste visible dans les journaux. Un arrêt libère le reçu et la reprise isole les données illisibles sans rejouer les vérifications.
+
 ### 1.0.145
 
 **Valider les entrées persistées avant exécution (#508).**

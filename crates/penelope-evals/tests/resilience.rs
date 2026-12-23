@@ -611,10 +611,19 @@ async fn mission_failed_close_cannot_advance() {
     ));
 }
 
-/// Le tour est clos mais SQLite refuse la suite. Le redémarrage doit publier
+/// Le tour est clos mais SQLite refuse la suite et la mise en attente. Le redémarrage doit publier
 /// exactement une relance sans rejouer la réponse du modèle.
 #[tokio::test]
 async fn mission_failed_followup_retries_only_publication() {
+    failed_publication(true).await;
+}
+
+#[tokio::test]
+async fn mission_failed_followup_frees_owner_without_restart() {
+    failed_publication(false).await;
+}
+
+async fn failed_publication(also_refuse_parking: bool) {
     let dir = tempfile::tempdir().unwrap();
     let sid = {
         let s = boot(dir.path()).await;
@@ -626,11 +635,17 @@ async fn mission_failed_followup_retries_only_publication() {
         d.set_provider_override(p);
         let turn = s.turns.claim("runner").await.unwrap().unwrap();
         s.store
-            .write(|tx| {
+            .write(move |tx| {
                 tx.execute_batch(
                     "CREATE TEMP TRIGGER refuse_next BEFORE INSERT ON turn_queue
                 BEGIN SELECT RAISE(ABORT,'test publication'); END;",
                 )?;
+                if also_refuse_parking {
+                    tx.execute_batch(
+                        "CREATE TEMP TRIGGER refuse_parking BEFORE UPDATE OF k ON kv
+                        BEGIN SELECT RAISE(ABORT,'test isolation'); END;",
+                    )?;
+                }
                 Ok(())
             })
             .await
@@ -646,6 +661,31 @@ async fn mission_failed_followup_retries_only_publication() {
             penelope_app::mission::load(&s, &sid).await.unwrap().turns,
             0
         );
+        if !also_refuse_parking {
+            assert_eq!(
+                penelope_app::mission::load(&s, &sid).await.unwrap().state,
+                penelope_app::mission::State::Waiting
+            );
+            assert!(
+                s.kv_get(&format!("turn.followup.{sid}"))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            s.store
+                .write(|tx| {
+                    tx.execute_batch("DROP TRIGGER refuse_next")?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            s.turns
+                .enqueue(&sid, TurnKind::Message, json!({"text":"bonjour"}), None, 0)
+                .await
+                .unwrap();
+            assert!(s.turns.claim("owner").await.unwrap().is_some());
+            return;
+        }
         assert!(
             s.kv_get(&format!("turn.followup.{sid}"))
                 .await
