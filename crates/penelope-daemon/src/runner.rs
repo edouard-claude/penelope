@@ -6,6 +6,7 @@
 use crate::runtime::Daemon;
 use penelope_agent::TurnOutcome;
 use penelope_app::bus::Origin;
+use penelope_app::engine::input::{Input, Source};
 use penelope_kernel::turn::Turn;
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,8 +76,24 @@ pub async fn process(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> T
 
 async fn process_turn(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> TurnOutcome {
     let started = std::time::Instant::now();
+    let input = match Input::try_from(&turn) {
+        Ok(input) => input,
+        Err(error) => {
+            if let Err(e) = daemon.services.turns.fail(&turn, error).await {
+                tracing::error!(%e,"rejet du tour invalide impossible");
+            }
+            let outcome = TurnOutcome::Failed {
+                error: error.into(),
+            };
+            let origin = Origin::from_payload(&turn.payload);
+            daemon
+                .bus
+                .finish(turn.id.as_str(), &turn.session_id, &origin, outcome.clone());
+            return outcome;
+        }
+    };
     crate::history::catch_up(&daemon.services, &turn.session_id).await;
-    let outcome = if let Some(parts) = oversized_burst(daemon, &turn) {
+    let outcome = if let Some(parts) = oversized_burst(daemon, &input) {
         let _ = daemon
             .services
             .events
@@ -116,7 +133,7 @@ async fn process_turn(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> 
             .finish(turn.id.as_str(), &turn.session_id, &origin, outcome.clone());
         outcome
     } else {
-        run_and_deliver(daemon, turn, heartbeat).await
+        run_and_deliver(daemon, &turn, &input, heartbeat).await
     };
     let label = outcome.metric_label();
     penelope_observe::metrics::counter_inc("penelope_turns_total", &[("outcome", label)], 1.0);
@@ -129,20 +146,18 @@ async fn process_turn(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> 
 }
 
 /// Rafale en file avant même le tour : les seuils sont ceux du canal (T36).
-fn oversized_burst(daemon: &Daemon, turn: &Turn) -> Option<Vec<String>> {
-    let limits = daemon
-        .slots
-        .delivery()?
-        .burst_limits(&Origin::from_payload(&turn.payload))?;
-    let parts: Vec<String> = std::iter::once(&turn.payload)
-        .chain(turn.merged_messages.iter().map(|message| &message.payload))
-        .filter_map(|payload| payload.get("text").and_then(|text| text.as_str()))
-        .map(ToString::to_string)
-        .collect();
+fn oversized_burst(daemon: &Daemon, input: &Input<'_>) -> Option<Vec<String>> {
+    let limits = daemon.slots.delivery()?.burst_limits(&input.origin)?;
+    let parts = input.parts();
     limits.exceeded(&parts).then_some(parts)
 }
 
-async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> TurnOutcome {
+async fn run_and_deliver(
+    daemon: &Arc<Daemon>,
+    turn: &Turn,
+    input: &Input<'_>,
+    heartbeat: Duration,
+) -> TurnOutcome {
     use tracing::Instrument;
     // Lease repris par un autre runner : ce tour n'est plus le nôtre, on l'abandonne sans
     // rien livrer ni écrire (#43).
@@ -182,7 +197,7 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     penelope_app::tasks::install_panic_hook();
     let outcome = {
         use futures::FutureExt;
-        match std::panic::AssertUnwindSafe(daemon.run_turn(&turn))
+        match std::panic::AssertUnwindSafe(daemon.run_input(turn, input))
             .catch_unwind()
             .await
         {
@@ -212,7 +227,7 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
         .unwrap_or_else(|| Origin::from_payload(&turn.payload));
     let mission = generation.is_some();
     let stored =
-        penelope_app::mission::continuation::close(&daemon.services, &turn, &outcome, generation)
+        penelope_app::mission::continuation::close(&daemon.services, turn, &outcome, generation)
             .await;
     let lost = lost.load(std::sync::atomic::Ordering::SeqCst)
         || matches!(&stored,Err(e) if e.is_lease_lost());
@@ -233,14 +248,12 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     }
     // Prompt planifié : l'exécution compte à la fin de son tour, un échec prévient
     // (issue #39).
-    let scheduled = turn.kind == penelope_kernel::turn::TurnKind::Trigger;
-    if scheduled && let Some(schedule) = turn.payload["schedule"].as_str() {
+    let scheduled = matches!(input.source, Source::Trigger(_));
+    if let Source::Trigger(schedule) = input.source {
         let ports = daemon.slots.scheduler();
         let cx = crate::workflow::context_of(&daemon.core);
-        penelope_orchestrator::scheduler::trigger_outcome_of(
-            &cx, &ports, schedule, &outcome, &turn,
-        )
-        .await;
+        penelope_orchestrator::scheduler::trigger_outcome_of(&cx, &ports, schedule, &outcome, turn)
+            .await;
     }
 
     // Tour planifié : la réponse finale est le livrable, livrée une fois ; si l'agent a
@@ -276,7 +289,7 @@ async fn run_and_deliver(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) 
     // Une exécution planifiée qui n'a rien à dire ne livre rien (#467).
     let silent = matches!(&outcome, TurnOutcome::Answered { text, .. } if text.trim().is_empty());
     if !repeated && !burst_card_sent && !absorbed && !silent {
-        daemon.deliver(&turn, &origin, &outcome).await;
+        daemon.deliver(turn, &origin, &outcome).await;
     }
     daemon
         .bus

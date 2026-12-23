@@ -27,7 +27,7 @@ use crate::error::{KernelError, Result};
 use crate::ids::TurnId;
 use crate::time::InstantExt as _;
 use penelope_store::Store;
-use penelope_store::rusqlite::params;
+use penelope_store::rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -109,6 +109,13 @@ fn is_empty_message(payload: &Value) -> bool {
 /// L'identité du canal ignore le message Telegram lui-même : deux messages du
 /// même chat et du même sujet partagent un tour, mais jamais deux sujets.
 fn origin_key(payload: &Value) -> Option<Value> {
+    if ["retry", "approval_id", "schedule", "job"]
+        .iter()
+        .any(|k| payload.get(k).is_some())
+        || payload.get("images").is_some_and(|v| !v.is_array())
+    {
+        return None;
+    }
     let origin = payload.get("origin")?;
     if payload.get("text")?.as_str()?.trim().is_empty() {
         return None;
@@ -339,44 +346,56 @@ impl TurnQueue {
                 )?;
 
                 // 3. Sélectionne le prochain tour dont la session est libre.
-                let candidate: Option<(String, String, String, String, i64, String)> = tx
-                    .query_row(
-                        "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
-                         FROM turn_queue q
-                         WHERE q.state = 'pending'
-                           AND NOT EXISTS (SELECT 1 FROM kv WHERE k='turn.followup.' || q.session_id)
-                           AND NOT EXISTS (SELECT 1 FROM leases l
-                                           WHERE l.resource = 'session:' || q.session_id)
-                           AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
-                                           AND s.state IN ('closed', 'deleted'))
-                           AND (json_extract(q.payload, '$.lane') IS NULL
-                                OR NOT EXISTS (SELECT 1 FROM turn_queue r
-                                               WHERE r.state = 'leased'
-                                                 AND json_extract(r.payload, '$.lane')
-                                                     = json_extract(q.payload, '$.lane')))
-                         ORDER BY q.priority DESC, q.enqueued_at, q.rowid
-                         LIMIT 1",
-                        [],
-                        |r| {
-                            Ok((
-                                r.get(0)?,
-                                r.get(1)?,
-                                r.get(2)?,
-                                r.get(3)?,
-                                r.get(4)?,
-                                r.get(5)?,
-                            ))
-                        },
-                    )
-                    .ok();
+                let (id, session_id, kind, payload_value, attempts, enqueued_at) = loop {
+                    let candidate: Option<(String, String, String, String, i64, String)> = tx
+                        .query_row(
+                            "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
+                             FROM turn_queue q
+                             WHERE q.state = 'pending'
+                               AND NOT EXISTS (SELECT 1 FROM kv WHERE k='turn.followup.' || q.session_id)
+                               AND NOT EXISTS (SELECT 1 FROM leases l
+                                               WHERE l.resource = 'session:' || q.session_id)
+                               AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
+                                               AND s.state IN ('closed', 'deleted'))
+                               AND (CASE WHEN json_valid(q.payload) THEN json_extract(q.payload, '$.lane') END IS NULL
+                                    OR NOT EXISTS (SELECT 1 FROM turn_queue r
+                                                   WHERE r.state = 'leased'
+                                                     AND CASE WHEN json_valid(r.payload) THEN json_extract(r.payload, '$.lane') END
+                                                         = json_extract(q.payload, '$.lane')))
+                             ORDER BY q.priority DESC, q.enqueued_at, q.rowid
+                             LIMIT 1",
+                            [],
+                            |r| {
+                                Ok((
+                                    r.get(0)?,
+                                    r.get(1)?,
+                                    r.get(2)?,
+                                    r.get(3)?,
+                                    r.get(4)?,
+                                    r.get(5)?,
+                                ))
+                            },
+                        )
+                        .optional()?;
 
-                let Some((id, session_id, kind, payload, attempts, enqueued_at)) = candidate else {
-                    return Ok(None);
+                    let Some((id, session_id, kind, payload, attempts, enqueued_at)) = candidate else {
+                        return Ok(None);
+                    };
+
+                    if let (Some(kind), Ok(value)) =
+                        (TurnKind::parse(&kind), serde_json::from_str::<Value>(&payload))
+                    {
+                        break (id, session_id, kind, value, attempts, enqueued_at);
+                    }
+                    tx.execute(
+                        "UPDATE turn_queue SET state='failed', finished_at=?2,
+                            last_error='type ou JSON de tour invalide'
+                         WHERE id=?1 OR (merged_into=?1 AND state='merged')",
+                        params![id, now],
+                    )?;
                 };
-
-                let payload_value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
                 let mut merged_messages = Vec::new();
-                if kind == "message"
+                if kind == TurnKind::Message
                     && let Some(key) = origin_key(&payload_value)
                 {
                     let candidates: Vec<(String, String, String, bool)> = {
@@ -433,7 +452,7 @@ impl TurnQueue {
                 Ok(Some(Turn {
                     id: TurnId(id),
                     session_id,
-                    kind: TurnKind::parse(&kind).unwrap_or(TurnKind::Message),
+                    kind,
                     payload: payload_value,
                     attempts: attempts + 1,
                     enqueued_at,

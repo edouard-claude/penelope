@@ -635,3 +635,57 @@ async fn linked_close_requires_both_a_readable_lease_and_a_leased_turn() {
             .is_lease_lost()
     );
 }
+
+#[tokio::test]
+async fn corrupt_rows_cannot_starve_the_next_message() {
+    let store = Store::open_memory().unwrap();
+    let q = queue(store.clone(), TestClock::default());
+    for text in ["malformed", "unknown", "ok"] {
+        q.enqueue(
+            "s",
+            TurnKind::Message,
+            json!({"text":text}),
+            Some(text.into()),
+            0,
+        )
+        .await
+        .unwrap();
+    }
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE turn_queue SET payload='{' WHERE dedup_key='malformed';
+            UPDATE turn_queue SET kind='future' WHERE dedup_key='unknown'",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let turn = q
+        .claim("r")
+        .await
+        .unwrap()
+        .expect("le message valide doit rester accessible");
+    assert_eq!(turn.payload["text"], "ok");
+    let rejected: i64 = store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM turn_queue WHERE state='failed' AND last_error IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected, 2);
+}
+
+#[test]
+fn ambiguous_messages_are_not_merged_before_validation() {
+    for extra in [json!({"approval_id":"card"}), json!({"images":true})] {
+        let mut payload = extra;
+        payload["text"] = json!("message");
+        payload["origin"] = json!({"channel":"cli"});
+        assert!(origin_key(&payload).is_none());
+    }
+}

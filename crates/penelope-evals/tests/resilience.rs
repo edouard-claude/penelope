@@ -670,3 +670,47 @@ async fn mission_failed_followup_retries_only_publication() {
         );
     }
 }
+
+#[tokio::test]
+async fn invalid_resume_does_not_call_the_model_or_advance_the_mission() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = boot(dir.path()).await;
+    let sid = running_mission(&s).await;
+    let d = Arc::new(Daemon::from_services(s.clone()));
+    let model = Arc::new(penelope_llm::mock::MockProvider::new());
+    model.reply("inattendu");
+    d.set_provider_override(model.clone());
+    s.turns
+        .enqueue(
+            &sid,
+            TurnKind::Resume,
+            json!({"retry":true,"approval_id":"a"}),
+            None,
+            20,
+        )
+        .await
+        .unwrap();
+    let t = s.turns.claim("r").await.unwrap().unwrap();
+    let stale = t.clone();
+    let expected = d.run_turn(&t).await;
+    let mut waiter = d.bus.wait_for(t.id.as_str());
+    let out = penelope_daemon::runner::process(&d, t, std::time::Duration::from_secs(1)).await;
+    assert_eq!(out, expected);
+    assert_eq!(waiter.try_recv().unwrap(), out);
+    // Le bail a déjà été libéré, un second rejet ne doit pas toucher au tour suivant.
+    let late = penelope_daemon::runner::process(&d, stale, std::time::Duration::from_secs(1)).await;
+    assert_eq!(late, out);
+    assert_eq!(model.call_count(), 0);
+    assert!(matches!(
+        out,
+        penelope_app::outcome::TurnOutcome::Failed { .. }
+    ));
+    assert_eq!(
+        penelope_app::mission::load(&s, &sid).await.unwrap().turns,
+        0
+    );
+    assert_eq!(
+        s.turns.claim("r").await.unwrap().unwrap().kind,
+        TurnKind::Message
+    );
+}
