@@ -12,6 +12,15 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.156
+
+**Signer les sommes avec une clé compatible avec Pénélope (#180).**
+
+Le guide précise comment générer une clé Ed25519 avec Minisign 2, vérifier sa
+restauration et amorcer la confiance sur une installation existante. Un test
+protège la commande de génération. La publication nettoie la copie temporaire
+de la clé même si la signature échoue.
+
 ### 1.0.155
 
 **Synchroniser l’index des commandes avec la CLI (#533).**
