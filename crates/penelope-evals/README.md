@@ -212,3 +212,40 @@ faux succès. Le rejeu des 300 décisions dans le moteur prend 38,82 s et
 confirme chaque verdict, y compris les échecs. Les sorties hors vocabulaire échouent. Aucune facturation fournisseur,
 énergie non mesurée. Comparaison distante exclue du périmètre local autorisé.
 Ces résultats ne fondent aucune promesse supplémentaire d’autonomie.
+
+## Contrôles critiques
+
+La suite rapide de chaque PR inclut `cargo test -p penelope-kernel --test recovery_sequences`.
+Sur échec, conserver graine, étape et état du générateur affichés par l’assertion.
+Les trois graines produisent 48 séquences de zéro à sept reprises, avec réemploi
+du nom du worker, heartbeat éventuel et clôture tardive par succès, erreur ou
+annulation. Le runner évincé ne peut plus absorber les messages de la session.
+La clôture légitime doit rester possible et le rejeu dédupliqué. Le test
+`an_orphan_after_recovery_fails_before_inference` vérifie aussi qu’un tour
+orphelin après redémarrage sort de la file sans atteindre le fournisseur.
+Cinq passages chauds le 23 décembre 2026 sur M2, 0,22 à 0,24 s, aucun échec.
+
+Campagne longue facultative depuis la racine après installation des dépendances
+et création de target par Cargo. `python3 scripts/critical-mutations.py > target/mutations.jsonl`
+extrait HEAD dans un répertoire temporaire, compile hors ligne et vérifie chaque
+filtre sur le code intact avant d’injecter une seule modification. Le rapport
+JSONL ne contient que révision, mutation, commandes, durées, effectifs et noms
+de tests en échec. Un survivant donne le code 1. Une erreur de compilation,
+un filtre vide ou un témoin rouge invalide la campagne. Rejouer sur la même
+révision, sans variables de services. Les mutations sont fixes, sans tirage.
+
+| Invariant sur 0f99e65f | Défaut injecté | Référence puis mutation en s | Détection |
+|---|---|---|---|
+| Ledger | Une tentative ancienne clôt la suivante | 14,41 / 2,17 | old_attempt_cannot_complete_a_recovered_dispatch |
+| Reprise | Un bail abandonné passe à done | 2,12 / 2,41 | recover_on_boot_releases_everything |
+| Accord | Une deuxième décision remplace la première | 7,71 / 1,38 | ca_9_1_first_decision_wins |
+| Échéance | Accord accepté à l’instant exact de l’expiration | 1,45 / 1,40 | late_approval_cannot_win_before_the_expiry_sweep |
+
+Les quatre défauts sont détectés par les tests existants, aucun survivant ni
+équivalence à trancher. Les temps incluent la compilation, notamment la première
+par crate. Le test génératif élargit les combinaisons. Le gain marginal ne
+justifie pas de bloquer la CI sur les mutations ou sur les mesures de latence.
+Pour une revue périodique de couverture, lancer `scripts/coverage-check.sh`
+sur la base puis sur la tête, sans option de mise à jour. Comparer les lignes
+manquées par crate et les lignes ajoutées. Une dette antérieure peut rendre
+les deux commandes rouges. La publication et les plafonds restent inchangés.

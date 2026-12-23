@@ -754,3 +754,38 @@ async fn invalid_resume_does_not_call_the_model_or_advance_the_mission() {
         TurnKind::Message
     );
 }
+
+/// Après reprise, un tour orphelin ne doit jamais atteindre le fournisseur.
+#[tokio::test]
+async fn an_orphan_after_recovery_fails_before_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let s = boot(dir.path()).await;
+        s.turns
+            .enqueue(
+                "absente",
+                TurnKind::Message,
+                json!({"text":"suite","origin":{"channel":"cli"}}),
+                None,
+                0,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        s.turns.claim("first").await.unwrap().unwrap();
+    }
+    let s = boot(dir.path()).await;
+    assert_eq!(s.turns.recover_on_boot().await.unwrap(), 1);
+    let turn = s.turns.claim("second").await.unwrap().unwrap();
+    let d = Arc::new(Daemon::from_services(s.clone()));
+    let provider = Arc::new(penelope_llm::mock::MockProvider::new());
+    d.set_provider_override(provider.clone());
+    let outcome =
+        penelope_daemon::runner::process(&d, turn, std::time::Duration::from_secs(5)).await;
+    assert!(
+        matches!(outcome, penelope_agent::TurnOutcome::Failed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(provider.call_count(), 0);
+    assert_eq!(s.turns.pending_count().await.unwrap(), 0);
+}

@@ -62,6 +62,11 @@ embarquent SQLite ne se compilent pas en croisé faute de SDK C. La CI macOS, el
 compile. Quand une signature change, relis-en les appels à la main :
 `grep -rn 'cfg(target_os = "macos")' crates/`. La 0.17.40 a manqué sa release ainsi.
 
+Le test rapide `cargo test -p penelope-kernel --test recovery_sequences` rejoue
+les graines 502, 513 et 516. Pour la campagne manuelle sur le dernier commit,
+lancer `python3 scripts/critical-mutations.py > target/mutations.jsonl` depuis
+la racine, après compilation des dépendances. Voir le [guide des évaluations](crates/penelope-evals/README.md#contrôles-critiques).
+
 ## Gel de la dette
 
 La V1 est sur `main` depuis la bascule (décision
