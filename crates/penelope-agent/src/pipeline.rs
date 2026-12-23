@@ -723,17 +723,17 @@ impl AgentLoop {
                 {
                     return Ok(outcome);
                 }
-                s.effects.dispatching(&id).await?;
+                let dispatched = s.effects.prepare(&id).dispatch().await?;
                 let result = execute
                     .execute_cancellable(&call.name, &call.arguments, &spec.cancel)
                     .await;
                 match &result {
-                    Ok(o) if !o.is_error => s.effects.complete(&id, o.value.clone()).await?,
-                    Ok(o) => s.effects.fail(&id, o.text.clone()).await?,
+                    Ok(o) if !o.is_error => dispatched.complete(o.value.clone()).await?,
+                    Ok(o) => dispatched.fail(o.text.clone()).await?,
                     Err(e) if e.uncertain() => {
-                        if crate::record_uncertain(&s.effects, &s.approvals, &id, &e.to_string())
-                            .await?
-                        {
+                        if dispatched.uncertain(e.to_string()).await? {
+                            crate::decisions::notify_uncertain(&s.effects, &s.approvals, &id)
+                                .await?;
                             return Ok(ToolOutcome {
                                 value: json!({"state":"unknown","effect":id.as_str()}),
                                 is_error: true,
@@ -744,7 +744,7 @@ impl AgentLoop {
                             });
                         }
                     }
-                    Err(e) => s.effects.fail(&id, e.to_string()).await?,
+                    Err(e) => dispatched.fail(e.to_string()).await?,
                 }
                 match result {
                     Ok(o) => o,

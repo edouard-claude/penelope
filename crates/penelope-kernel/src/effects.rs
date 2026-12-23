@@ -187,7 +187,71 @@ pub struct EffectLedger {
     clock: SharedClock,
 }
 
+/// Intention locale à usage unique. Seul le CAS en base arbitre entre runners.
+pub struct Ready<'a> {
+    ledger: &'a EffectLedger,
+    id: &'a EffectId,
+}
+
+/// Une seule clôture locale. SQLite vérifie aussi le rang après une reprise.
+/// Les chemins historiques par identifiant restent réservés aux autres pilotes.
+///
+/// ```compile_fail,E0382
+/// use penelope_kernel::effects::Dispatched;
+/// async fn twice(d: Dispatched<'_>) {
+///     d.fail("x".into()).await.unwrap();
+///     d.fail("y".into()).await.unwrap();
+/// }
+/// ```
+pub struct Dispatched<'a> {
+    ready: Ready<'a>,
+    attempt: i64,
+}
+
+impl<'a> Ready<'a> {
+    pub async fn dispatch(self) -> Result<Dispatched<'a>> {
+        let attempt = self.ledger.begin(self.id).await?;
+        Ok(Dispatched {
+            ready: self,
+            attempt,
+        })
+    }
+}
+
+impl Dispatched<'_> {
+    pub async fn complete(self, value: Value) -> Result<()> {
+        self.ready
+            .ledger
+            .close(
+                self.ready.id,
+                Some(canonical_json(&value)),
+                None,
+                false,
+                Some(self.attempt),
+            )
+            .await
+            .map(drop)
+    }
+    pub async fn fail(self, error: String) -> Result<()> {
+        self.ready
+            .ledger
+            .close(self.ready.id, None, Some(error), false, Some(self.attempt))
+            .await
+            .map(drop)
+    }
+    pub async fn uncertain(self, error: String) -> Result<bool> {
+        self.ready
+            .ledger
+            .close(self.ready.id, None, Some(error), true, Some(self.attempt))
+            .await
+    }
+}
+
 impl EffectLedger {
+    pub fn prepare<'a>(&'a self, id: &'a EffectId) -> Ready<'a> {
+        Ready { ledger: self, id }
+    }
+
     pub fn new(store: Store, clock: SharedClock) -> Self {
         EffectLedger { store, clock }
     }
@@ -300,42 +364,42 @@ impl EffectLedger {
     /// l'effet serait rejoué sans question. Le fsync rend aussi durable l'insertion de
     /// `plan`.
     pub async fn dispatching(&self, id: &EffectId) -> Result<()> {
+        self.begin(id).await.map(drop)
+    }
+
+    async fn begin(&self, id: &EffectId) -> Result<i64> {
         let ts = self.clock.now_rfc3339();
         let id_s = id.0.clone();
         let n = self
             .transition(id, move |tx| {
-                Ok(tx.execute(
+                Ok(tx.query_row(
                     "UPDATE effects SET state='dispatching', attempts = attempts + 1, updated_at=?2
-                     WHERE id=?1 AND state='planned' AND NOT EXISTS (SELECT 1 FROM effects u WHERE u.state='unknown' AND u.idempotent=0 AND u.tool IS effects.tool AND u.request=effects.request)",
-                    params![id_s, ts],
-                )?)
+                     WHERE id=?1 AND state='planned' AND NOT EXISTS (SELECT 1 FROM effects u WHERE u.state='unknown' AND u.idempotent=0 AND u.tool IS effects.tool AND u.request=effects.request)
+                     RETURNING attempts",
+                    params![id_s, ts], |r|r.get(0),
+                ).optional()?)
             })
             .await?;
-        if n == 0 {
-            return Err(KernelError::Conflict(
-                "l'effet n'est plus dans l'état 'planned'".into(),
-            ));
-        }
-        Ok(())
+        n.ok_or_else(|| KernelError::Conflict("l'effet n'est plus dans l'état 'planned'".into()))
     }
 
     /// `→ completed`, durable pour un effet non idempotent (#75) : un résultat perdu
     /// ferait reposer la question d'un effet déjà fait.
     pub async fn complete(&self, id: &EffectId, result: Value) -> Result<()> {
-        self.close(id, Some(canonical_json(&result)), None, false)
+        self.close(id, Some(canonical_json(&result)), None, false, None)
             .await
             .map(|_| ())
     }
 
     pub async fn fail(&self, id: &EffectId, error: impl Into<String>) -> Result<()> {
-        self.close(id, None, Some(error.into()), false)
+        self.close(id, None, Some(error.into()), false, None)
             .await
             .map(|_| ())
     }
 
     /// Une erreur de transport après émission ne prouve pas l'absence d'effet.
     pub async fn uncertain(&self, id: &EffectId, error: impl Into<String>) -> Result<bool> {
-        self.close(id, None, Some(error.into()), true).await
+        self.close(id, None, Some(error.into()), true, None).await
     }
 
     async fn close(
@@ -344,6 +408,7 @@ impl EffectLedger {
         result: Option<String>,
         error: Option<String>,
         ambiguous: bool,
+        attempt: Option<i64>,
     ) -> Result<bool> {
         let key = id.0.clone();
         let now = self.clock.now_rfc3339();
@@ -352,9 +417,10 @@ impl EffectLedger {
                 "UPDATE effects SET state=CASE WHEN ?2 IS NOT NULL THEN 'completed'
                 WHEN ?4 AND idempotent=0 THEN 'unknown' ELSE 'failed' END,
                 result=?2,error=?3,updated_at=?5
-                WHERE id=?1 AND (state='dispatching' OR (state='planned' AND ?2 IS NULL AND NOT ?4))
+                WHERE id=?1 AND (?6 IS NULL OR (state='dispatching' AND attempts=?6))
+                AND (state='dispatching' OR (state='planned' AND ?2 IS NULL AND NOT ?4))
                 RETURNING state",
-                params![key, result, error, ambiguous, now],
+                params![key, result, error, ambiguous, now, attempt],
                 |r| r.get(0),
             )?;
             Ok(state == "unknown")
@@ -524,6 +590,57 @@ mod tests {
         )
         .run("r1")
         .step("open_pr")
+    }
+
+    fn fresh(plan: Planned) -> Option<EffectId> {
+        match plan {
+            Planned::Fresh(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn old_attempt_cannot_complete_a_recovered_dispatch() {
+        let store = Store::open_memory().unwrap();
+        let a = ledger(store.clone());
+        let b = ledger(store);
+        let plan = spec().idempotent(true);
+        let id = fresh(a.plan(plan.clone()).await.unwrap()).expect("effet à émettre");
+        let old = a.prepare(&id).dispatch().await.unwrap();
+        assert!(fresh(b.plan(plan.clone()).await.unwrap()).is_none());
+        b.recover_on_boot().await.unwrap();
+        let fresh = b.prepare(&id).dispatch().await.unwrap();
+        assert!(old.complete(json!(1)).await.is_err());
+        fresh.complete(json!(2)).await.unwrap();
+        assert!(matches!(a.plan(plan).await.unwrap(),Planned::Replayed(v) if v==json!(2)));
+    }
+
+    #[tokio::test]
+    async fn concurrent_dispatch_has_one_owner_and_one_uncertain_result() {
+        let store = Store::open_memory().unwrap();
+        let a = ledger(store.clone());
+        let b = ledger(store);
+        let id = fresh(a.plan(spec()).await.unwrap()).expect("effet à émettre");
+        let (x, y) = tokio::join!(a.prepare(&id).dispatch(), b.prepare(&id).dispatch());
+        assert_ne!(x.is_ok(), y.is_ok());
+        assert!(x.or(y).unwrap().uncertain("timeout".into()).await.unwrap());
+        assert!(matches!(
+            b.plan(spec()).await.unwrap(),
+            Planned::NeedsDecision(_)
+        ));
+        let id = fresh(
+            b.plan(EffectSpec::new(EffectKind::Tool, "read", json!({})).idempotent(true))
+                .await
+                .unwrap(),
+        )
+        .expect("effet à émettre");
+        b.prepare(&id)
+            .dispatch()
+            .await
+            .unwrap()
+            .fail("refus".into())
+            .await
+            .unwrap();
     }
 
     #[test]

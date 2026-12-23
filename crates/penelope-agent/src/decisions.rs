@@ -289,10 +289,19 @@ pub async fn record_uncertain(
     if !effects.uncertain(id, error).await? {
         return Ok(false);
     }
+    notify_uncertain(effects, approvals, id).await?;
+    Ok(true)
+}
+
+pub(crate) async fn notify_uncertain(
+    effects: &penelope_kernel::effects::EffectLedger,
+    approvals: &penelope_hitl::ApprovalStore,
+    id: &penelope_kernel::ids::EffectId,
+) -> anyhow::Result<()> {
     let e = effects
         .get(id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("effet absent"))?;
     request_resolution(approvals, &e).await?;
-    Ok(true)
+    Ok(())
 }

@@ -156,3 +156,47 @@ fn effect_kinds_and_servers_are_derived_from_names() {
     assert_eq!(server_of("mcp__forge__create_pr").as_deref(), Some("forge"));
     assert!(server_of("fs_read").is_none());
 }
+
+#[tokio::test]
+async fn a_lost_tool_result_requests_exactly_one_resolution() {
+    struct Lost;
+    #[async_trait::async_trait]
+    impl ToolExecutor for Lost {
+        async fn execute(
+            &self,
+            _: &str,
+            _: &Value,
+        ) -> Result<ToolOutcome, penelope_tools::ToolError> {
+            Err(penelope_tools::ToolError::Uncertain(
+                "réponse perdue".into(),
+            ))
+        }
+    }
+    let (_dir, s, p) = setup().await;
+    let sid = session(&s).await;
+    let conv = MemoryConversation::new("Tu es Pénélope.", "compile");
+    let agent = AgentLoop::new(s.clone(), p.clone());
+    p.push(Scripted::ToolCalls(
+        String::new(),
+        vec![call("c1", "shell_exec", json!({"command":"cargo build"}))],
+    ));
+    let TurnOutcome::AwaitingApproval { approval_id } = agent
+        .run_conversation(&spec(&sid), &conv, &Lost, &NullSink)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    agent
+        .decide_approval(&approval_id, &Decision::approve_once("cli"))
+        .await
+        .unwrap();
+    p.reply("En attente de vérification.");
+    agent
+        .run_conversation(&spec(&sid), &conv, &Lost, &NullSink)
+        .await
+        .unwrap();
+    let pending = s.approvals.pending(10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, penelope_hitl::ApprovalKind::EffectUnknown);
+}
