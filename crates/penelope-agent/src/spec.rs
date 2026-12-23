@@ -35,8 +35,7 @@ pub struct AgentLoop {
 /// autant sur le même transcript.
 pub const TURN_CALLS: u32 = 24;
 
-/// Début du message d'un tour arrêté par son plafond d'appels : défini avec les issues de
-/// tour, la mission (#364) le reconnaît aussi.
+/// Libellé historique destiné aux adaptateurs texte.
 pub use penelope_app::outcome::CALLS_EXHAUSTED;
 
 impl AgentLoop {

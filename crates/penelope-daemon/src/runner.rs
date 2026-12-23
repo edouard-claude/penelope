@@ -118,13 +118,7 @@ async fn process_turn(daemon: &Arc<Daemon>, turn: Turn, heartbeat: Duration) -> 
     } else {
         run_and_deliver(daemon, turn, heartbeat).await
     };
-    let label = match &outcome {
-        TurnOutcome::Answered { .. } => "answered",
-        TurnOutcome::AwaitingApproval { .. } => "awaiting_approval",
-        TurnOutcome::Failed { .. } => "failed",
-        TurnOutcome::Cancelled => "cancelled",
-        _ => "other",
-    };
+    let label = outcome.metric_label();
     penelope_observe::metrics::counter_inc("penelope_turns_total", &[("outcome", label)], 1.0);
     penelope_observe::metrics::histogram_observe(
         "penelope_turn_duration_ms",
@@ -362,34 +356,36 @@ mod tests {
         }
     }
 
+    fn message_origin(id: i64) -> Origin {
+        Origin::Telegram {
+            chat_id: 10,
+            topic_id: None,
+            message_id: Some(id),
+        }
+    }
+
+    async fn intake_daemon() -> (tempfile::TempDir, Arc<Daemon>) {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(TestClock::default());
+        let services = penelope_app::services::Services::for_tests(dir.path().into(), clock)
+            .await
+            .unwrap();
+        let daemon = Arc::new(Daemon::from_services(Arc::new(services)));
+        (dir, daemon)
+    }
+
     #[tokio::test]
     async fn six_pending_telegram_messages_show_a_card_without_calling_the_model() {
-        let dir = tempfile::tempdir().unwrap();
-        let services = Arc::new(
-            penelope_app::services::Services::for_tests(
-                dir.path().to_path_buf(),
-                Arc::new(TestClock::default()),
-            )
-            .await
-            .unwrap(),
-        );
-        let daemon = Arc::new(Daemon::from_services(services.clone()));
+        let (_dir, daemon) = intake_daemon().await;
+        let services = daemon.services.clone();
         let provider = Arc::new(MockProvider::new());
         daemon.set_provider_override(provider.clone());
         let channel = Arc::new(BurstChannel(std::sync::Mutex::new(Vec::new())));
         *daemon.slots.delivery.write().unwrap() = Some(channel.clone());
-        let origin = Origin::Telegram {
-            chat_id: 10,
-            topic_id: None,
-            message_id: Some(1),
-        };
+        let origin = message_origin(1);
         let sid = daemon.chat_session_for(&origin).await.unwrap();
         for i in 0..6 {
-            let origin = Origin::Telegram {
-                chat_id: 10,
-                topic_id: None,
-                message_id: Some(i + 1),
-            };
+            let origin = message_origin(i + 1);
             daemon
                 .enqueue_message(
                     &sid,
@@ -422,22 +418,10 @@ mod tests {
 
     #[tokio::test]
     async fn messages_arriving_during_tools_hit_the_burst_limit_before_another_model_call() {
-        let dir = tempfile::tempdir().unwrap();
-        let services = Arc::new(
-            penelope_app::services::Services::for_tests(
-                dir.path().to_path_buf(),
-                Arc::new(TestClock::default()),
-            )
-            .await
-            .unwrap(),
-        );
-        let daemon = Arc::new(Daemon::from_services(services.clone()));
+        let (_dir, daemon) = intake_daemon().await;
+        let services = daemon.services.clone();
         let channel = Arc::new(BurstChannel(std::sync::Mutex::new(Vec::new())));
-        let origin = Origin::Telegram {
-            chat_id: 10,
-            topic_id: None,
-            message_id: Some(1),
-        };
+        let origin = message_origin(1);
         let sid = daemon.chat_session_for(&origin).await.unwrap();
         daemon
             .enqueue_message(&sid, "début", &origin, None)
@@ -470,11 +454,7 @@ mod tests {
         .await
         .unwrap();
         for i in 2..=5 {
-            let origin = Origin::Telegram {
-                chat_id: 10,
-                topic_id: None,
-                message_id: Some(i),
-            };
+            let origin = message_origin(i);
             daemon
                 .enqueue_message(&sid, &format!("suite {i}"), &origin, None)
                 .await
@@ -499,40 +479,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_merged_reply_targets_the_last_telegram_message() {
-        let dir = tempfile::tempdir().unwrap();
-        let services = Arc::new(
-            penelope_app::services::Services::for_tests(
-                dir.path().to_path_buf(),
-                Arc::new(TestClock::default()),
-            )
-            .await
-            .unwrap(),
-        );
-        let daemon = Arc::new(Daemon::from_services(services.clone()));
+        let (_dir, daemon) = intake_daemon().await;
+        let services = daemon.services.clone();
         let provider = Arc::new(MockProvider::new());
         provider.reply(r#"{"complexity":"low"}"#);
         provider.reply("réponse unique");
         daemon.set_provider_override(provider);
         let channel = Arc::new(DeliveryChannel(std::sync::Mutex::new(None)));
         *daemon.slots.delivery.write().unwrap() = Some(channel.clone());
-        let first = Origin::Telegram {
-            chat_id: 10,
-            topic_id: None,
-            message_id: Some(1),
-        };
+        let first = message_origin(1);
         let sid = daemon.chat_session_for(&first).await.unwrap();
         for i in 1..=3 {
             daemon
-                .enqueue_message(
-                    &sid,
-                    &format!("message {i}"),
-                    &Origin::Telegram {
-                        chat_id: 10,
-                        topic_id: None,
-                        message_id: Some(i),
-                    },
-                    None,
-                )
+                .enqueue_message(&sid, &format!("message {i}"), &message_origin(i), None)
                 .await
                 .unwrap();
         }
@@ -542,14 +501,7 @@ mod tests {
             process(&daemon, turn, Duration::from_secs(60)).await,
             TurnOutcome::Answered { .. }
         ));
-        assert_eq!(
-            *channel.0.lock().unwrap(),
-            Some(Origin::Telegram {
-                chat_id: 10,
-                topic_id: None,
-                message_id: Some(3)
-            })
-        );
+        assert_eq!(*channel.0.lock().unwrap(), Some(message_origin(3)));
     }
 
     #[tokio::test]

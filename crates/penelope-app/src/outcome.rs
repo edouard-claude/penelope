@@ -4,9 +4,7 @@ use penelope_kernel::risk::RiskClass;
 use serde_json::Value;
 use std::sync::Mutex;
 
-/// Début du message d'un tour arrêté par son plafond d'appels (pas une erreur) : Telegram
-/// le reconnaît pour proposer « Continuer » plutôt que « Réessayer » (issue #139), une
-/// mission (#364) pour relancer d'elle-même.
+/// Libellé historique conservé pour les canaux texte.
 pub const CALLS_EXHAUSTED: &str = "le tour n'a pas convergé";
 
 /// Issue d'un tour.
@@ -38,9 +36,34 @@ pub enum TurnOutcome {
         spent_usd: f64,
         limit_usd: f64,
     },
+    /// Le plafond est atteint. Le texte ne sert qu’au rendu historique.
+    CallLimit {
+        error: String,
+    },
     Failed {
         error: String,
     },
+}
+
+impl TurnOutcome {
+    /// Étiquettes stables des séries historiques.
+    pub fn metric_label(&self) -> &'static str {
+        match self {
+            Self::Answered { .. } => "answered",
+            Self::AwaitingApproval { .. } => "awaiting_approval",
+            Self::CallLimit { .. } | Self::Failed { .. } => "failed",
+            Self::Cancelled => "cancelled",
+            _ => "other",
+        }
+    }
+
+    pub fn call_limit(max: u32) -> Self {
+        Self::CallLimit {
+            error: format!(
+                "{CALLS_EXHAUSTED} en {max} appels au modèle (reprises après approbation comprises)"
+            ),
+        }
+    }
 }
 
 /// Ce que le tour montre pendant qu'il se déroule.
@@ -108,4 +131,14 @@ impl TurnSink for RecordingSink {
             .unwrap_or_else(|p| p.into_inner())
             .push(event);
     }
+}
+
+#[test]
+fn budget_keeps_the_historical_metric_label() {
+    let limit = TurnOutcome::BudgetExceeded {
+        scope: "session".into(),
+        spent_usd: 1.,
+        limit_usd: 1.,
+    };
+    assert_eq!(limit.metric_label(), "other");
 }

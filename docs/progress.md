@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.143
+
+**Séparer le plafond d’appels des échecs et refuser les verdicts contradictoires (#506).**
+
+La boucle et les workflows distinguent le plafond par type. Un verdict unique, historique ou JSON strict, peut déclencher une vérification. Sans contrôle indépendant le résultat reste annoncé.
+
 ### 1.0.142
 
 **Éprouver les reprises sous SIGKILL (#505).**

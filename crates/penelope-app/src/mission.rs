@@ -23,7 +23,7 @@
 //! Le prochain tour et le compteur sont ensuite publiés ensemble.
 
 use crate::bus::Origin;
-use crate::outcome::{CALLS_EXHAUSTED, TurnOutcome};
+use crate::outcome::TurnOutcome;
 use crate::services::Services;
 use serde::{Deserialize, Serialize};
 
@@ -525,17 +525,15 @@ pub enum Next {
     Finish(State, String),
 }
 
-/// Le protocole historique termine le compte rendu par une phrase de verdict.
-/// Une citation dans le texte ou une négation ne vaut pas une décision.
-fn verdict(text: &str, marker: &str) -> bool {
-    let line = text.trim_end().trim_end_matches(['.', '!', ' ']);
-    line.strip_suffix(marker).is_some_and(|prefix| {
-        prefix.is_empty() || prefix.ends_with('\n') || prefix.trim_end().ends_with(['.', '!', '?'])
-    })
+mod signal;
+use signal::Signal;
+
+#[cfg(test)]
+async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Next {
+    decide_with(s, m, outcome, Signal::read(outcome)).await
 }
 
-/// Ce qu'il faut faire d'une issue de tour, la vérification lancée si besoin.
-pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Next {
+async fn decide_with(s: &Services, m: &mut Mission, outcome: &TurnOutcome, signal: Signal) -> Next {
     if m.state != State::Running {
         return Next::Ignore;
     }
@@ -568,10 +566,10 @@ pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Nex
         None
     };
     match outcome {
-        TurnOutcome::Answered { text, .. } if verdict(text, BLOCKED) => {
+        TurnOutcome::Answered { .. } if signal == Signal::Blocked => {
             return Next::Finish(State::Blocked, format!("🧱 Mission bloquée : {}", m.goal));
         }
-        TurnOutcome::Answered { text, .. } if verdict(text, DONE) => {
+        TurnOutcome::Answered { .. } if signal == Signal::Done => {
             m.idle = 0;
             m.failures = 0;
             let Some(check) = m.check.clone().filter(|c| !c.trim().is_empty()) else {
@@ -628,7 +626,7 @@ pub async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Nex
         return Next::Continue(brief(m, Some("test recalé, corrige le cas qui casse")));
     }
     let why = match outcome {
-        TurnOutcome::Failed { error } if error.starts_with(CALLS_EXHAUSTED) => {
+        TurnOutcome::CallLimit { .. } => {
             m.failures = 0;
             "plafond d'appels du tour atteint"
         }
@@ -889,8 +887,7 @@ use continuation::after_turn;
 
 /// Le plafond d'appels d'un tour de mission arrêté ne se livre pas : la mission relance.
 pub async fn absorbs(s: &Services, session_id: &str, outcome: &TurnOutcome) -> bool {
-    matches!(outcome, TurnOutcome::Failed { error } if error.starts_with(CALLS_EXHAUSTED))
-        && is_running(s, session_id).await
+    matches!(outcome, TurnOutcome::CallLimit { .. }) && is_running(s, session_id).await
 }
 
 /// Le relais du dépôt (#424) suit la consigne : relu, il survit à la compaction.

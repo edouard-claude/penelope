@@ -488,7 +488,7 @@ async fn the_call_cap_spans_resumptions_and_suggests_delegating() {
         .await
         .unwrap()
     {
-        TurnOutcome::Failed { error } => {
+        TurnOutcome::CallLimit { error } => {
             assert!(
                 error.contains("reprises après approbation comprises"),
                 "{error}"

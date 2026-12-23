@@ -276,7 +276,9 @@ pub async fn trigger_outcome(
             Some("boucle d'outils arrêtée (réponse envoyée)".to_string()),
             false,
         ),
-        TurnOutcome::Failed { error } => (Some(format!("erreur du modèle : {error}")), true),
+        TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
+            (Some(format!("erreur du modèle : {error}")), true)
+        }
         TurnOutcome::BudgetExceeded { scope, .. } => {
             (Some(format!("budget {scope} atteint")), true)
         }

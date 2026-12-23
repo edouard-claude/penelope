@@ -154,10 +154,12 @@ impl ChannelDelivery for TelegramGateway {
                     answer: false,
                     choices: Vec::new(),
                 }),
-                TurnOutcome::Failed { error } => Some(Held::Failure {
-                    error: error.clone(),
-                    reply_to: message_id,
-                }),
+                TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
+                    Some(Held::Failure {
+                        error: error.clone(),
+                        reply_to: message_id,
+                    })
+                }
             };
             if let Some(item) = item
                 && let Err(e) = self.hold(session_id, chat_id, topic_id, item).await
@@ -221,7 +223,7 @@ impl ChannelDelivery for TelegramGateway {
                         }
                     }
                 }
-                TurnOutcome::Failed { error } => {
+                TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
                     let cost = s.budget.turn_totals(turn_id).await.ok().map(|(_, c)| c);
                     self.send_failure(chat_id, topic_id, message_id, session_id, error, cost)
                         .await?;

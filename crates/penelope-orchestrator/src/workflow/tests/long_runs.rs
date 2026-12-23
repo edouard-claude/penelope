@@ -234,3 +234,33 @@ async fn a_sub_agent_over_its_call_cap_gets_a_recovery_turn() {
         "{texts:?}"
     );
 }
+
+#[tokio::test]
+async fn sub_agent_exhaustion_is_reported_after_the_last_turn() {
+    let e = env().await;
+    let sid =
+        e.d.services
+            .sessions
+            .create(penelope_kernel::session::SessionKind::Chat, None)
+            .await
+            .unwrap()
+            .id;
+    e.p.push(note("s1"));
+    let error = run_sub_agent(
+        &e.d,
+        SubAgentTask {
+            session_id: sid.as_str(),
+            run_id: None,
+            kind: "general",
+            prompt: "relis",
+            model_id: "mock:model",
+            tools: &[],
+            workspaces: vec![],
+            limits: Some(crate::workflow::CallLimits { calls: 1, turns: 0 }),
+        },
+        &CancelToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("1 appels"), "{error}");
+}

@@ -154,7 +154,7 @@ pub(super) async fn agent_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
             // Plafond atteint sans `step_done()` : un tour de reprise fait le point et
             // conclut ou continue, avant l'échec (#337). Le 07/10, une spécification a
             // passé ses 24 appels à lire le dépôt, et l'étape a échoué d'emblée.
-            TurnOutcome::Failed { error } if error.starts_with(penelope_agent::CALLS_EXHAUSTED) => {
+            TurnOutcome::CallLimit { .. } => {
                 turns += 1;
                 if turns > limits.turns {
                     return Ok(done(
@@ -511,9 +511,7 @@ pub async fn run_sub_agent(
             .map_err(|e| e.to_string())?;
         // Au plafond, un tour de reprise sur le même échange, comme une étape `agent`.
         match (&outcome, &limits) {
-            (TurnOutcome::Failed { error }, Some(l))
-                if error.starts_with(penelope_agent::CALLS_EXHAUSTED) && turn < l.turns =>
-            {
+            (TurnOutcome::CallLimit { .. }, Some(l)) if turn < l.turns => {
                 turn += 1;
                 close_pending(&conv).await.map_err(|e| e.to_string())?;
                 conv.record(&ChatMessage::user(recovery_prompt(l, turn)), false)
@@ -539,7 +537,7 @@ pub async fn run_sub_agent(
         TurnOutcome::AwaitingApproval { .. } => {
             Err("le sous-agent a demandé un outil soumis à approbation".into())
         }
-        TurnOutcome::Failed { error } => Err(error),
+        TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => Err(error),
         TurnOutcome::LoopAborted { report, .. } => Err(report),
         TurnOutcome::BudgetExceeded { scope, .. } => Err(format!("budget {scope} atteint")),
         TurnOutcome::Cancelled => Err("sous-agent interrompu".into()),

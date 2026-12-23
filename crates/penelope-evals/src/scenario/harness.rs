@@ -375,7 +375,9 @@ fn outcome_json(o: &TurnOutcome) -> Value {
         TurnOutcome::BudgetExceeded { scope, .. } => {
             json!({"outcome": "budget_exceeded", "scope": scope})
         }
-        TurnOutcome::Failed { error } => json!({"outcome": "failed", "error": error}),
+        TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
+            json!({"outcome": "failed", "error": error})
+        }
     }
 }
 
