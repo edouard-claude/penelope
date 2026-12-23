@@ -2810,6 +2810,11 @@ mémoire de fond sont normalement figés pendant un épisode. L’oubli, le remp
 et le changement de jour UTC renouvellent cet instantané. Le reste des nouveautés
 apparaît à l’épisode suivant.
 
+L’oubli logique retire le souvenir du rappel automatique, y compris après
+réindexation. L’index garde la trace de l’UID retiré. Les conversations sources,
+les exports et les copies de sauvegarde ont leur propre cycle de vie. Une réponse
+qui répète une valeur ne prouve donc pas à elle seule que le rappel l’a réinjectée.
+
 Chaque nuit (03:30, `memory.dreaming_cron`), la consolidation trie les candidats par une
 **grille explicite**, sans rien te demander de valider. Un contenu non fiable n'atteint
 jamais le modèle, un écart doit se répéter sur plusieurs jours. Pour chaque fait,

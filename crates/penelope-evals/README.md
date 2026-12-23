@@ -102,3 +102,52 @@ de 4 210 672 à 4 260 112 octets. La RSS à 0/60/120/180/240/300 s vaut
 18 112/47 328/44 480/45 328/52 864/54 032 Kio. Cette hausse justifie un essai
 plus long avant toute conclusion sur une fuite. Le rythme fermé ne mesure
 pas la saturation en arrivées continues.
+
+## Mémoire et réponse finale
+
+```sh
+cargo test -p penelope-evals --test memory_answer -- --nocapture > /tmp/answers.log
+cd crates/penelope-evals/bench/answers
+python3 -m unittest
+python3 trials.py < /tmp/answers.log
+# Optionnel, après installation de qwen2:0.5b et démarrage dans un autre terminal
+# OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:17423 ollama serve
+python3 trials.py --local --split calibration < /tmp/answers.log
+python3 trials.py --local < /tmp/answers.log
+```
+
+Le corpus synthétique sépare une question de calibration et neuf questions
+d’évaluation. Chaque fait vient d’une session distincte. Le banc corrige deux
+fois la même ligne, oublie un UID, redémarre, réindexe, appelle le rappel T4
+et vérifie le prompt après compaction d’urgence à 512 tokens. Le journal témoin
+est exclu du rappel automatique. Les projets homonymes sont tous deux autorisés.
+Zéro UID oublié ou issu du journal parmi les cinq premiers et les injections
+sur les 30 requêtes. La voie lexicale simule l’indisponibilité des embeddings.
+L’hybride utilise un dictionnaire vectoriel synthétique avec le synonyme
+vélo/bicyclette. Il teste le routage et le classement, sans valider un encodeur.
+
+Le lecteur reçoit uniquement la question et les lignes effectivement injectées,
+étiquetées pour contrôler la citation. La réponse doit égaler la valeur attendue
+et citer la bonne ligne. Une abstention exige deux champs explicitement nuls.
+Le rapport imprime par graine, mode et famille les hits à 5, questions résolubles,
+injections pertinentes, injections totales, citations justes, abstentions justes,
+réussites, questions, secondes et tokens. Le lecteur déterministe choisit la ligne
+au meilleur recouvrement lexical et s’abstient en cas d’égalité.
+
+Résultats du 23 décembre 2026, M2, Ollama Qwen2 0.5B Q4_0 `6f48b936a09f`,
+température 0,2, graines 0/1/2, 80 tokens de sortie maximum. L’essai initial
+en JSON libre échouait dès la calibration (copie du libellé). Après un premier
+passage exploratoire, ajout d’un schéma et de deux exemples génériques.
+Le jeu doit être renouvelé pour une estimation à l’aveugle.
+
+| Voie | Recall@5 | Précision injection | Lecteur déterministe | Citations modèle /6 | Abstentions modèle /3 | Réussites modèle /9 |
+|---|---|---|---|---|---|---|
+| Lexicale | 5/6 | 5/7 | 8/9 | 5,5,5 | 0,0,0 | 4,4,4 |
+| Hybride témoin | 6/6 | 6/11 | 9/9 | 4,4,5 | 0,0,0 | 3,3,4 |
+| Désactivée | 0/6 | sans objet | 3/9 | 0,0,0 | 0,0,0 | 0,0,0 |
+
+Les 81 appels locaux prennent environ 19 s, sans frais fournisseur. Le modèle
+échoue notamment sur la correction de l’étage malgré la bonne source et sur
+l’abstention après oubli. Ces questions restent dans le corpus. Le test mesure
+une lecture structurée de preuves, pas la conversation complète ou la qualité
+du résumé de niveau 3. Le témoin lexical sur six mois reste indépendant.

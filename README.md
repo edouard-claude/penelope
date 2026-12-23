@@ -96,7 +96,7 @@ cargo test --workspace
 ```
 
 Le premier test simule six mois de corrections et d’oublis sur 150 recherches lexicales par projet.
-Il mesure ce que l’index retrouve. Pour juger les réponses, teste aussi le modèle que tu comptes utiliser.
+Il mesure ce que l’index retrouve. Le [banc de réponse](crates/penelope-evals/README.md#mémoire-et-réponse-finale) mesure séparément injection, citation et abstention. Retrouver la source ne garantit pas une réponse fidèle.
 
 Sur Unix, la [suite de reprise](crates/penelope-evals/README.md) interrompt un processus par `SIGKILL` et vérifie son état après deux redémarrages.
 

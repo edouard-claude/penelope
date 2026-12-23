@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.152
+
+**Évaluer la mémoire jusqu’à la réponse sourcée (#514).**
+
+Le banc vérifie la correction, le redémarrage, la réindexation et la compaction avant de distinguer les documents retrouvés, les lignes injectées et les réponses du lecteur. Les essais locaux Qwen2 0.5B montrent des erreurs malgré une source correcte.
+
 ### 1.0.151
 
 **Mesurer les coûts du moteur sur disque (#513).**

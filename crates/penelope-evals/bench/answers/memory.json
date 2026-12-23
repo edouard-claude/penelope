@@ -1,0 +1,25 @@
+{
+  "facts": [
+    ["A","train","Train départ = Nantes"],
+    ["B","bicycle","Bicyclette couleur = indigo"],
+    ["C","bureau","Bureau étage = quatre","Bureau étage = six","Bureau étage = trois"],
+    ["D","atlas","Atlas Lyon responsable = Nora"],
+    ["E","atlas","Atlas Lille responsable = Paul"],
+    ["F","cours","Cours lundi horaire = midi"],
+    ["G","cours","Cours jeudi horaire = matin"],
+    ["H","portail","Portail matériau = bois"],
+    ["I","facture","Facture devise = CHF"]
+  ],
+  "questions": [
+    ["calibration","direct","Train départ","A","Nantes"],
+    ["test","paraphrase","Teinte du vélo","B","indigo"],
+    ["test","correction","Bureau étage","C","trois"],
+    ["test","homonyme","Atlas Lyon responsable","D","Nora"],
+    ["test","homonyme","Atlas Lille responsable","E","Paul"],
+    ["test","temps","Cours horaire",null,null],
+    ["test","temps","Cours jeudi horaire","G","matin"],
+    ["test","oubli","Portail matériau",null,null],
+    ["test","absence","Montagne altitude",null,null],
+    ["test","sessions","Facture devise","I","CHF"]
+  ]
+}
