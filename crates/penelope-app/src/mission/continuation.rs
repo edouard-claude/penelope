@@ -69,25 +69,60 @@ pub async fn close(
 /// Seule la vérification externe exige une réservation avant la décision.
 /// Les décisions sans effet peuvent concourir, un seul commit consomme le reçu.
 pub async fn drive(s: &Services, ports: &dyn MissionPorts, sid: &str) -> anyhow::Result<()> {
-    attempt(s, ports, sid, false).await
+    run(s, ports, sid, false).await
 }
 
-/// Le runner et la reprise épuisent un seul nouvel essai. Une vérification
-/// réservée ne bénéficie jamais de cet essai, son résultat peut être perdu.
+/// Un seul nouvel essai. Après vérification, seule la mise en attente
+/// peut être retentée, par le détenteur de la réservation exacte.
 pub async fn settle(s: &Services, ports: &dyn MissionPorts, sid: &str) -> anyhow::Result<()> {
-    if let Err(error) = drive(s, ports, sid).await {
-        tracing::warn!(%error,session=sid,"échec de la suite de mission");
-        attempt(s, ports, sid, true).await?;
-    }
-    Ok(())
+    run(s, ports, sid, true).await
 }
 
-async fn attempt(
+async fn run(s: &Services, ports: &dyn MissionPorts, sid: &str, retry: bool) -> anyhow::Result<()> {
+    let mut first = true;
+    loop {
+        let work = match reserve(s, sid).await {
+            Ok(Some(work)) => work,
+            Ok(None) => return Ok(()),
+            Err(error) if first && retry => {
+                tracing::warn!(%error,session=sid,"réservation de la suite impossible");
+                first = false;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let (m, r, raw, signal) = work;
+        if first && !r.checking {
+            let result = apply(s, ports, m, &r.outcome, r.source, raw, signal).await;
+            if retry && let Err(error) = &result {
+                tracing::warn!(%error,session=sid,"échec de la suite de mission");
+                first = false;
+                continue;
+            }
+            return result;
+        }
+        let Err(error) = apply(s, ports, m, &r.outcome, r.source, raw.clone(), signal).await else {
+            return Ok(());
+        };
+        if retry && first {
+            tracing::warn!(%error,session=sid,"résultat de vérification non publié");
+            if let Err(pause) =
+                pause_failed(s, ports, sid, r.generation.clone(), r.turns, raw.clone()).await
+            {
+                tracing::warn!(%pause,session=sid,"nouvel essai de mise en attente");
+                return pause_failed(s, ports, sid, r.generation, r.turns, raw).await;
+            }
+            return Ok(());
+        }
+        pause_failed(s, ports, sid, r.generation, r.turns, raw).await?;
+        return Err(error);
+    }
+}
+
+async fn reserve(
     s: &Services,
-    ports: &dyn MissionPorts,
     sid: &str,
-    last: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<(Mission, Receipt, String, Signal)>> {
     let session = sid.to_owned();
     let work = s
         .store
@@ -115,19 +150,7 @@ async fn attempt(
             Ok(Some((m, r, raw, signal)))
         })
         .await?;
-    if let Some((m, r, raw, signal)) = work {
-        if !last && !r.checking {
-            return apply(s, ports, m, &r.outcome, r.source, raw, signal).await;
-        }
-        let Err(error) = apply(s, ports, m, &r.outcome, r.source, raw.clone(), signal).await else {
-            return Ok(());
-        };
-        // Une écriture refusée ne doit pas laisser la session réservée.
-        // Ne jamais rejouer une vérification, même après perte du verdict.
-        pause_failed(s, ports, sid, r.generation, r.turns, raw).await?;
-        return Err(error);
-    }
-    Ok(())
+    Ok(work)
 }
 
 pub(super) async fn pause_failed(

@@ -1084,6 +1084,94 @@ async fn recovery_stop_after_failed_enqueue() {
 }
 
 #[tokio::test]
+async fn recovery_double_write_failure_during_check() {
+    let (_d, s) = services().await;
+    closed(&s, answered("Fini. MISSION TERMINÉE"), Some("true")).await;
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE DELETE ON kv BEGIN SELECT RAISE(ABORT,'x'); END;
+         CREATE TRIGGER k BEFORE UPDATE OF k ON kv BEGIN SELECT RAISE(ABORT,'y'); END;",
+    )
+    .await;
+    let ports = Ports::default();
+    let r = continuation::settle(&s, &ports, "s1").await;
+    sql(&s, "DROP TRIGGER r; DROP TRIGGER k").await;
+    assert!(r.is_err(), "la suite perdue est rendue comme un succès");
+    assert!(ports.notified.lock().unwrap().is_empty());
+    let raw = s.kv_get("turn.followup.s1").await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()["checking"],
+        true
+    );
+    // Une autre invocation n'a pas la preuve que la vérification est terminée.
+    continuation::settle(&s, &ports, "s1").await.unwrap();
+    assert_eq!(s.kv_get("turn.followup.s1").await.unwrap(), Some(raw));
+    stop(&s, "s1").await.unwrap();
+    assert!(owner_can_talk(&s, "after-stop").await);
+}
+
+#[tokio::test]
+async fn recovery_retries_only_the_pause_of_its_own_failed_check() {
+    check_pause_attempts(1).await;
+    check_pause_attempts(2).await;
+}
+
+async fn check_pause_attempts(expected: usize) {
+    use penelope_store::rusqlite::functions::FunctionFlags;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (dir, s) = services().await;
+    let marker = dir.path().join("checked");
+    let check = format!("echo x >> '{}'", marker.display());
+    closed(&s, answered("Fini. MISSION TERMINÉE"), Some(&check)).await;
+    let writes = Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    s.store
+        .write(move |tx| {
+            tx.create_scalar_function("refuse_pause", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+                Ok(count.fetch_add(1, Ordering::SeqCst) + 1 < expected)
+            })?;
+            tx.execute_batch(
+                "CREATE TRIGGER r BEFORE DELETE ON kv BEGIN SELECT RAISE(ABORT,'x'); END;
+                 CREATE TRIGGER k BEFORE UPDATE OF k ON kv WHEN refuse_pause()
+                 BEGIN SELECT RAISE(ABORT,'y'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let ports = Ports::default();
+    continuation::settle(&s, &ports, "s1").await.unwrap();
+    sql(&s, "DROP TRIGGER r; DROP TRIGGER k").await;
+    assert_eq!(writes.load(Ordering::SeqCst), expected);
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "x\n");
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    assert_eq!(ports.notified.lock().unwrap().len(), 1);
+    assert!(ports.queued.lock().unwrap().is_empty());
+    assert!(owner_can_talk(&s, "after").await);
+}
+
+#[tokio::test]
+async fn recovery_failed_reservation_never_runs_the_check() {
+    let (dir, s) = services().await;
+    let marker = dir.path().join("started");
+    let check = format!("touch '{}'", marker.display());
+    closed(&s, answered("Fini. MISSION TERMINÉE"), Some(&check)).await;
+    let raw = s.kv_get("turn.followup.s1").await.unwrap();
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE INSERT ON kv BEGIN SELECT RAISE(ABORT,'refus'); END;",
+    )
+    .await;
+    assert!(
+        continuation::settle(&s, &Ports::default(), "s1")
+            .await
+            .is_err()
+    );
+    assert_eq!(s.kv_get("turn.followup.s1").await.unwrap(), raw);
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
 async fn recovery_lost_check_result() {
     let (_d, s) = services().await;
     closed(&s, answered("Fini. MISSION TERMINÉE"), Some("true")).await;
