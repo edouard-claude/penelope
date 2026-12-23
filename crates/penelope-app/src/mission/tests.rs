@@ -942,3 +942,227 @@ async fn only_an_unambiguous_verdict_can_certify() {
         Next::Finish(State::Done, _)
     ));
 }
+async fn sql(s: &Services, q: &'static str) {
+    s.store
+        .write(move |tx| {
+            tx.execute_batch(q)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn closed(s: &Services, out: TurnOutcome, check: Option<&str>) {
+    let m = started(s, check).await;
+    turning(s).await;
+    s.turns.recover_on_boot().await.unwrap();
+    let t = s.turns.claim("runner").await.unwrap().unwrap();
+    continuation::close(s, &t, &out, Some(m.generation))
+        .await
+        .unwrap();
+}
+
+async fn owner_can_talk(s: &Services, k: &str) -> bool {
+    s.turns
+        .enqueue(
+            "s1",
+            penelope_kernel::turn::TurnKind::Message,
+            serde_json::json!({"text":"bonjour"}),
+            Some(k.into()),
+            0,
+        )
+        .await
+        .unwrap();
+    s.turns.claim("apres").await.unwrap().is_some()
+}
+
+/// Témoin : sans panne, la session reste servie.
+
+#[tokio::test]
+async fn recovery_stale_failure_cannot_park_a_replacement_or_steal_its_receipt() {
+    let (_dir, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    let m = load(&s, "s1").await.unwrap();
+    let raw = s.kv_get("turn.followup.s1").await.unwrap().unwrap();
+    let ports = Ports::default();
+    continuation::pause_failed(&s, &ports, "s1", "older".into(), m.turns, raw.clone())
+        .await
+        .unwrap();
+    continuation::pause_failed(&s, &ports, "s1", m.generation, m.turns, "different".into())
+        .await
+        .unwrap();
+    assert!(ports.notified.lock().unwrap().is_empty());
+    assert_eq!(
+        s.kv_get("turn.followup.s1").await.unwrap(),
+        Some(raw.clone())
+    );
+    let mut reserved: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    reserved["checking"] = true.into();
+    s.kv_set("turn.followup.s1", &reserved.to_string())
+        .await
+        .unwrap();
+    continuation::drive(&s, &ports, "s1").await.unwrap();
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    assert!(ports.queued.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn recovery_isolates_a_broken_pair_without_touching_another_session() {
+    let (_dir, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    s.kv_set("mission.bad", "{").await.unwrap();
+    s.kv_set("turn.followup.bad", "lost").await.unwrap();
+    let ports = Ports::default();
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(ports.queued.lock().unwrap().len(), 1);
+    assert!(s.kv_get("turn.followup.bad").await.unwrap().is_none());
+    let count: i64 = s
+        .store
+        .write(|tx| {
+            Ok(tx.query_row(
+                "SELECT count(*) FROM kv WHERE k GLOB 'quarantine.*.bad'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn recovery_propagates_failed_isolation_but_accepts_a_durable_pause() {
+    let (_dir, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'x'); END;
+            CREATE TRIGGER k BEFORE UPDATE OF k ON kv BEGIN SELECT RAISE(ABORT,'y'); END;",
+    )
+    .await;
+    let ports = Ports::default();
+    assert!(continuation::recover(&s, &ports).await.is_err());
+    assert!(ports.notified.lock().unwrap().is_empty());
+    sql(&s, "DROP TRIGGER k").await;
+    continuation::recover(&s, &ports).await.unwrap();
+    assert_eq!(ports.notified.lock().unwrap().len(), 1);
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    assert!(s.kv_get("turn.followup.s1").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn recovery_releases_session() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    continuation::drive(&s, &Ports::default(), "s1")
+        .await
+        .unwrap();
+    assert!(owner_can_talk(&s, "t").await);
+}
+
+#[tokio::test]
+async fn recovery_stop_after_failed_enqueue() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'x'); END;",
+    )
+    .await;
+    assert!(
+        continuation::drive(&s, &Ports::default(), "s1")
+            .await
+            .is_err()
+    );
+    sql(&s, "DROP TRIGGER r").await;
+    stop(&s, "s1").await.unwrap();
+    assert!(
+        owner_can_talk(&s, "t").await,
+        "session gelée après mission stop"
+    );
+}
+
+#[tokio::test]
+async fn recovery_lost_check_result() {
+    let (_d, s) = services().await;
+    closed(&s, answered("Fini. MISSION TERMINÉE"), Some("true")).await;
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE DELETE ON kv BEGIN SELECT RAISE(ABORT,'x'); END;",
+    )
+    .await;
+    let ports = Ports::default();
+    assert!(continuation::drive(&s, &ports, "s1").await.is_err());
+    sql(&s, "DROP TRIGGER r").await;
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    assert_eq!(ports.notified.lock().unwrap().len(), 1);
+    continuation::drive(&s, &ports, "s1").await.unwrap();
+    assert!(
+        owner_can_talk(&s, "t").await,
+        "session gelée même après un second drive"
+    );
+}
+
+#[tokio::test]
+async fn recovery_isolates_unreadable_mission() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    s.kv_set("mission.vieille", "{\"abime\":").await.unwrap();
+    continuation::recover(&s, &Ports::default()).await.unwrap();
+    assert!(s.kv_get("turn.followup.s1").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn recovery_isolates_future_receipt() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    let raw = s.kv_get("turn.followup.s1").await.unwrap().unwrap();
+    s.kv_set(
+        "turn.followup.s1",
+        &raw.replace("\"CallLimit\"", "\"FutureOutcome\""),
+    )
+    .await
+    .unwrap();
+    continuation::recover(&s, &Ports::default()).await.unwrap();
+    assert!(s.kv_get("turn.followup.s1").await.unwrap().is_none());
+
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    let kept: String = s
+        .store
+        .write(|tx| {
+            Ok(tx.query_row(
+                "SELECT v FROM kv WHERE k GLOB 'quarantine.*.turn.followup.s1'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept, raw.replace("CallLimit", "FutureOutcome"));
+}
+
+#[tokio::test]
+async fn recovery_stop_consumes_pending_receipt() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    stop(&s, "s1").await.unwrap();
+    assert!(owner_can_talk(&s, "fresh").await);
+}
+
+#[tokio::test]
+async fn recovery_persistent_failure_notifies_once_and_releases_session() {
+    let (_d, s) = services().await;
+    closed(&s, exhausted(), None).await;
+    sql(
+        &s,
+        "CREATE TRIGGER r BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT,'x'); END;",
+    )
+    .await;
+    let ports = Ports::default();
+    assert!(continuation::settle(&s, &ports, "s1").await.is_err());
+    sql(&s, "DROP TRIGGER r").await;
+    assert_eq!(load(&s, "s1").await.unwrap().state, State::Waiting);
+    assert_eq!(ports.notified.lock().unwrap().len(), 1);
+    assert!(owner_can_talk(&s, "fresh").await);
+}

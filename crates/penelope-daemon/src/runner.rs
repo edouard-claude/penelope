@@ -295,14 +295,14 @@ async fn run_and_deliver(
         .bus
         .finish(turn.id.as_str(), &turn.session_id, &origin, outcome.clone());
     if mission
-        && let Err(error) = penelope_app::mission::continuation::drive(
+        && let Err(error) = penelope_app::mission::continuation::settle(
             &daemon.services,
             &crate::compaction::mission_ports(daemon),
             &turn.session_id,
         )
         .await
     {
-        tracing::error!(%error,"suite de mission à reprendre au démarrage");
+        tracing::error!(%error,"échec de la suite de mission, vérifier son état");
     }
     outcome
 }

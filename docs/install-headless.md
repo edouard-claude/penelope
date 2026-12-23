@@ -3442,6 +3442,17 @@ ou une réponse JSON entière comme `{"verdict":"done"}` (valeurs `done`, `block
 Un plafond d’appels permet de poursuivre sans incrémenter les échecs, même si son
 libellé change. Avant un retour à 1.0.142, laisser finir les suites en attente.
 
+Après un échec de publication, le moteur réessaie une fois. Une vérification
+déjà lancée ne repart jamais automatiquement. Si la suite reste impossible,
+la mission passe en attente et le propriétaire reçoit un avis, sous réserve
+que la base accepte encore la mise en attente. Vérifier le résultat externe
+avant toute relance. `mission stop` libère le reçu dans la même transaction.
+
+Au démarrage, les missions ou reçus JSON illisibles sont signalés dans les
+journaux et conservés sous `quarantine.<identifiant>.<clé initiale>` dans
+`kv`. Ces données peuvent contenir du texte privé. Une panne générale de
+SQLite interrompt toujours la reprise.
+
 Si la dépense de session est illisible ou incohérente à la fin du tour, la mission
 passe en attente. Aucun nouveau tour ni contrôle externe ne part. Vérifier le
 diagnostic de la base et les coûts avec `penelope doctor` et `penelope usage`.
