@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn fixture() -> Mission {
+pub(in crate::mission) fn fixture() -> Mission {
     serde_json::from_value(serde_json::json!({
         "generation":"g1","session_id":"s","goal":"test","check":"true",
         "budget_usd":2.0,"started_ms":0,"deadline_ms":100,"origin":"Cli",

@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.149
+
+**Limiter les capacités du pilote de mission (#511).**
+
+Le pilote reçoit la dépense via le ledger, une horloge et une fonction de vérification. Un test architectural protège la séparation avec la composition.
+
 ### 1.0.148
 
 **Rendre les décisions de mission rejouables hors du daemon (#510).**

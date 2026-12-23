@@ -566,3 +566,26 @@ pub fn measure(snap: &Snapshot, budget: &Budget) -> Measures {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn mission_decision_and_driver_cannot_reach_the_composition_root() {
+    let forbidden = Regex::new(r"\b(Services|Store|Daemon|penelope_store)\b|super::\*").unwrap();
+    for (name, source) in [
+        (
+            "decision",
+            include_str!("../../penelope-app/src/mission/decision.rs"),
+        ),
+        (
+            "driver",
+            include_str!("../../penelope-app/src/mission/driver.rs"),
+        ),
+    ] {
+        for line in source.split("#[cfg(test)]").next().unwrap().lines() {
+            let code = line.split("//").next().unwrap();
+            assert!(
+                !forbidden.is_match(code),
+                "mission/{name} dépend de la composition : {line}"
+            );
+        }
+    }
+}
