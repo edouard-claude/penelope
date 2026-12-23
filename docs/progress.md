@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.147
+
+**Clôturer uniquement la tentative émise par le tour (#509).**
+
+Pour les outils synchrones, Rust consomme le jeton à la clôture. SQLite vérifie le rang de la tentative pour écarter un résultat antérieur à une reprise. Les jobs et workflows conservent leur API.
+
 ### 1.0.146
 
 **Libérer la session après une suite en échec (#520).**
