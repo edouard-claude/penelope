@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.148
+
+**Rendre les décisions de mission rejouables hors du daemon (#510).**
+
+Le noyau de décision reçoit le temps et la dépense observés et corrèle le verdict au tour de sa génération. Un compteur saturé suspend la mission au lieu de déborder.
+
 ### 1.0.147
 
 **Clôturer uniquement la tentative émise par le tour (#509).**

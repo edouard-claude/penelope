@@ -1254,3 +1254,15 @@ async fn recovery_persistent_failure_notifies_once_and_releases_session() {
     assert_eq!(ports.notified.lock().unwrap().len(), 1);
     assert!(owner_can_talk(&s, "fresh").await);
 }
+
+#[tokio::test]
+async fn recovery_saturated_counter_never_wraps() {
+    let (_dir, s) = services().await;
+    let mut m = started(&s, None).await;
+    m.turns = u32::MAX;
+    assert!(matches!(
+        decide(&s, &mut m, &exhausted()).await,
+        Next::Finish(State::Waiting, _)
+    ));
+    assert_eq!(m.turns, u32::MAX);
+}

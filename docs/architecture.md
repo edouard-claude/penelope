@@ -1,5 +1,28 @@
 # Architecture de Pénélope
 
+## Décision de mission depuis la 1.0.148
+
+```text
+reçu + état + heure + dépense
+          |
+          v
+       décision ----> Verify(génération, tour, commande)
+          |                       |
+          |                verdict corrélé
+          |                       |
+          v                       v
+       Publish <------------------+
+          |
+          v
+  consommation du reçu + état + éventuelle suite (transaction unique)
+```
+
+La réservation précède la vérification. Après interruption, un résultat perdu
+met la mission en attente. La décision rejette un verdict périmé et le commit
+recontrôle la génération et le compteur persistés. Le budget reste observé
+avant la vérification. Un compteur de tours saturé suspend désormais la mission
+pour éviter tout retour à zéro. Les workflows conservent leur propre moteur.
+
 ## Entrées persistées depuis la 1.0.145
 
 La file du noyau isole les lignes illisibles avant attribution du bail.
