@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 22 décembre 2026.
+Dernière mise à jour : 23 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,16 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.155
+
+**Synchroniser l’index des commandes avec la CLI (#533).**
+
+L’index consulté par `self_docs` couvre désormais les 23 entrées manquantes.
+Un test compare la table à Clap pour détecter les omissions et les commandes
+inconnues. La page d’architecture intègre les évolutions du moteur et donne
+les commandes pour recalculer les volumes de code. Les diagrammes distinguent
+le résultat signalé de la fin effective d’une tâche.
 
 ### 1.0.154
 

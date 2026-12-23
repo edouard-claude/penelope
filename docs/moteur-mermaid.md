@@ -1,6 +1,6 @@
-# Pénélope 1.0.140 | Du message à l'effet durable
+# Pénélope | Du message à l'effet durable
 
-Base 1.0.139 et reprise des missions (#503). Les flèches montrent le contrôle ou les données à l'exécution. Les noms courts désignent les crates `penelope-*`.
+Les flèches montrent le contrôle ou les données à l'exécution. Les noms courts désignent les crates `penelope-*`.
 
 ## 1. Qui pilote quoi ?
 
@@ -58,6 +58,7 @@ sequenceDiagram
         R->>Q: heartbeat avec jeton du bail
     and Traitement
         R->>D: run_turn
+        D->>D: Valider le tour et son origine avant les hooks et le modèle
         D->>B: begin et jeton d'annulation
         D->>J: Message déjà enregistré pour cet ID ?
         D->>D: Hooks et frontière d'épisode
@@ -123,7 +124,8 @@ flowchart TD
     Pipe -->|attente| Pause["AwaitingApproval"]
     Pipe -->|résultats écrits| Guard
     Pending -->|non| Guard{"Arrêt, budget, plafond<br/>ou contrôle de coût ?"}
-    Guard -->|limite atteinte| Stop["Arrêt ou demande de décision"]
+    Guard -->|plafond du tour| Limit["CallLimit, le pilote décide de la suite"]
+    Guard -->|arrêt ou budget| Stop["Arrêt ou demande de décision"]
     Guard -->|continuer| Input["Intégrer les messages arrivés en cours de tour"]
     Input --> Prompt["Projeter la conversation actualisée"]
     Prompt --> LLM["Appel LLM, flux, coût et usage"]
@@ -176,6 +178,10 @@ flowchart TB
     Deny --> Result
     Result --> Next["Retour à la boucle, figure 4"]
 ```
+
+Une demande expirée ne peut plus autoriser un outil, même si le prochain balayage
+n’a pas encore eu lieu. Pour les outils synchrones, le ledger vérifie à la clôture
+que la tentative est toujours celle qui a été émise.
 
 La décision et l'exécution sont deux passes. Si le troisième appel exige une carte, les deux premiers peuvent partir. Une écriture attend la fin des lectures précédentes. Une réécriture par hook qui change les arguments approuvés peut exiger une nouvelle carte.
 
@@ -279,15 +285,24 @@ flowchart TD
     Direct["mission start"] --> M
     M --> Q["Tour de mission via TurnQueue"]
     Q --> Receipt["Clôture et réservation de la suite dans SQLite"]
-    Receipt --> Outcome{"Décision de mission"}
-    Receipt -->|vérification interrompue| Review["Attente du propriétaire"]
+    Receipt --> Outcome{"Décision selon état, tour, heure et dépense"}
+    Outcome -->|coût illisible ou compteur saturé| Review
+    Outcome -->|annulation| Stopped["Stopped"]
+    Receipt -->|verdict perdu après crash| Review["Attente du propriétaire"]
     Outcome -->|plafond d'appels| Limits
     Outcome -->|réponse ordinaire| Limits{"Budget, échéance et limite d'inactivité"}
-    Outcome -->|terminée| Test{"Vérification configurée"}
+    Outcome -->|fin annoncée| Check{"Vérification configurée ?"}
+    Check -->|non| Reported["Reported, validation nécessaire"]
+    Check -->|oui| Test{"Verdict de la génération et du tour actifs"}
+    Test -->|interruption explicite| Stopped
+    Test -->|verdict périmé| Ignore["Ignorer le résultat tardif"]
+    Stopped --> Final
+    Reported --> Final
     Test -->|échec avec sortie| Limits
     Limits -->|compteur et prochain tour dans une transaction| Q
     Limits -->|limite atteinte| Final["Issue de mission"]
-    Test -->|succès| Final
+    Test -->|succès| Done["Done, résultat vérifié"]
+    Done --> Final
     Outcome -->|bloquée| Final
     Final -->|si étape du run| Advance
     A & E --> Advance["RunStore.advance<br/>résultat et transition dans une transaction"]
@@ -297,4 +312,4 @@ flowchart TD
 
 Le workflow persiste un curseur d'étape. La mission persiste un objectif et réévalue la fin après chaque tour. Un job d'outil en arrière-plan a encore un autre cycle de vie. Il prend en charge l'effet déjà planifié et la boucle `tool_jobs` rapporte le résultat à la session.
 
-[Pilote](../crates/penelope-orchestrator/src/workflow/mod.rs) · [Étape agent](../crates/penelope-orchestrator/src/workflow/step_agent.rs) · [Mission](../crates/penelope-app/src/mission.rs) · [Jobs](../crates/penelope-daemon/src/tool_jobs.rs)
+[Décision de mission](../crates/penelope-app/src/mission/decision.rs) · [Pilote](../crates/penelope-orchestrator/src/workflow/mod.rs) · [Étape agent](../crates/penelope-orchestrator/src/workflow/step_agent.rs) · [Mission](../crates/penelope-app/src/mission.rs) · [Jobs](../crates/penelope-daemon/src/tool_jobs.rs)

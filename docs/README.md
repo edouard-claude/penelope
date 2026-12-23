@@ -30,7 +30,7 @@ d'outils sont à jour.
 
 ## Commandes en ligne
 
-Ce que `penelope --help` liste à la 1.0.22, et où chaque commande est expliquée. Toutes
+Les commandes visibles de `penelope --help` et leurs guides. Toutes
 acceptent `--home <répertoire>` (ou `PENELOPE_HOME`), `--json` et `--timeout <s>` ; celles
 marquées « sans daemon » lisent ou écrivent l'état elles-mêmes, les autres parlent au
 daemon par la socket locale.
@@ -41,9 +41,14 @@ daemon par la socket locale.
 | `status`, `metrics`, `logs [--turn\|--session]`, `paths` | état, compteurs Prometheus, journaux JSON filtrés, répertoires effectifs | [Démarrer et surveiller](install-headless.md#8-démarrer-et-surveiller) |
 | `doctor` | diagnostic complet : configuration, secrets, modèles, MCP, machine, mémoire, veille | [Diagnostic](install-headless.md#3-diagnostic) |
 | `chat [message]`, `onboard [partie]` | converser en SSH ; l'entretien d'accueil | [Premier essai en CLI](install-headless.md#7-premier-essai-en-cli) |
-| `config get\|set\|status\|reload\|validate` | la configuration ; `validate` sans daemon | [Configuration](install-headless.md#5-configuration), [Référence des clés](install-headless.md#référence-des-clés) |
-| `secret list\|backend\|set\|rm` | le magasin de secrets ; `set` lit la valeur à l'invite, jamais en argument | [Secrets](install-headless.md#4-secrets) |
-| `model list\|set\|auth` | catalogue, alias, connexion d'un fournisseur à compte (`codex`) | [Modèles](install-headless.md#6-modèles), [Codex](install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) |
+| `voice` | converser au micro du Mac | [Parler à Pénélope](install-headless.md#parler-à-pénélope-sur-le-mac) |
+| `mission start\|status\|stop` | lancer, suivre ou arrêter une mission | [Missions de code](install-headless.md#missions-de-code) |
+| `job attach`, `term` | rejoindre un job ou ouvrir un terminal partagé | [Jobs d’outils](install-headless.md#jobs-doutils) |
+| `context` | mesurer la place disponible dans la fenêtre de la session | [Mesurer la fenêtre](context.md#mesurer-la-fenêtre--penelope-context) |
+| `plugin list\|show\|add\|remove\|install\|import\|marketplace` | inspecter et gérer les plugins et leurs registres, sans daemon | [Déposer un plugin](install-headless.md#déposer-un-plugin-ou-un-sous-agent) |
+| `config get\|set\|unset\|status\|reload\|validate` | la configuration ; `validate` sans daemon | [Configuration](install-headless.md#5-configuration), [Référence des clés](install-headless.md#référence-des-clés) |
+| `secret list\|backend\|set\|rm\|import` | le magasin de secrets ; `set` lit la valeur à l'invite, jamais en argument | [Secrets](install-headless.md#4-secrets) |
+| `model list\|set\|unset\|profile\|auth` | catalogue, alias, profils, connexion d'un fournisseur à compte (`codex`) | [Modèles](install-headless.md#6-modèles), [Codex](install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) |
 | `local install\|status\|uninstall` | `mlx_lm.server` en LaunchAgent sur l'adresse d'un endpoint ; sans daemon | [Inférence locale sur Mac](install-headless.md#inférence-locale-sur-mac) |
 | `usage [--by session\|turn\|model\|day\|role\|provider\|upstream\|run\|miss]` | consommation et coûts facturés, ratés de cache par cause | [Coûts](install-headless.md#coûts), [Le cache](context.md#le-cache) |
 | `session list\|new\|close\|title\|fork\|rewind\|budget\|model\|compact\|mode\|project\|purge\|export` | les sessions | [Retrouver une conversation](install-headless.md#retrouver-une-conversation), [Choisir le modèle d'une session](install-headless.md#choisir-le-modèle-dune-session), [Longues conversations](install-headless.md#longues-conversations), [Effacer une conversation](install-headless.md#effacer-une-conversation) |
@@ -53,10 +58,10 @@ daemon par la socket locale.
 | `hooks list\|show\|test\|edit` | les hooks de `hooks.d` | [Hooks de cycle de vie](hooks.md#commandes) |
 | `mcp list\|show\|add\|edit\|rm\|enable\|disable\|restart\|auth\|test\|logs` | les serveurs de `mcp.d` | [Serveurs MCP](install-headless.md#serveurs-mcp), [Déclarer un serveur](mcp.md#déclarer-un-serveur), [OAuth 2.1](mcp.md#oauth-21), [Diagnostiquer un serveur](mcp.md#diagnostiquer-un-serveur-qui-ne-démarre-pas) |
 | `agenda-mcp` | le serveur MCP d'agenda CalDAV, en lecture, sur stdio ; lancé par Pénélope depuis `mcp.d/agenda.toml`, sans daemon | [Agenda CalDAV](install-headless.md#agenda-caldav), [L'agenda, un serveur livré](mcp.md#lagenda-caldav-un-serveur-livré) |
-| `wf list\|show\|validate\|runs\|run\|trace\|control` | workflows et runs ; `validate` sans daemon | [Workflows sur la machine](install-headless.md#workflows), [Lancer, planifier, suivre](workflows.md#lancer-planifier-suivre), [Cycle de vie d'un run](workflows.md#cycle-de-vie-dun-run) |
+| `wf list\|show\|validate\|runs\|run\|trace\|control\|worktrees` | workflows et runs ; `validate` sans daemon | [Workflows sur la machine](install-headless.md#workflows), [Lancer, planifier, suivre](workflows.md#lancer-planifier-suivre), [Cycle de vie d'un run](workflows.md#cycle-de-vie-dun-run) |
 | `schedule list\|add\|pause\|resume\|rm\|run\|move` | les déclencheurs planifiés | [Rappels et tâches planifiées](install-headless.md#rappels-et-tâches-planifiées) |
 | `mem search\|show\|history\|restore\|reindex\|forget\|candidates\|split\|audit\|retry-rejected\|reclaim\|diff\|dream\|learned\|signals` | la mémoire et sa consolidation | [Mémoire qui apprend](install-headless.md#mémoire-qui-apprend) |
-| `vault sync\|check\|lint` | git, contrôle et lint du wiki | [Mémoire qui apprend](install-headless.md#mémoire-qui-apprend), [Diagnostic](install-headless.md#3-diagnostic) |
+| `vault sync\|check\|lint\|atlas` | git, contrôle, lint et atlas du wiki | [Mémoire qui apprend](install-headless.md#mémoire-qui-apprend), [Diagnostic](install-headless.md#3-diagnostic) |
 | `skill list\|show\|rollback\|reload\|install` | les skills, depuis un dossier ou un dépôt GitHub | [Déposer une skill](install-headless.md#déposer-une-skill), [Importer des skills d'un dépôt](install-headless.md#importer-des-skills-dun-dépôt) |
 | `import hermes` | skills, mémoire et serveurs MCP d'une instance Hermes | [Venir d'Hermes](install-headless.md#venir-dhermes) |
 | `audit show [--turn]`, `audit-verify` | ce que le modèle a lu ; la chaîne d'audit | [Relire une requête envoyée](install-headless.md#relire-une-requête-envoyée), [Sauvegarde et audit](install-headless.md#9-sauvegarde-et-audit) |
@@ -108,5 +113,5 @@ daemon par la socket locale.
 - [0022](decisions/0022-secrets-colles-hors-modele.md) : un secret entre par la conversation par un seul chemin, `/secrets <projet>`, intercepté avant toute écriture et sans modèle ; il s'injecte par son nom dans n'importe quelle commande (`shell_exec` avec `secrets`, 1.0.54).
 - [0023](decisions/0023-hooks-de-cycle-de-vie.md) : des hooks de cycle de vie déclarés par le propriétaire dans `hooks.d/`, en forme exec sans shell, qui ne peuvent que resserrer (pas de verdict `allow`).
 - [0024](decisions/0024-oauth-pour-serveurs-stdio.md) : un serveur MCP stdio peut s'autoriser par OAuth (`oauth_issuer`) ; le jeton est injecté au lancement par `${OAUTH_ACCESS_TOKEN}` et le serveur est relancé avant son expiration.
-- [0026](decisions/0026-toujours-vaut-toujours.md) : « Toujours » vaut toujours ; une règle « Toujours » s'applique aussi à un appel de classe destructive, sa carte la propose derrière la seconde confirmation, un outil MCP retrouve son bouton ; « Pour cette session » n'abaisse pas une double confirmation, et un réglage sensible redemande à chaque fois.
 - [0025](decisions/0025-workflows-pipelines-missions-code.md) : les workflows pour les pipelines, les missions pour le code ; l'étape `mission` fait le pont, `backlog` lance une mission par tâche, `tache` n'est plus livré ; `build-verify` reste l'ancre des plans en phases.
+- [0026](decisions/0026-toujours-vaut-toujours.md) : « Toujours » vaut toujours ; une règle « Toujours » s'applique aussi à un appel de classe destructive, sa carte la propose derrière la seconde confirmation, un outil MCP retrouve son bouton ; « Pour cette session » n'abaisse pas une double confirmation, et un réglage sensible redemande à chaque fois.

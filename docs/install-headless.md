@@ -114,6 +114,11 @@ bien qu'aucun `ps` ne la voit passer, même pendant l'écriture. Seul l'index de
 est stocké en clair : `dump-keychain` exigerait un déverrouillage interactif, impossible
 sans écran.
 
+Pour importer plusieurs secrets, lance `penelope secret import <projet>`.
+Colle les sections comme `[qa]` puis les lignes `CLÉ=valeur` sans écho et
+termine par Ctrl-D. La commande lit aussi l’entrée standard redirigée.
+Les noms suivent le format `<projet>.<env>.<libellé>`.
+
 Les secrets attendus au minimum, sous ces noms exacts :
 
 - `openrouter_api_key` : une clé créée sur https://openrouter.ai/keys ;
@@ -2314,6 +2319,9 @@ Un plugin au format Claude Code se dépose tel quel dans `{data}/plugins/<nom>/`
     écarté.
   - Le corps du fichier est sa consigne. Un sous-agent ne lance toujours pas de
     sous-agent.
+
+Pour ajouter un dossier ou un dépôt Git, lance `penelope plugin add <source>`.
+Pour le retirer, utilise `penelope plugin remove <nom>`.
 
 Pour parcourir un registre, utilise `penelope plugin marketplace add <source>` puis
 `penelope plugin marketplace list`. Installe un plugin avec
