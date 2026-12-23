@@ -3442,11 +3442,13 @@ ou une réponse JSON entière comme `{"verdict":"done"}` (valeurs `done`, `block
 Un plafond d’appels permet de poursuivre sans incrémenter les échecs, même si son
 libellé change. Avant un retour à 1.0.142, laisser finir les suites en attente.
 
-Après un échec de publication, le moteur réessaie une fois. Une vérification
-déjà lancée ne repart jamais automatiquement. Si la suite reste impossible,
-la mission passe en attente et le propriétaire reçoit un avis, sous réserve
-que la base accepte encore la mise en attente. Vérifier le résultat externe
-avant toute relance. `mission stop` libère le reçu dans la même transaction.
+Après un échec de publication, le moteur réessaie une fois. Si la vérification
+a déjà démarré, il réessaie uniquement la mise en attente du reçu concerné,
+sans relancer la commande. La mise en attente réussie déclenche un avis.
+Si SQLite refuse encore cette écriture, le runner signale l’échec dans les
+journaux. Le reçu reste réservé. Après rétablissement de la base, utiliser
+`mission stop` ou redémarrer le daemon pour libérer la session. Vérifier
+le résultat externe avant toute relance.
 
 Au démarrage, les missions ou reçus JSON illisibles sont signalés dans les
 journaux et conservés sous `quarantine.<identifiant>.<clé initiale>` dans
