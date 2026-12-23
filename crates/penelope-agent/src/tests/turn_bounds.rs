@@ -25,7 +25,7 @@ async fn bounded(
         .await
         .unwrap();
     assert!(m.opened.load(Ordering::SeqCst));
-    let (started, finished) = bounds(s, &spec.session_id).await;
+    let (started, finished) = bounds(s, spec.session_id.as_str()).await;
     (out, started, finished)
 }
 

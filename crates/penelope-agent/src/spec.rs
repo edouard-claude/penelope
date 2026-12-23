@@ -1,14 +1,26 @@
 //! Paramètres d'un tour et exécuteur de tours.
 
 use super::*;
+use penelope_kernel::ids::{RunId, SessionId, TurnId};
 
-/// Paramètres d'un tour.
+/// Paramètres d'un tour. Un run et une session ne sont pas interchangeables.
+///
+/// ```compile_fail,E0308
+/// fn inversion(spec: &mut penelope_agent::TurnSpec) {
+///     spec.run_id = Some(spec.session_id.clone());
+/// }
+/// ```
+/// ```compile_fail,E0308
+/// fn inversion(spec: &mut penelope_agent::TurnSpec) {
+///     spec.turn_id = spec.run_id.clone();
+/// }
+/// ```
 #[derive(Clone)]
 pub struct TurnSpec {
-    pub session_id: String,
-    pub run_id: Option<String>,
+    pub session_id: SessionId,
+    pub run_id: Option<RunId>,
     /// Tour d'origine, pour attribuer les coûts à la requête du propriétaire.
-    pub turn_id: Option<String>,
+    pub turn_id: Option<TurnId>,
     pub model_id: String,
     /// Modèles de repli, dans l'ordre, si le principal est en panne (§10.3 point 5).
     pub fallback_models: Vec<String>,
@@ -16,6 +28,16 @@ pub struct TurnSpec {
     /// Outils autorisés (liste blanche d'étape ou de skill) ; vide = tous.
     pub allowed_tools: Vec<String>,
     pub cancel: CancelToken,
+}
+
+impl TurnSpec {
+    pub(crate) fn run(&self) -> Option<&str> {
+        self.run_id.as_ref().map(RunId::as_str)
+    }
+
+    pub(crate) fn origin(&self) -> Option<&str> {
+        self.turn_id.as_ref().map(TurnId::as_str)
+    }
 }
 
 /// Un exécuteur de tour.

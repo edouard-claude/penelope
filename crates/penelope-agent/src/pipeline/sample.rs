@@ -90,8 +90,8 @@ impl AgentLoop {
             Issue::Card(id) => (Some(id), None),
         };
         let draft = SampleDraft {
-            session_id: spec.session_id.clone(),
-            turn_id: spec.turn_id.clone(),
+            session_id: spec.session_id.0.clone(),
+            turn_id: spec.origin().map(str::to_owned),
             call_id: seen.call_id.to_string(),
             command_sha: judge::command_sha(command),
             input: penelope_observe::redact_json(&json!({
@@ -133,7 +133,7 @@ impl AgentLoop {
         }
         let (exit, duration) = execution_of(&outcome.value);
         if let Err(e) = ApprovalSamples::new(s.store.clone(), s.clock.clone())
-            .executed(&spec.session_id, call_id, exit, duration)
+            .executed(spec.session_id.as_str(), call_id, exit, duration)
             .await
         {
             tracing::warn!(session = %spec.session_id, erreur = %e, "exécution non échantillonnée");

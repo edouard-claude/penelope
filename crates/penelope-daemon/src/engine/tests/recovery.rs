@@ -55,7 +55,7 @@ pub(super) async fn setup() -> (tempfile::TempDir, Arc<Services>, Arc<MockProvid
 
 fn spec(session_id: &str) -> TurnSpec {
     TurnSpec {
-        session_id: session_id.to_string(),
+        session_id: session_id.into(),
         run_id: None,
         turn_id: Some("t_test".into()),
         model_id: "mock/model".into(),

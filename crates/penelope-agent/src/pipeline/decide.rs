@@ -230,7 +230,7 @@ impl CallGuard for PriorDecision {
             .agent
             .services
             .approvals
-            .find_for_call(&cx.spec.session_id, &d.context.call_id.0)
+            .find_for_call(cx.spec.session_id.as_str(), &d.context.call_id.0)
             .await?;
         let Some(a) = prior else {
             return Ok(None);

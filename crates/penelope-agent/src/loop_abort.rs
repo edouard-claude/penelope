@@ -107,9 +107,9 @@ impl AgentLoop {
                 let _ = s
                     .budget
                     .record(penelope_kernel::budget::UsageRecord {
-                        session_id: Some(spec.session_id.clone()),
-                        run_id: spec.run_id.clone(),
-                        turn_id: spec.turn_id.clone(),
+                        session_id: Some(spec.session_id.0.clone()),
+                        run_id: spec.run().map(str::to_owned),
+                        turn_id: spec.origin().map(str::to_owned),
                         model: r.model.clone(),
                         provider: r.provider.clone(),
                         role: Some("chat".into()),
@@ -145,7 +145,7 @@ impl AgentLoop {
             choices = LOOP_DEFAULT_CHOICES.iter().map(|c| c.to_string()).collect();
         }
         let prov = Provenance {
-            turn: spec.turn_id.clone(),
+            turn: spec.origin().map(str::to_owned),
             ..Default::default()
         };
         conv.record_as(&ChatMessage::assistant(&answer), true, &prov)

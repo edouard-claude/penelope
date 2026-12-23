@@ -233,7 +233,7 @@ async fn a_stopped_loop_still_answers_with_the_real_error_and_choices() {
     let e = exec(true);
     let conv = MemoryConversation::new("système", "regarde mes mails");
     let spec = TurnSpec {
-        session_id: sid.clone(),
+        session_id: sid.as_str().into(),
         run_id: None,
         turn_id: None,
         model_id: "mock/model".into(),

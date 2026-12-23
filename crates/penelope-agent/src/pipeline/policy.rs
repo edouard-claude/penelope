@@ -101,8 +101,8 @@ impl PolicyStage {
                 server_of(&info.effective_name).as_deref(),
                 effective_args,
                 info.risk,
-                spec.run_id.as_deref(),
-                Some(&spec.session_id),
+                spec.run(),
+                Some(spec.session_id.as_str()),
                 workspace,
             )
             .await?;
@@ -137,11 +137,7 @@ impl PolicyStage {
             verdict.layer = VerdictLayer::DeclaredAllow;
             verdict.reason = why;
         }
-        match s
-            .modes
-            .of_turn(&spec.session_id, spec.run_id.as_deref())
-            .await
-        {
+        match s.modes.of_turn(spec.session_id.as_str(), spec.run()).await {
             // Run autonome (#346) : rien ne demande ; un refus reste un refus, et le
             // plancher des réglages sensibles, plus bas, reste posé.
             ApprovalMode::Unattended

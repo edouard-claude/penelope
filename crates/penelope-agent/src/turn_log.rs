@@ -123,12 +123,8 @@ impl AgentLoop {
             .events
             .append(
                 TurnEventKind::Started
-                    .draft(started_payload(
-                        Some(&call),
-                        spec.turn_id.as_deref(),
-                        id.as_ref(),
-                    ))
-                    .session(&spec.session_id),
+                    .draft(started_payload(Some(&call), spec.origin(), id.as_ref()))
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         if let Some(m) = meta {
@@ -151,8 +147,14 @@ pub async fn close_turn(
     outcome: &anyhow::Result<TurnOutcome>,
 ) {
     let id = meta.map(TurnMeta::identity);
-    let payload = finished_payload(&turn_end(outcome), spec.turn_id.as_deref(), id.as_ref());
-    append_bound(s, &spec.session_id, TurnEventKind::Finished, payload).await;
+    let payload = finished_payload(&turn_end(outcome), spec.origin(), id.as_ref());
+    append_bound(
+        s,
+        spec.session_id.as_str(),
+        TurnEventKind::Finished,
+        payload,
+    )
+    .await;
 }
 
 /// Un tour qui échoue avant la boucle (session introuvable, fournisseur indisponible)

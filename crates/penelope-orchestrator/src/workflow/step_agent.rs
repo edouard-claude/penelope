@@ -105,8 +105,8 @@ pub(super) async fn agent_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
         .and_then(|n| n.parse().ok())
         .unwrap_or(0);
     let spec = TurnSpec {
-        session_id: session.clone(),
-        run_id: Some(run.id.clone()),
+        session_id: session.as_str().into(),
+        run_id: Some(run.id.as_str().into()),
         turn_id: None,
         model_id: model_id.clone(),
         fallback_models: fallbacks_of(&s.config.config(), &model_id),
@@ -488,8 +488,8 @@ pub async fn run_sub_agent(
     );
     exec.mcp = d.workflows.ports.mcp.get();
     let spec = TurnSpec {
-        session_id: session_id.to_string(),
-        run_id: run_id.map(String::from),
+        session_id: session_id.into(),
+        run_id: run_id.map(Into::into),
         turn_id: None,
         model_id: model_id.to_string(),
         fallback_models: fallbacks_of(&s.config.config(), model_id),
