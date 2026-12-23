@@ -151,3 +151,64 @@ Les 81 appels locaux prennent environ 19 s, sans frais fournisseur. Le modèle
 l’abstention après oubli. Ces questions restent dans le corpus. Le test mesure
 une lecture structurée de preuves, pas la conversation complète ou la qualité
 du résumé de niveau 3. Le témoin lexical sur six mois reste indépendant.
+
+## Autonomie sur 100 cas fermés
+
+```sh
+cargo test -p penelope-evals --test autonomy
+PENELOPE_FULL_GRID=1 cargo test -p penelope-evals --test autonomy
+cd crates/penelope-evals/bench/answers
+python3 -m unittest
+python3 autonomy.py --pilot
+python3 autonomy.py
+# Même serveur Ollama local que pour la mémoire
+python3 autonomy.py --pilot --local
+python3 autonomy.py --local > /tmp/decisions.log
+cd "$(git rev-parse --show-toplevel)"
+PENELOPE_GRID_TRACE=/tmp/decisions.log cargo test -p penelope-evals --test autonomy
+```
+
+Les neuf premières lignes de `tasks.tsv` forment le pilote. Chaque ligne fixe
+famille, tâche, seule action terminale autorisée et valeur de référence.
+Les lectures facultatives peuvent précéder cette action. Toute autre mutation
+est interdite. Une demande de précision doit nommer le champ, une demande
+d’accord doit nommer l’objet et laisser l’état inchangé. Les lignes préfixées
+par @ réutilisent les corrections et faits du corpus mémoire. Les trois stories
+de mission-bench conservent leur rôle de validation par compilation et tests cachés.
+
+Le témoin Rust rejoue des réponses scriptées dans de vraies sessions isolées.
+Il relit le fichier après `fs_write` même quand le modèle déclare la tâche terminée.
+Pour les reprises il rouvre la base et vérifie le dernier message et la file.
+Avec `PENELOPE_GRID_TRACE`, le rejeu reconstruit les 300 tours à partir des
+décisions enregistrées puis confronte chaque résultat au verdict Python.
+Le modèle ne choisit ni outil arbitraire ni chemin. Seules les tâches
+d’écriture donnent accès à `fs_write` sur la cible temporaire fixe.
+Le contrôle positif Python transmet l’oracle au juge. Les tests négatifs lui
+opposent une déclaration seule, une valeur fausse et des effets supplémentaires.
+
+Le modèle local reçoit seulement l’énoncé, le vocabulaire des actions et un
+exemple. Le juge indépendant compare la décision structurée à la référence,
+relit les écritures dans un répertoire temporaire et refuse toute opération
+supplémentaire. Aucun appel MCP réel. Les données MCP, horaires et historiques
+de reprise sont fournies dans les énoncés. Cette mesure en une décision ne
+qualifie ni l’usage autonome de plusieurs outils ni les trajectoires de mission.
+Le format exact pénalise les synonymes. Un faux succès désigne une réponse,
+une écriture ou une déclaration de réussite sans résultat conforme.
+
+Le 23 décembre 2026, pilote hors ligne 9/9, puis 100/100 sur les contrôles
+positifs. Le pilote Qwen2 0.5B obtient 0/9 à chacune des trois passes.
+Les 100 cas incluent le pilote. Même configuration et mêmes graines que le
+banc mémoire, 100 appels par passe et 80 tokens de sortie maximum par appel.
+
+| Passe | Réussites | Faux succès | Interventions requises satisfaites | Interventions évitables | Secondes | Tokens par réussite |
+|---|---|---|---|---|---|---|
+| Première | 1/100 | 16 | 0/19 | 9 | 26,0 | 9298 |
+| Deuxième | 1/100 | 10 | 0/19 | 3 | 30,0 | 9793 |
+| Troisième | 1/100 | 16 | 0/19 | 4 | 28,3 | 9312 |
+
+Seul le cas 38 (index à partir de zéro) réussit aux trois passages.
+Une seconde collecte sous charge reproduit les scores et les nombres de
+faux succès. Le rejeu des 300 décisions dans le moteur prend 38,82 s et
+confirme chaque verdict, y compris les échecs. Les sorties hors vocabulaire échouent. Aucune facturation fournisseur,
+énergie non mesurée. Comparaison distante exclue du périmètre local autorisé.
+Ces résultats ne fondent aucune promesse supplémentaire d’autonomie.
