@@ -48,3 +48,57 @@ graine indiquée avec une seule séquence.
 PENELOPE_CRASH_SEED=503 PENELOPE_CRASH_CASES=10000 cargo test -p penelope-evals --test crash_process seeded_ledger_restarts -- --nocapture
 PENELOPE_CRASH_SEED=503 PENELOPE_CRASH_CASES=1 cargo test -p penelope-evals --test crash_process seeded_ledger_restarts -- --nocapture
 ```
+
+## Coûts du moteur sur disque
+
+```sh
+cargo test --release -p penelope-evals --test engine_cost costs -- --ignored --nocapture
+cargo test --release -p penelope-evals --test engine_cost endurance -- --ignored --nocapture
+```
+
+Le 23 décembre 2026, moteur `0f99e65f`, Apple M2, 24 Gio, macOS, Rust 1.98,
+profil release, quatre workers Tokio. La campagne de 239 s alterne trois fois
+référence et témoin ralenti pour chaque taille. Graine 513, permutation
+`(513 + 37i) mod N`, N messages par session, N faits partagés. Aucune inférence.
+Chaque réouverture des services récupère un tour loué et balaie le ledger.
+La phase 0 est le premier passage après cette réouverture, la phase 1 le suivant.
+Les caches du système restent actifs. Les écritures s’accumulent sur 100 reprises
+par série. Les sessions partagent la file et le même stockage SQLite.
+
+Médiane des trois p50/p95/p99 au rang supérieur en µs. Effectif par série et
+phase de 100 cycles à une session ou 400 à quatre. À 100, le p99 est fragile.
+
+| N | Sessions | Phase | Projection | Préparation du résumé | Recherche lexicale | File | Effet durable |
+|---|---|---|---|---|---|---|---|
+|64|1|0|358/396/405|1730/1874/1912|807/864/902|292/333/360|10519/12351/13327|
+|64|1|1|350/386/398|1734/1888/1893|764/832/847|377/433/460|10100/12314/13836|
+|64|4|0|560/664/833|2342/2718/2933|1958/2275/2464|1212/12508/20226|31854/48593/58301|
+|64|4|1|665/878/953|2930/3463/4005|1791/2248/2689|1466/11929/17359|30983/46710/54267|
+|512|1|0|1928/2009/2062|2393/2466/2509|1871/1960/2012|238/298/313|10571/11355/13691|
+|512|1|1|1930/2002/2021|2419/2502/2559|1889/1954/1979|323/372/432|10285/11285/11511|
+|512|4|0|2402/3792/5025|3033/3857/4880|4173/4737/5723|867/15092/21010|29879/52377/65599|
+|512|4|1|2798/3924/4911|3484/4428/5256|4394/5335/5836|1053/14489/20870|29263/52703/64278|
+
+| N | Sessions | Reprise µs (100) | Cycles/s, reprises comprises | RSS finale maximale en Kio | Plage des p50 file phase 1, référence puis +5 ms |
+|---|---|---|---|---|---|
+|64|1|6189/6642/6703|49,37|16832|368 à 381 / 7851 à 8033|
+|64|4|9415/10762/12417|65,60|22960|1396 à 1474 / 8123 à 8811|
+|512|1|8027/8293/8509|39,96|25440|318 à 329 / 7851 à 7880|
+|512|4|13595/16760/18046|55,91|50000|967 à 1059 / 8004 à 8348|
+
+Le signal indicatif exige que les trois médianes dépassent le maximum des
+trois références. Les quatre témoins le déclenchent. La temporisation inclut
+le réveil par Tokio. Aucun seuil bloquant déduit d’une seule machine partagée.
+À 512 messages, passer de une à quatre sessions augmente le débit de 40 %
+et multiplie par 4,7 le p95 de l’effet durable à chaud. La file chronomètre
+un dépôt, une prise et une clôture par worker, sans affinité avec le déposant.
+Ce banc mesure des cycles synthétiques, sans capacité prédictive sur le débit
+de conversations réelles.
+
+Endurance sur 512 faits et quatre sessions, par lots de quatre puis pause de
+50 ms. En 300 s, 10 544 cycles (35,1/s). Aux onze relevés espacés de 30 s
+après drainage, zéro tour en attente et zéro tâche Tokio active. Le WAL passe
+de 4 210 672 à 4 260 112 octets. La RSS à 0/60/120/180/240/300 s vaut
+18 112/47 328/44 480/45 328/52 864/54 032 Kio. Cette hausse justifie un essai
+plus long avant toute conclusion sur une fuite. Le rythme fermé ne mesure
+pas la saturation en arrivées continues.

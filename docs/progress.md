@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.151
+
+**Mesurer les coûts du moteur sur disque (#513).**
+
+Le banc release sépare projection, préparation du résumé, recherche, file, effet durable et reprise. Quatre comparaisons détectent le ralentissement témoin. Les résultats et les limites de cinq minutes d’endurance figurent dans le README des évaluations. Aucun seuil CI ajouté.
+
 ### 1.0.150
 
 **Lier la durée des tâches au tour et refuser les accords tardifs (#512).**
