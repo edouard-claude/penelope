@@ -1,5 +1,17 @@
 # Architecture de Pénélope
 
+## Capacités de mission depuis la 1.0.149
+
+| Zone | Avant extraction | Accès actuel | Test minimal |
+| --- | --- | --- | --- |
+| Décision | Services | État, événement, dépense et heure | Trace en mémoire |
+| Pilote | Services | BudgetLedger, Clock et fonction de vérification | Base en mémoire, horloge de test, verdict injecté |
+| Continuation | Services | Services, transactions et MissionPorts | File et stockage réels, ports simulés |
+
+La composition fournit la fonction de vérification. La boucle d’agent garde
+son accès au stockage pour les crédits, le journal et les échantillons
+d’approbation. Aucun port de canal ne change.
+
 ## Décision de mission depuis la 1.0.148
 
 ```text

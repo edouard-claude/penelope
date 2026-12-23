@@ -213,4 +213,4 @@ fn stopped(m: &Mission, why: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

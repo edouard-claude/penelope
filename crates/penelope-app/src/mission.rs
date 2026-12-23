@@ -541,7 +541,18 @@ async fn decide(s: &Services, m: &mut Mission, outcome: &TurnOutcome) -> Next {
 
 mod decision;
 mod driver;
-use driver::decide_with;
+// La composition reste ici. Le pilote ne reçoit que les capacités consommées.
+async fn decide_with(s: &Services, m: &mut Mission, outcome: &TurnOutcome, signal: Signal) -> Next {
+    driver::run(
+        &s.budget,
+        s.clock.as_ref(),
+        m,
+        outcome,
+        signal,
+        async |mission, cmd| check::verify(s, mission, cmd).await,
+    )
+    .await
+}
 
 /// Le dossier d'une mission, canonique, s'il est dans un workspace autorisé.
 pub fn dir_of(s: &Services, cwd: &str) -> Option<std::path::PathBuf> {
