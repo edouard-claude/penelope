@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.154
+
+**Rejouer les invariants critiques et mesurer les mutations (#516).**
+
+Des séquences de pertes de bail complètent les tests rapides. La campagne manuelle isolée détecte quatre défauts sur les accords, le ledger et la reprise. Aucun nouveau contrôle bloquant de performance ou de couverture.
+
 ### 1.0.153
 
 **Contrôler les résultats sur cent tâches synthétiques (#515).**
