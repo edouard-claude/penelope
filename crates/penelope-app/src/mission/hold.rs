@@ -99,15 +99,15 @@ pub async fn hold(s: &Services, session_id: &str, by: &str, why: &str) -> anyhow
         ask
     })
     .await?;
-    match flagged {
+    let active = match flagged {
         Some((_, m)) if m.parked() => return Ok(Held::Parked),
-        Some((_, m)) if m.state == State::Running => {}
+        Some((_, m)) if m.state == State::Running => m,
         _ => return Ok(Held::Settled),
-    }
+    };
     // La relance déjà en file ne part pas. Un tour en cours finit, une vérification
     // aussi : `after_turn` rangera la mission, ou la clora si elle a fini.
     s.turns.cancel_pending(session_id, HELD_TURN).await?;
-    if s.turns.queued_for(session_id).await? > 0 || check::running(s, session_id) {
+    if s.turns.queued_for(session_id).await? > 0 || check::running(s, &active) {
         return Ok(Held::Turning);
     }
     Ok(match park(s, session_id, None).await? {

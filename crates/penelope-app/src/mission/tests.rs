@@ -1178,3 +1178,29 @@ async fn recovery_saturated_counter_never_wraps() {
     ));
     assert_eq!(m.turns, u32::MAX);
 }
+
+#[tokio::test]
+async fn dropping_check_releases_registration() {
+    let (_dir, s) = services().await;
+    let m = started(&s, Some("sleep 30")).await;
+    {
+        let check = check::verify(&s, &m, "sleep 30");
+        tokio::pin!(check);
+        tokio::select! {
+            _=checking(&s)=>{},
+            _=&mut check=>panic!("vérification finie avant la barrière"),
+        }
+    }
+    assert!(s.jobs.is_empty());
+}
+
+#[tokio::test]
+async fn stale_check_never_starts_for_the_replacement_generation() {
+    let (_dir, s) = services().await;
+    let m = started(&s, Some("true")).await;
+    stop(&s, "s1").await.unwrap();
+    let fresh = started(&s, Some("true")).await;
+    assert_ne!(m.generation, fresh.generation);
+    assert_eq!(check::verify(&s, &m, "true").await, Verdict::Interrupted);
+    assert!(s.jobs.is_empty());
+}

@@ -192,6 +192,25 @@ pub struct ActiveTurn {
     pub draft_id: i64,
 }
 
+/// Une panique ou l'annulation du runner ne laisse pas de tour actif.
+pub struct TurnGuard<'a> {
+    bus: &'a Bus,
+    active: ActiveTurn,
+}
+
+impl TurnGuard<'_> {
+    pub fn cancel_token(&self) -> CancelToken {
+        self.active.cancel.clone()
+    }
+}
+
+impl Drop for TurnGuard<'_> {
+    fn drop(&mut self) {
+        self.active.cancel.cancel();
+        self.bus.end(&self.active.session_id, &self.active.turn_id);
+    }
+}
+
 const RECENT_OUTCOMES: usize = 256;
 
 pub struct Bus {
@@ -275,6 +294,14 @@ impl Bus {
             origin: origin.clone(),
             kind: BusKind::Finished(outcome),
         });
+    }
+
+    /// Inscription bornée par la durée de vie du tour.
+    pub fn enter(&self, turn_id: &str, session_id: &str, origin: &Origin) -> TurnGuard<'_> {
+        TurnGuard {
+            bus: self,
+            active: self.begin(turn_id, session_id, origin),
+        }
     }
 
     /// Enregistre un tour qui démarre et renvoie son jeton d'annulation.
@@ -492,5 +519,28 @@ mod tests {
         assert_eq!(draft_id_for("t_abc"), draft_id_for("t_abc"));
         assert_ne!(draft_id_for("t_abc"), draft_id_for("t_abd"));
         assert!(draft_id_for("") > 0);
+    }
+
+    #[tokio::test]
+    async fn slow_receiver_observes_loss_then_catches_up() {
+        let bus = Bus::new();
+        let mut rx = bus.subscribe();
+        for i in 0..4096 {
+            bus.publish(BusEvent {
+                turn_id: i.to_string(),
+                session_id: "s".into(),
+                origin: Origin::Cli,
+                kind: BusKind::Started,
+            });
+        }
+        assert!(matches!(
+            rx.recv().await,
+            Err(broadcast::error::RecvError::Lagged(2048))
+        ));
+        assert_eq!(bus.tx.len(), 2048);
+        for i in 2048..4096 {
+            assert_eq!(rx.recv().await.unwrap().turn_id, i.to_string());
+        }
+        assert!(bus.tx.is_empty());
     }
 }

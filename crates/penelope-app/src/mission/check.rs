@@ -4,7 +4,7 @@
 //! Elle peut durer vingt minutes, après la fin du tour : plus rien, alors, ne portait un
 //! jeton d'annulation. Un `/mission stop` pendant ce temps écrivait « arrêtée », la
 //! vérification continuait, et son verdict relançait la mission (#455). Elle s'inscrit
-//! donc au registre des jobs de ce processus, sous le nom de sa session : `/mission stop`,
+//! donc au registre des jobs de ce processus, sous son identifiant de génération : `/mission stop`,
 //! un blocage, `/stop` et l'arrêt du daemon tuent son groupe de processus.
 
 use super::Mission;
@@ -29,37 +29,42 @@ pub enum Verdict {
 }
 
 /// Le nom de la vérification d'une session au registre des jobs en cours.
-fn job(session_id: &str) -> String {
-    format!("mission-check:{session_id}")
+fn job(m: &Mission) -> String {
+    format!("mission-check:{}:{}", m.session_id, m.generation)
 }
 
 /// Interrompt la vérification en cours de la session, s'il y en a une.
-pub(super) fn interrupt(s: &Services, session_id: &str) {
-    s.jobs.cancel(&job(session_id));
+pub(super) fn interrupt(s: &Services, m: &Mission) {
+    s.jobs.cancel(&job(m));
 }
 
 /// Vrai si la vérification de la session tourne.
-pub(super) fn running(s: &Services, session_id: &str) -> bool {
-    s.jobs.covers(&job(session_id))
+pub(super) fn running(s: &Services, m: &Mission) -> bool {
+    s.jobs.covers(&job(m))
 }
 
 /// Lance la vérification de `m`, interruptible tant qu'elle tourne.
 pub(super) async fn verify(s: &Services, m: &Mission, check: &str) -> Verdict {
     let cancel = CancelToken::new();
-    let id = job(&m.session_id);
+    struct Registration<'a>(&'a Services, String);
+    impl Drop for Registration<'_> {
+        fn drop(&mut self) {
+            self.0.jobs.cancel(&self.1);
+        }
+    }
+    let id = job(m);
     s.jobs.insert(&id, &m.session_id, cancel.clone());
+    let _registration = Registration(s, id);
     // Arrêtée entre la fin du tour et cette inscription : l'arrêt n'a trouvé personne à
     // interrompre, la vérification ne part pas.
     let live = super::load(s, &m.session_id).await;
-    if !live.is_some_and(|m| m.live()) {
-        s.jobs.forget(&id);
+    if !live.is_some_and(|current| current.live() && current.generation == m.generation) {
         return Verdict::Interrupted;
     }
     let checked = match &m.host {
         Some(host) => remote(s, host, check, m.cwd.as_deref(), &cancel).await,
         None => local(s, check, m.cwd.as_deref(), &cancel).await,
     };
-    s.jobs.forget(&id);
     match checked {
         _ if cancel.is_cancelled() => Verdict::Interrupted,
         Ok(()) => Verdict::Green,

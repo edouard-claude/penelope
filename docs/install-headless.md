@@ -3469,6 +3469,19 @@ et les décisions d’approbation.
 
 ### Jobs d'outils
 
+| Travail | Propriétaire et borne | Arrêt |
+| --- | --- | --- |
+| Tour | Pool de `runners.count` runners, un seul bail par session | La perte du bail interdit la clôture. La fin du runner annule le battement et retire le tour du bus. |
+| Vérification | Mission et génération courantes, 20 minutes au maximum | L’arrêt annule le jeton et le groupe local. Une vérification interrompue ne repart pas seule. |
+| Job détaché | Registre des jobs et ligne persistante, plafonds par session et globaux | La fin du tour ne le coupe pas. Le daemon assure la récupération au démarrage. |
+| Flux du bus | 2 048 événements partagés | Un lecteur en retard reçoit `Lagged` et reprend au plus ancien événement conservé. |
+
+Les tests bornent à 5 secondes la sortie des runners au repos et à 15 secondes
+l’interruption d’une vérification locale. Un effet déjà envoyé, en particulier
+sur un hôte distant, peut avoir abouti malgré l’arrêt. Vérifier son état avant
+de le réémettre. À échéance, une carte ne peut plus autoriser un effet, même
+si le balayage des expirations n’a pas encore traité la demande.
+
 Pour suivre un travail en arrière-plan, trouve son identifiant avec `penelope jobs`,
 puis lance `penelope job attach <id>`. Pour une commande démarrée avec `tty: true`,
 `--control` permet de prendre la main après confirmation. Ctrl-] la rend à l’agent.
