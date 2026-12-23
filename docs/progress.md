@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.145
+
+**Valider les entrées persistées avant exécution (#508).**
+
+Une ligne illisible ne bloque plus la file. Une reprise ambiguë échoue avant tout appel au modèle. Le format persistant reste compatible.
+
 ### 1.0.144
 
 **Distinguer session, run et tour d’origine pour éviter une imputation croisée (#507).**

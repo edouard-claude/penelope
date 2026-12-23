@@ -9,6 +9,7 @@
 //!
 //! Le daemon les implémente sur son cœur (`penelope_daemon::runtime::Core`).
 
+pub mod input;
 use crate::bus::Origin;
 use penelope_kernel::ids::TurnId;
 use penelope_llm::StickyModel;
@@ -100,13 +101,24 @@ pub trait Transcriber: Send + Sync {
 pub async fn origin_turn(
     approvals: &penelope_hitl::ApprovalStore,
     turn: &penelope_kernel::turn::Turn,
+    source: &input::Source<'_>,
 ) -> anyhow::Result<TurnId> {
-    if turn.kind == penelope_kernel::turn::TurnKind::Resume
-        && let Some(id) = turn.payload["approval_id"].as_str()
-        && let Some(a) = approvals.get(id).await?
-        && let Some(original) = a.payload["turn_id"].as_str()
-    {
-        return Ok(original.into());
+    if let input::Source::Approval(id) = source {
+        let a = approvals
+            .get(id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("accord introuvable"))?;
+        anyhow::ensure!(
+            a.session_id.as_deref() == Some(&turn.session_id),
+            "accord hors session"
+        );
+        if let Some(original) = a.payload.get("turn_id").filter(|v| !v.is_null()) {
+            return Ok(original
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("tour d’origine invalide"))?
+                .into());
+        }
     }
     Ok(turn.id.clone())
 }

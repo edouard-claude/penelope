@@ -1,5 +1,15 @@
 # Architecture de Pénélope
 
+## Entrées persistées depuis la 1.0.145
+
+La file du noyau isole les lignes illisibles avant attribution du bail.
+À la lecture, `app::engine::input` distingue message, déclenchement planifié,
+réveil par job, nouvelle tentative et reprise après accord. Le daemon valide
+avant les hooks et le modèle. Le JSON d'origine reste intact, extensions et
+images comprises. Une incohérence termine le tour en échec et libère la session.
+
+## Relevé historique
+
 Ce que le code de `main` contient à la 1.0.22 (relevé du 30 septembre 2026) : les 27
 crates, qui dépend de qui, les ports de `penelope-app` et qui les implémente, la frontière
 entre le cœur et le canal, le journal source unique de la conversation, et les règles

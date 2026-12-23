@@ -8,6 +8,7 @@ use crate::runtime::{Core, Daemon};
 use penelope_agent::{AgentLoop, TurnOutcome, TurnSink, TurnSpec};
 use penelope_app::bus::{BusSink, Origin};
 use penelope_app::codex_scope;
+use penelope_app::engine::input::Input;
 use penelope_app::engine::{SessionModels, Transcriber, TurnIntake};
 use penelope_app::helpers::{keep_awake, last_model_key};
 use penelope_context::journal::{Provenance, UserSource};
@@ -28,6 +29,15 @@ use std::sync::Arc;
 impl Daemon {
     /// Exécute un tour complet et publie son issue.
     pub async fn run_turn(self: &Arc<Self>, turn: &Turn) -> TurnOutcome {
+        match Input::try_from(turn) {
+            Ok(input) => self.run_input(turn, &input).await,
+            Err(error) => TurnOutcome::Failed {
+                error: error.into(),
+            },
+        }
+    }
+
+    pub(crate) async fn run_input(self: &Arc<Self>, turn: &Turn, input: &Input<'_>) -> TurnOutcome {
         let _awake = keep_awake(&self.services, &format!("tour {}", turn.id));
         if !turn.merged_messages.is_empty()
             && let Err(error) = self
@@ -44,8 +54,8 @@ impl Daemon {
         {
             tracing::warn!(turn = %turn.id, %error, "événement de fusion non enregistré");
         }
-        let origin = Origin::from_payload(&turn.payload);
-        let active = self.bus.begin(turn.id.as_str(), &turn.session_id, &origin);
+        let origin = &input.origin;
+        let active = self.bus.begin(turn.id.as_str(), &turn.session_id, origin);
         let sink = BusSink {
             bus: self.bus.clone(),
             turn_id: turn.id.as_str().to_string(),
@@ -55,7 +65,7 @@ impl Daemon {
         // Un tour tombé avant sa boucle est borné ici : chaque sortie a son `turn.finished`.
         let meta = penelope_agent::TurnMeta::of(turn);
         let result = self
-            .execute_turn(turn, &origin, active.cancel.clone(), &sink, &meta)
+            .execute_turn(turn, input, active.cancel.clone(), &sink, &meta)
             .await;
         crate::agent::close_unopened(&self.services, &turn.session_id, &meta, &result).await;
         let outcome = match result {
@@ -71,7 +81,7 @@ impl Daemon {
         self.handle.record_turn();
         // Un tour a pu écrire en mémoire ou créer une intention : vecteurs manquants.
         embeddings::spawn_backfill(self.embedder());
-        let said = turn.payload["text"].as_str().unwrap_or_default();
+        let said = input.text;
         // Retour d'usage (#105) : un souvenir servi n'est utile que si la réponse le
         // reprend ; un tour qui attend une approbation garde sa liste pour sa reprise. Un
         // message du propriétaire juge aussi la réponse d'avant (#230).
@@ -130,21 +140,18 @@ impl Daemon {
     async fn execute_turn(
         self: &Arc<Self>,
         turn: &Turn,
-        origin: &Origin,
+        input: &Input<'_>,
         cancel: CancelToken,
         sink: &dyn TurnSink,
         meta: &penelope_agent::TurnMeta,
     ) -> anyhow::Result<TurnOutcome> {
         let s = self.services.clone();
         let session = s.sessions.require(&turn.session_id).await?;
-        let text = turn
-            .payload
-            .get("text")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        let images = turn_images(turn);
+        let text = input.text;
+        let images = input.images();
+        let origin = &input.origin;
+        let origin_turn =
+            penelope_app::engine::origin_turn(&s.approvals, turn, &input.source).await?;
 
         // 0. Frontière d'épisode (§6.6) : inactivité ou changement de sujet, vérifiés une
         // seule fois par message, avant qu'il soit écrit. Le message du tour entre au
@@ -156,7 +163,7 @@ impl Daemon {
         let gate = penelope_executor::executor::ExecHookGate(s.clone());
         let owner_message = turn.kind == TurnKind::Message && !recorded;
         let hook_notes = match gate
-            .before_turn(&turn.session_id, None, &text, owner_message)
+            .before_turn(&turn.session_id, None, text, owner_message)
             .await
         {
             penelope_executor::executor::BeforeTurn::Go(notes) => notes,
@@ -171,27 +178,24 @@ impl Daemon {
         let mut episode = session.episode_seq;
         if turn.kind == TurnKind::Message && !recorded {
             let (s, p) = (self.services.clone(), self.providers.clone());
-            episode = penelope_vault::episodes::before_message(s, p, &session, &text).await?;
+            episode = penelope_vault::episodes::before_message(s, p, &session, text).await?;
         }
 
         // 1. Le message utilisateur, écrit une seule fois même si le tour est rejoué. Avec
         // des photos, il attend le choix du modèle : lui les montrer ou les faire décrire.
-        record_messages(&s, turn, &text, images.is_empty(), episode).await?;
-
-        // Tour d'origine : une reprise après approbation compte pour la requête initiale.
-        let origin_turn = penelope_app::engine::origin_turn(&s.approvals, turn).await?;
+        record_messages(&s, turn, input, episode).await?;
 
         // 2. Modèle : alias collant, sinon routage.
         let classified = if text.trim().is_empty() && !images.is_empty() {
             "(photo)".to_string()
         } else {
-            text.clone()
+            text.to_owned()
         };
         // Le vecteur du message ne dépend pas du modèle choisi : les deux allers-retours
         // partent ensemble au lieu de s'attendre (issue #74).
         // Un tour planifié cherche aussi par le sens, seule voie qui serve un long prompt (#450).
         let asked = matches!(turn.kind, TurnKind::Message | TurnKind::Trigger);
-        let (embedder, asked) = (self.embedder(), if asked { text.as_str() } else { "" });
+        let (embedder, asked) = (self.embedder(), if asked { text } else { "" });
         let ((alias, model_id), vector) = tokio::join!(
             self.select_model(&session, &classified, origin_turn.as_str(), &cancel),
             embeddings::query_vector(&embedder, asked)
@@ -202,8 +206,8 @@ impl Daemon {
         if turn.kind == TurnKind::Message && !images.is_empty() && !recorded {
             let message = self
                 .photo_message(
-                    &text,
-                    &images,
+                    text,
+                    images,
                     &model_id,
                     &turn.session_id,
                     origin_turn.as_str(),
@@ -252,7 +256,7 @@ impl Daemon {
         .await;
         let (mut tiers, recalled) = penelope_conversation::build_turn_prompt(
             &s,
-            &text,
+            text,
             &mcp_lines,
             None,
             (session.kind == SessionKind::Chat).then_some((turn.session_id.as_str(), episode)),
@@ -265,10 +269,10 @@ impl Daemon {
             &turn.session_id,
             session.kind == SessionKind::Chat,
             &recalled,
-            &text,
+            text,
         )
         .await;
-        if let Some(block) = self.intents_block(turn, &text, vector.as_deref()).await? {
+        if let Some(block) = self.intents_block(turn, text, vector.as_deref()).await? {
             tiers.volatile.push_str("\n\n");
             tiers.volatile.push_str(&block);
         }
@@ -339,31 +343,18 @@ impl Daemon {
     }
 }
 
-/// Photos jointes au message d'un tour (chemins enregistrés par la passerelle).
-fn turn_images(turn: &Turn) -> Vec<std::path::PathBuf> {
-    turn.payload
-        .get("images")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|p| p.as_str().map(std::path::PathBuf::from))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Le message du tour et les messages fusionnés avec lui, écrits au journal sous leur
 /// identifiant de file. Un message avec photos attend le choix du modèle (`photo_message`).
 async fn record_messages(
     s: &penelope_app::services::Services,
     turn: &Turn,
-    text: &str,
-    no_images: bool,
+    input: &Input<'_>,
     episode: i64,
 ) -> anyhow::Result<()> {
     let history = &s.context.history;
     let prov = |source| Provenance::queued(source, turn.id.as_str(), &turn.enqueued_at);
-    if turn.kind != TurnKind::Resume && !text.trim().is_empty() && no_images {
+    let text = input.text;
+    if !text.trim().is_empty() && input.images().is_empty() {
         let (content, source) = match turn.kind {
             TurnKind::Trigger => (
                 format!("[déclencheur planifié] {text}"),
@@ -379,10 +370,7 @@ async fn record_messages(
             .await?;
     }
     if turn.kind == TurnKind::Message {
-        for merged in &turn.merged_messages {
-            let Some(message) = merged.payload.get("text").and_then(Value::as_str) else {
-                continue;
-            };
+        for &(merged, message) in &input.merged {
             let tokens = s.context.estimator.text_tokens("default", message);
             let prov =
                 Provenance::queued(UserSource::Merged, merged.id.as_str(), &merged.enqueued_at);
