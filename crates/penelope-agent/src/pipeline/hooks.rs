@@ -68,7 +68,7 @@ impl AgentLoop {
         let prior = self
             .services
             .approvals
-            .find_for_call(&spec.session_id, &context.call_id.0)
+            .find_for_call(spec.session_id.as_str(), &context.call_id.0)
             .await?;
         Ok(prior.is_some_and(|a| {
             a.state == ApprovalState::Approved
@@ -93,8 +93,8 @@ impl AgentLoop {
         let gate = s
             .hooks
             .pre_tool(
-                &spec.session_id,
-                spec.run_id.as_deref(),
+                spec.session_id.as_str(),
+                spec.run(),
                 &info.effective_name,
                 &effective_args,
             )
@@ -127,16 +127,13 @@ impl AgentLoop {
                 ))
             }
             PreToolGate::Ask { hook, reason } => {
-                let unattended = s
-                    .modes
-                    .of_turn(&spec.session_id, spec.run_id.as_deref())
-                    .await
+                let unattended = s.modes.of_turn(spec.session_id.as_str(), spec.run()).await
                     == ApprovalMode::Unattended;
                 if unattended {
                     // Personne pour répondre à la carte : la mission le dit et s'arrête.
                     let why = format!("le hook `{hook}` demande l'avis du propriétaire : {reason}");
                     s.hooks
-                        .blocked(&spec.session_id, spec.run_id.as_deref(), &why)
+                        .blocked(spec.session_id.as_str(), spec.run(), &why)
                         .await;
                     return Ok(Gated::Refused(
                         call,

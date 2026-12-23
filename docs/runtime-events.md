@@ -8,6 +8,10 @@ SQLite avant son émission. Une reconnexion avec `after_id`
 rejoue les événements suivants ; l'ID SQLite est l'identifiant idempotent et l'horloge
 séquentielle globale. Le flux reprend aussi après une perte du tampon en direct.
 
+Le tour courant identifie l’acquisition dans la file. Après un accord, la
+consommation reste imputée au tour d’origine indiqué par la carte. Les identifiants
+de session, de run et de tour restent des chaînes en JSON et en SQLite.
+
 ## Activer un consommateur
 
 Créer un jeton aléatoire d'au moins 32 caractères, l'enregistrer avec

@@ -46,7 +46,7 @@ impl ToolImages {
             return None;
         }
         let urls = execute
-            .model_images(&paths, &spec.model_id, &spec.session_id)
+            .model_images(&paths, &spec.model_id, spec.session_id.as_str())
             .await;
         if urls.is_empty() {
             return None;

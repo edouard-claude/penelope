@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.144
+
+**Distinguer session, run et tour d’origine pour éviter une imputation croisée (#507).**
+
+TurnSpec emploie les identifiants du kernel. Le bail appartient au tour courant et les coûts au tour d’origine, sans changement des données persistées.
+
 ### 1.0.143
 
 **Séparer le plafond d’appels des échecs et refuser les verdicts contradictoires (#506).**

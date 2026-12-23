@@ -275,7 +275,7 @@ impl AgentLoop {
                     .append(
                         TurnEventKind::LoopAborted
                             .draft(json!({"report": report}))
-                            .session(&spec.session_id),
+                            .session(spec.session_id.as_str()),
                     )
                     .await?;
                 tracing::warn!(session = %spec.session_id, %report, "boucle d'outil arrêtée");
@@ -322,7 +322,7 @@ impl AgentLoop {
                     .append(
                         TurnEventKind::Halted
                             .draft(json!({"tool": call.name, "answer": answer}))
-                            .session(&spec.session_id),
+                            .session(spec.session_id.as_str()),
                     )
                     .await?;
                 tracing::warn!(session = %spec.session_id, tool = %call.name, "tour arrêté sur un refus répété");
@@ -330,7 +330,7 @@ impl AgentLoop {
                     .await?;
                 self.close_pending(conv, sink, NOT_RUN_HALTED).await?;
                 let prov = Provenance {
-                    turn: spec.turn_id.clone(),
+                    turn: spec.origin().map(str::to_owned),
                     ..Default::default()
                 };
                 conv.record_as(&ChatMessage::assistant(&answer), true, &prov)
@@ -537,8 +537,8 @@ impl AgentLoop {
                             "Toujours".into(),
                             "Refuser".into(),
                         ],
-                        Some(&spec.session_id),
-                        spec.run_id.as_deref(),
+                        Some(spec.session_id.as_str()),
+                        spec.run(),
                         false,
                     )
                     .await?;
@@ -611,7 +611,7 @@ impl AgentLoop {
                         "identity": identity,
                         "tool": call.name,
                     }))
-                    .session(&spec.session_id),
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         Ok(identity)
@@ -670,11 +670,11 @@ impl AgentLoop {
             info.effective_name.clone(),
             call.arguments.clone(),
         )
-        .session(&spec.session_id)
+        .session(spec.session_id.as_str())
         .step(&id.0)
         .idempotent(info.idempotent);
         let spec_effect = match &spec.run_id {
-            Some(r) => spec_effect.run(r),
+            Some(r) => spec_effect.run(r.as_str()),
             None => spec_effect,
         };
 
@@ -711,9 +711,9 @@ impl AgentLoop {
                     .maybe_spawn(
                         execute,
                         JobRequest {
-                            session_id: &spec.session_id,
-                            run_id: spec.run_id.as_deref(),
-                            turn_id: spec.turn_id.as_deref(),
+                            session_id: spec.session_id.as_str(),
+                            run_id: spec.run(),
+                            turn_id: spec.origin(),
                             call,
                             tool: &info.effective_name,
                             effect: &id,
@@ -800,7 +800,7 @@ impl AgentLoop {
             .append(
                 TurnEventKind::ToolResult
                     .draft(payload)
-                    .session(&spec.session_id),
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         let mut text = outcome.text.clone();

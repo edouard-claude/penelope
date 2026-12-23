@@ -76,7 +76,7 @@ impl Attempts {
             let mut f = self.failures.lock().unwrap_or_else(|p| p.into_inner());
             *f = (f.0 + 1, Some(e.chars().take(100).collect()));
         }
-        p.turn = spec.turn_id.clone();
+        p.turn = spec.origin().map(str::to_owned);
         p.step = self.step.load(Ordering::SeqCst);
         // Une tentative est toujours celle du dernier appel parti : une réponse vide
         // est épinglée à sa requête comme un échec (§2.2).
@@ -101,7 +101,7 @@ impl Attempts {
         redact(&mut p.partial_reasoning);
         redact(&mut p.error);
         tracing::warn!(
-            turn = spec.turn_id.as_deref(),
+            turn = spec.origin(),
             session = %spec.session_id,
             step = p.step,
             cause = p.cause.as_str(),
@@ -123,7 +123,7 @@ impl Attempts {
             }
             return;
         }
-        if let Err(e) = s.attempts.record(&spec.session_id, &p).await {
+        if let Err(e) = s.attempts.record(spec.session_id.as_str(), &p).await {
             tracing::warn!(session = %spec.session_id, error = %e, "tentative non journalisée");
         }
     }

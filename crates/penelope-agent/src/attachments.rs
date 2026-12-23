@@ -57,7 +57,7 @@ pub(super) async fn reject(
         .append(
             TurnEventKind::AttachmentRejected
                 .draft(serde_json::to_value(&payload)?)
-                .session(&spec.session_id),
+                .session(spec.session_id.as_str()),
         )
         .await?;
     rejected.insert(&payload.images, motif);

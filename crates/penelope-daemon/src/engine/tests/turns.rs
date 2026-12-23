@@ -132,9 +132,9 @@ async fn a_running_turn_absorbs_a_new_message_before_the_next_model_call() {
     provider.reply("fin");
     let cancel = CancelToken::new();
     let spec = TurnSpec {
-        session_id: sid.clone(),
+        session_id: sid.as_str().into(),
         run_id: None,
-        turn_id: Some(turn.id.to_string()),
+        turn_id: Some(turn.id.clone()),
         model_id: "openrouter:mock/model".into(),
         fallback_models: Vec::new(),
         tools: Vec::new(),
@@ -799,6 +799,9 @@ async fn an_approval_suspends_then_a_resume_turn_finishes_the_work() {
         TurnOutcome::Answered { text, .. } => assert_eq!(text, "C'est écrit."),
         other => panic!("{other:?}"),
     }
+    let ledger = &d.services.budget;
+    assert_eq!(ledger.turn_totals(turn.id.as_str()).await.unwrap().0, 2);
+    assert_eq!(ledger.turn_totals(resume.id.as_str()).await.unwrap().0, 0);
     let ws = default_workspaces(&d.services);
     assert_eq!(
         std::fs::read_to_string(ws[0].join("hello.txt")).unwrap(),

@@ -104,7 +104,7 @@ impl<'a> Steering<'a> {
             .append(
                 TurnEventKind::Merged
                     .draft(json!({"turn": spec.turn_id, "count": steers.len(), "phase": "running"}))
-                    .session(&spec.session_id),
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         Ok(())

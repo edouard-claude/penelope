@@ -179,7 +179,7 @@ impl Daemon {
         record_messages(&s, turn, &text, images.is_empty(), episode).await?;
 
         // Tour d'origine : une reprise après approbation compte pour la requête initiale.
-        let origin_turn = origin_turn_of(&s, turn).await?;
+        let origin_turn = penelope_app::engine::origin_turn(&s.approvals, turn).await?;
 
         // 2. Modèle : alias collant, sinon routage.
         let classified = if text.trim().is_empty() && !images.is_empty() {
@@ -193,7 +193,7 @@ impl Daemon {
         let asked = matches!(turn.kind, TurnKind::Message | TurnKind::Trigger);
         let (embedder, asked) = (self.embedder(), if asked { text.as_str() } else { "" });
         let ((alias, model_id), vector) = tokio::join!(
-            self.select_model(&session, &classified, &origin_turn, &cancel),
+            self.select_model(&session, &classified, origin_turn.as_str(), &cancel),
             embeddings::query_vector(&embedder, asked)
         );
 
@@ -201,7 +201,13 @@ impl Daemon {
         // le rôle `image_describe` et jointes en texte (§10.4).
         if turn.kind == TurnKind::Message && !images.is_empty() && !recorded {
             let message = self
-                .photo_message(&text, &images, &model_id, &turn.session_id, &origin_turn)
+                .photo_message(
+                    &text,
+                    &images,
+                    &model_id,
+                    &turn.session_id,
+                    origin_turn.as_str(),
+                )
                 .await;
             let tokens = s.context.estimator.message_tokens(&model_id, &message);
             history
@@ -241,7 +247,7 @@ impl Daemon {
             &crate::compaction::context_of(self),
             &turn.session_id,
             &model_id,
-            Some(&origin_turn),
+            Some(origin_turn.as_str()),
         )
         .await;
         let (mut tiers, recalled) = penelope_conversation::build_turn_prompt(
@@ -287,7 +293,7 @@ impl Daemon {
         let conv = SessionConversation::new(s.clone(), &turn.session_id, &model_id, tiers, episode)
             .with_compactor(Arc::new(compaction::OverflowCompactor {
                 context: crate::compaction::context_of(self),
-                turn_id: Some(origin_turn.clone()),
+                turn_id: Some(origin_turn.0.clone()),
             }));
         let inbox = TurnInbox::for_turn(&s, turn, self.slots.delivery(), &cancel);
 
@@ -297,7 +303,7 @@ impl Daemon {
             .tool_executor(&turn.session_id, origin, &alias, &model_id);
 
         let spec = TurnSpec {
-            session_id: turn.session_id.clone(),
+            session_id: turn.session_id.as_str().into(),
             run_id: None,
             turn_id: Some(origin_turn),
             model_id: model_id.clone(),
@@ -325,7 +331,7 @@ impl Daemon {
             &crate::compaction::context_of(self),
             &turn.session_id,
             &model_id,
-            spec.turn_id.clone(),
+            spec.turn_id.map(|id| id.0),
             conv.wants_compaction(),
         )
         .await;
@@ -388,30 +394,6 @@ async fn record_messages(
         }
     }
     Ok(())
-}
-
-/// Tour d'origine : une reprise après approbation compte pour la requête initiale.
-async fn origin_turn_of(
-    s: &penelope_app::services::Services,
-    turn: &Turn,
-) -> anyhow::Result<String> {
-    Ok(match turn.kind {
-        TurnKind::Resume => {
-            let approval = match turn.payload.get("approval_id").and_then(|a| a.as_str()) {
-                Some(id) => s.approvals.get(id).await?,
-                None => None,
-            };
-            approval
-                .and_then(|a| {
-                    a.payload
-                        .get("turn_id")
-                        .and_then(|t| t.as_str())
-                        .map(String::from)
-                })
-                .unwrap_or_else(|| turn.id.to_string())
-        }
-        _ => turn.id.to_string(),
-    })
 }
 
 impl Core {

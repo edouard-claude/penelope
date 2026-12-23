@@ -43,7 +43,7 @@ impl AgentLoop {
         // Reprises hors boucle : une compaction sur dépassement, une relance sans images.
         let mut recovery = Recovery {
             overflow_compacted: false,
-            rejected: attachments::load(s, &spec.session_id).await?,
+            rejected: attachments::load(s, spec.session_id.as_str()).await?,
             dropped: None,
         };
         // Messages du propriétaire arrivés pendant le tour (§3.4).
@@ -134,7 +134,7 @@ impl AgentLoop {
             attempts.at_step(iteration + 1);
             // Empreinte et fournisseur amont collant : le cache de préfixe reste chaud et
             // un raté est expliqué (issue #17).
-            let previous = s.budget.previous_call(&spec.session_id).await?;
+            let previous = s.budget.previous_call(spec.session_id.as_str()).await?;
             let pinned = sticky_upstream(previous.as_ref(), &spec.model_id, s.clock.now_ms());
             let fingerprint = Fingerprint::of(&messages, &spec.tools);
             let Called { response, hinted } = match self
@@ -167,7 +167,7 @@ impl AgentLoop {
 
             // Ce que l'appel dit de lui-même, pour le journal (T5).
             let prov = Provenance {
-                turn: spec.turn_id.clone(),
+                turn: spec.origin().map(str::to_owned),
                 step: iteration + 1,
                 call: Some(Box::new(CallRecord {
                     system_hash: Some(fingerprint.system_hash.clone()),
@@ -215,8 +215,8 @@ impl AgentLoop {
                 if let Some((hook, note)) = s
                     .hooks
                     .turn_end(
-                        &spec.session_id,
-                        spec.run_id.as_deref(),
+                        spec.session_id.as_str(),
+                        spec.run(),
                         &response.message.text(),
                     )
                     .await
@@ -251,7 +251,7 @@ impl AgentLoop {
                 if let Some(turn_id) = &spec.turn_id
                     && cfg.budget.show_turn_cost_usd > 0.0
                 {
-                    let (calls, turn_cost) = s.budget.turn_totals(turn_id).await?;
+                    let (calls, turn_cost) = s.budget.turn_totals(turn_id.as_str()).await?;
                     if turn_cost >= cfg.budget.show_turn_cost_usd {
                         text.push_str(&format!(
                             "\n\n_Coût de ce tour : {} ({calls} appels au modèle)._",
@@ -361,9 +361,9 @@ impl AgentLoop {
                 system_hash: Some(fingerprint.system_hash.clone()),
                 tools_hash: Some(fingerprint.tools_hash.clone()),
                 miss_cause: miss,
-                session_id: Some(spec.session_id.clone()),
-                run_id: spec.run_id.clone(),
-                turn_id: spec.turn_id.clone(),
+                session_id: Some(spec.session_id.0.clone()),
+                run_id: spec.run().map(str::to_owned),
+                turn_id: spec.origin().map(str::to_owned),
                 model: response.model.clone(),
                 provider: response.provider.clone(),
                 role: Some("chat".into()),
@@ -432,7 +432,7 @@ impl AgentLoop {
                         "retried": retried,
                         "silent": silent,
                     }))
-                    .session(&spec.session_id),
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         Ok(())

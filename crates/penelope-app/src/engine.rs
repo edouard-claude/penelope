@@ -93,3 +93,20 @@ pub trait Transcriber: Send + Sync {
         turn_id: &str,
     ) -> Result<String, String>;
 }
+
+/// Le bail reste sur le tour courant. Une reprise d'accord impute ses
+/// appels à la requête initiale. Les anciennes cartes sans tour gardent
+/// l'identité du tour courant, comme les reprises manuelles.
+pub async fn origin_turn(
+    approvals: &penelope_hitl::ApprovalStore,
+    turn: &penelope_kernel::turn::Turn,
+) -> anyhow::Result<TurnId> {
+    if turn.kind == penelope_kernel::turn::TurnKind::Resume
+        && let Some(id) = turn.payload["approval_id"].as_str()
+        && let Some(a) = approvals.get(id).await?
+        && let Some(original) = a.payload["turn_id"].as_str()
+    {
+        return Ok(original.into());
+    }
+    Ok(turn.id.clone())
+}

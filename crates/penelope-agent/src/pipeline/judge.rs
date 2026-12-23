@@ -201,7 +201,7 @@ impl AgentLoop {
         // Une règle du propriétaire qui nomme une famille de la ligne prime : le juge ne
         // la voit pas.
         if s.policies
-            .owner_rule_in_line(command, spec.run_id.as_deref(), Some(&spec.session_id))
+            .owner_rule_in_line(command, spec.run(), Some(spec.session_id.as_str()))
             .await?
             .is_some()
         {
@@ -213,8 +213,8 @@ impl AgentLoop {
             command,
             cwd: cwd.as_deref(),
             workspaces: &workspaces,
-            session_id: &spec.session_id,
-            turn_id: spec.turn_id.as_deref(),
+            session_id: spec.session_id.as_str(),
+            turn_id: spec.origin(),
         };
         // Le port borne son appel ; la boucle le borne aussi, pour un port qui ne le
         // ferait pas.
@@ -259,7 +259,9 @@ impl AgentLoop {
         };
         // L'automatisme ne vaut que hors du mode « demander tout » de la session.
         let step = match reach.as_ref() {
-            Some(reach) if s.modes.of_session(&spec.session_id).await != ApprovalMode::Ask => {
+            Some(reach)
+                if s.modes.of_session(spec.session_id.as_str()).await != ApprovalMode::Ask =>
+            {
                 self.automation(spec, mode, &j, reach, &line).await?
             }
             _ => None,
@@ -343,7 +345,7 @@ impl AgentLoop {
         }
         let rules = s
             .policies
-            .power_rules(spec.run_id.as_deref(), Some(&spec.session_id))
+            .power_rules(spec.run(), Some(spec.session_id.as_str()))
             .await?;
         let Some((rule, _)) = rules.iter().find(|(_, g)| {
             g.covers(&j.powers, &reach.paths, &reach.hosts)
@@ -369,7 +371,7 @@ impl AgentLoop {
             .append(
                 TurnEventKind::ApprovalJudged
                     .draft(payload)
-                    .session(&spec.session_id),
+                    .session(spec.session_id.as_str()),
             )
             .await?;
         Ok(())

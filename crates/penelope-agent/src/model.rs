@@ -95,7 +95,7 @@ impl AgentLoop {
                     (None, false) => Some(ToolChoice::Auto),
                 },
                 stream: true,
-                session_id: Some(spec.session_id.clone()),
+                session_id: Some(spec.session_id.0.clone()),
                 fallback_models: plan.server_fallbacks(),
                 // Collant pour le modèle principal seulement : un repli change de fournisseur.
                 pinned_upstream: plan.is_primary().then(|| pinned_upstream.clone()).flatten(),
@@ -113,8 +113,8 @@ impl AgentLoop {
                 .plan(
                     penelope_llm::PlannedCall {
                         id: &llm_id,
-                        session_id: Some(&spec.session_id),
-                        run_id: spec.run_id.as_deref(),
+                        session_id: Some(spec.session_id.as_str()),
+                        run_id: spec.run(),
                         model: &model_id,
                         provider: provider.name(),
                         keys,
@@ -151,7 +151,7 @@ impl AgentLoop {
                                             "wait_s": secs,
                                             "error": e.to_string(),
                                         }))
-                                        .session(&spec.session_id),
+                                        .session(spec.session_id.as_str()),
                                 )
                                 .await?;
                             if !sleep_unless_cancelled(&spec.cancel, secs).await {
@@ -214,7 +214,7 @@ impl AgentLoop {
                             .append(
                                 TurnEventKind::LlmFallbackUsed
                                     .draft(json!({"requested": requested, "served": r.model}))
-                                    .session(&spec.session_id),
+                                    .session(spec.session_id.as_str()),
                             )
                             .await?;
                         sink.emit(TurnEvent::Model {
@@ -326,10 +326,10 @@ async fn watch_served(
         now_ms: s.clock.now_ms(),
     };
     let place = Place {
-        session: Some(&spec.session_id),
+        session: Some(spec.session_id.as_str()),
         origin: None,
     };
-    let key = fallback_key(&spec.session_id);
+    let key = fallback_key(spec.session_id.as_str());
     if served == spec.model_id {
         let text = format!("✅ retour sur `{}`", short(served));
         watch.settle(&place, &key, served, &text).await;
@@ -376,7 +376,8 @@ async fn credits_failure(
         at_ms: now,
         until_ms: e.retry_after.map(|w| now + w as i64 * 1000),
     };
-    if let Err(err) = penelope_app::credits::record(&s.store, &spec.session_id, &stop).await {
+    if let Err(err) = penelope_app::credits::record(&s.store, spec.session_id.as_str(), &stop).await
+    {
         tracing::warn!(error = %err, "arrêt faute de crédits non rangé");
     }
     failure.message = stop.failure_text(&s.config.config().owner.timezone);

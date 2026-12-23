@@ -139,7 +139,7 @@ impl TurnGuard for BudgetGuard {
         let cfg = s.config.config();
         let statuses = s
             .budget
-            .status(&cfg.budget, Some(&spec.session_id), spec.run_id.as_deref())
+            .status(&cfg.budget, Some(spec.session_id.as_str()), spec.run())
             .await?;
         // Une mission porte son propre budget (#364) : celui de la session ne l'arrête pas,
         // le plafond du jour si.
@@ -164,7 +164,7 @@ impl TurnGuard for BudgetGuard {
         );
         let approval_id = match s
             .approvals
-            .find_for_call(&spec.session_id, &call_id)
+            .find_for_call(spec.session_id.as_str(), &call_id)
             .await?
         {
             Some(a) if a.state == ApprovalState::Pending => a.id.0.clone(),
@@ -185,8 +185,8 @@ impl TurnGuard for BudgetGuard {
                             "run_id": spec.run_id,
                         }),
                         vec!["+5 $".into(), "+20 $".into(), "Arrêter".into()],
-                        Some(&spec.session_id),
-                        spec.run_id.as_deref(),
+                        Some(spec.session_id.as_str()),
+                        spec.run(),
                         false,
                     )
                     .await?
@@ -199,7 +199,7 @@ impl TurnGuard for BudgetGuard {
         let owner_session = exceeded.scope == penelope_kernel::budget::BudgetScope::Session
             && spec.run_id.is_none()
             && s.sessions
-                .kind(&spec.session_id)
+                .kind(spec.session_id.as_str())
                 .await?
                 .is_some_and(|k| k == penelope_kernel::session::SessionKind::Chat);
         if owner_session {
@@ -224,7 +224,12 @@ impl TurnGuard for CallCapGuard {
             return Ok(GuardVerdict::Proceed);
         };
         let max = cx.agent.max_iterations;
-        let (calls, _) = cx.agent.services.budget.turn_totals(turn_id).await?;
+        let (calls, _) = cx
+            .agent
+            .services
+            .budget
+            .turn_totals(turn_id.as_str())
+            .await?;
         if calls >= max as i64 {
             return Ok(GuardVerdict::Stop(TurnOutcome::call_limit(max)));
         }
@@ -242,7 +247,7 @@ async fn in_mission(cx: &TurnContext<'_>) -> bool {
             .agent
             .services
             .modes
-            .of_turn(&cx.spec.session_id, None)
+            .of_turn(cx.spec.session_id.as_str(), None)
             .await
             == ApprovalMode::Unattended
 }
@@ -268,7 +273,7 @@ impl TurnGuard for CostCheckpointGuard {
         if step <= 0.0 || spec.run_id.is_some() || in_mission(cx).await {
             return Ok(GuardVerdict::Proceed);
         }
-        let (calls, turn_cost) = s.budget.turn_totals(turn_id).await?;
+        let (calls, turn_cost) = s.budget.turn_totals(turn_id.as_str()).await?;
         if turn_cost < step {
             return Ok(GuardVerdict::Proceed);
         }
@@ -277,7 +282,7 @@ impl TurnGuard for CostCheckpointGuard {
         let usd = penelope_kernel::budget::usd;
         let prior = s
             .approvals
-            .find_for_call(&spec.session_id, &call_id)
+            .find_for_call(spec.session_id.as_str(), &call_id)
             .await?;
         match prior.map(|a| (a.state, a.id.0)) {
             Some((ApprovalState::Approved, _)) => Ok(GuardVerdict::Proceed),
@@ -310,7 +315,7 @@ impl TurnGuard for CostCheckpointGuard {
                             "reason": reason,
                         }),
                         vec!["Continuer".into(), "Arrêter".into()],
-                        Some(&spec.session_id),
+                        Some(spec.session_id.as_str()),
                         None,
                         false,
                     )
@@ -354,7 +359,7 @@ impl AgentLoop {
         if every == 0 {
             return Ok(None);
         }
-        let (calls, turn_cost) = s.budget.turn_totals(turn_id).await?;
+        let (calls, turn_cost) = s.budget.turn_totals(turn_id.as_str()).await?;
         if calls == 0 || calls % every != 0 {
             return Ok(None);
         }
