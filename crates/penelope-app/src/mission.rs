@@ -441,7 +441,7 @@ pub async fn stop(s: &Services, session_id: &str) -> anyhow::Result<Mission> {
                 .ok_or_else(|| anyhow::anyhow!("mission illisible"));
         }
         // La vérification en cours meurt avec la mission : son verdict ne relance rien.
-        check::interrupt(s, session_id);
+        check::interrupt(s, &m);
         finished(s, &m).await;
     }
     Ok(m)
@@ -459,7 +459,7 @@ pub async fn block(s: &Services, session_id: &str, reason: &str) -> anyhow::Resu
     m.state = State::Blocked;
     m.note = format!("🧱 Mission bloquée : {reason}");
     if advance(s, &mut m).await? {
-        check::interrupt(s, session_id);
+        check::interrupt(s, &m);
         finished(s, &m).await;
     }
     Ok(())

@@ -23,21 +23,21 @@ pub async fn run_pool(daemon: Arc<Daemon>) {
         // `runners.count` runners (#84).
         let holder = format!("runner-{i}");
         let d = daemon.clone();
-        tasks.push(penelope_app::tasks::spawn_supervised(
+        tasks.push(AbortOnDrop(penelope_app::tasks::spawn_supervised(
             &daemon.supervision(),
             holder.clone(),
             move || runner_loop(d.clone(), holder.clone(), heartbeat),
-        ));
+        )));
     }
-    for t in tasks {
-        let _ = t.await;
+    for t in &mut tasks {
+        let _ = (&mut t.0).await;
     }
 }
 
-/// Arrête le battement du bail quoi qu'il arrive au tour, panique comprise.
-struct StopBeat(tokio::task::JoinHandle<()>);
+/// Le pool possède ses runners et chaque tour son battement, même après annulation.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-impl Drop for StopBeat {
+impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -188,7 +188,7 @@ async fn run_and_deliver(
         )
     };
 
-    let beat = StopBeat(beat);
+    let beat = AbortOnDrop(beat);
     let generation = penelope_app::mission::load(&daemon.services, &turn.session_id)
         .await
         .map(|m| m.generation);
@@ -517,18 +517,22 @@ mod tests {
         assert_eq!(*channel.0.lock().unwrap(), Some(message_origin(3)));
     }
 
-    #[tokio::test]
-    async fn the_pool_answers_queued_turns_and_waiters_get_the_outcome() {
+    async fn pool_daemon() -> (tempfile::TempDir, Arc<Daemon>) {
         let dir = tempfile::tempdir().unwrap();
         let clock: penelope_kernel::clock::SharedClock =
             Arc::new(penelope_kernel::clock::SystemClock);
-        let _ = TestClock::default();
         let s = Arc::new(
             penelope_app::services::Services::for_tests(dir.path().to_path_buf(), clock)
                 .await
                 .unwrap(),
         );
         let d = Arc::new(Daemon::from_services(s));
+        (dir, d)
+    }
+
+    #[tokio::test]
+    async fn the_pool_answers_queued_turns_and_waiters_get_the_outcome() {
+        let (_dir, d) = pool_daemon().await;
         let p = Arc::new(MockProvider::new());
         p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse du pool");
@@ -568,15 +572,8 @@ mod tests {
     /// `runners.count` runners vivants.
     #[tokio::test]
     async fn a_panicking_turn_neither_kills_its_runner_nor_locks_its_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let clock: penelope_kernel::clock::SharedClock =
-            Arc::new(penelope_kernel::clock::SystemClock);
-        let s = Arc::new(
-            penelope_app::services::Services::for_tests(dir.path().to_path_buf(), clock)
-                .await
-                .unwrap(),
-        );
-        let d = Arc::new(Daemon::from_services(s.clone()));
+        let (_dir, d) = pool_daemon().await;
+        let s = &d.services;
         let p = Arc::new(MockProvider::new());
         p.push(penelope_llm::mock::Scripted::Panic(
             "boum dans le fournisseur".into(),
@@ -604,6 +601,7 @@ mod tests {
         }
 
         p.reply(r#"{"complexity":"low"}"#);
+        assert!(!d.bus.is_active(&sid), "tour fantôme après panique");
         p.reply("réponse après la panique");
         let id = d
             .enqueue_message(&sid, "et maintenant, où en est-on ?", &Origin::Cli, None)
@@ -632,15 +630,8 @@ mod tests {
     /// et ne touche pas au tour de son successeur.
     #[tokio::test]
     async fn a_runner_that_lost_its_lease_delivers_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let clock: penelope_kernel::clock::SharedClock =
-            Arc::new(penelope_kernel::clock::SystemClock);
-        let s = Arc::new(
-            penelope_app::services::Services::for_tests(dir.path().to_path_buf(), clock)
-                .await
-                .unwrap(),
-        );
-        let d = Arc::new(Daemon::from_services(s.clone()));
+        let (_dir, d) = pool_daemon().await;
+        let s = &d.services;
         let p = Arc::new(MockProvider::new());
         p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse qui ne partira pas");
@@ -689,5 +680,23 @@ mod tests {
             (state.as_str(), holder.as_str()),
             ("leased", "runner-voleur")
         );
+    }
+
+    #[tokio::test]
+    async fn aborting_the_pool_does_not_detach_its_runners() {
+        let (_dir, d) = pool_daemon().await;
+        let pool = tokio::spawn(run_pool(d.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while d.tasks.alive("runner-") == 0 {
+                tokio::task::yield_now().await;
+            }
+            pool.abort();
+            assert!(pool.await.unwrap_err().is_cancelled());
+            while d.tasks.alive("runner-") != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("runners encore détachés");
     }
 }

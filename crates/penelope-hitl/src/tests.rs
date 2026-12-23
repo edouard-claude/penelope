@@ -255,3 +255,28 @@ async fn unreadable_approved_request_is_not_an_authorization() {
         assert!(!error.contains("secret-invalide"));
     }
 }
+
+#[tokio::test]
+async fn late_approval_cannot_win_before_the_expiry_sweep() {
+    let clock = TestClock::default();
+    let a = approvals(clock.clone()).with_ttl_ms(3600000);
+    let request = make(&a).await;
+    let barrier = tokio::sync::Barrier::new(2);
+    let (decision, ()) = tokio::join!(
+        async {
+            barrier.wait().await;
+            a.decide(request.id.as_str(), &Decision::approve_once("cli"))
+                .await
+        },
+        async {
+            clock.advance_hours(1);
+            barrier.wait().await;
+        }
+    );
+    assert!(decision.is_err());
+    assert_eq!(a.expire_due().await.unwrap().len(), 1);
+    assert_eq!(
+        a.get(request.id.as_str()).await.unwrap().unwrap().state,
+        ApprovalState::Expired
+    );
+}

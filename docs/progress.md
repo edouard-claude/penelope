@@ -12,6 +12,12 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.150
+
+**Lier la durée des tâches au tour et refuser les accords tardifs (#512).**
+
+La disparition du pool annule ses runners. Une panique libère le tour actif, une vérification ne survit pas à sa génération et une carte expirée ne peut plus autoriser un effet entre deux balayages.
+
 ### 1.0.149
 
 **Limiter les capacités du pilote de mission (#511).**

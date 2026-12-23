@@ -161,10 +161,17 @@ where
     tokio::spawn(async move {
         let mut backoff = Duration::from_secs(1);
         loop {
+            struct Alive<'a>(&'a Tasks, &'a str);
+            impl Drop for Alive<'_> {
+                fn drop(&mut self) {
+                    self.0.set_alive(self.1, false);
+                }
+            }
             sup.tasks.set_alive(&name, true);
+            let alive = Alive(&sup.tasks, &name);
             let started = tokio::time::Instant::now();
             let outcome = std::panic::AssertUnwindSafe(make()).catch_unwind().await;
-            sup.tasks.set_alive(&name, false);
+            drop(alive);
             let Err(payload) = outcome else {
                 if !sup.handle.is_shutting_down() {
                     tracing::warn!(tache = %name, "boucle de fond terminée hors arrêt");
@@ -345,5 +352,31 @@ mod tests {
             .await
             .expect("arrêt immédiat")
             .unwrap();
+    }
+    #[tokio::test]
+    async fn aborted_supervision_releases_its_slot() {
+        let (_dir, sup) = supervision().await;
+        for abort in [true, false] {
+            let barrier = Arc::new(tokio::sync::Barrier::new(2));
+            let started = barrier.clone();
+            let task = spawn_supervised(&sup, "cancel", move || {
+                let started = started.clone();
+                async move {
+                    started.wait().await;
+                    started.wait().await;
+                }
+            });
+            barrier.wait().await;
+            assert_eq!(sup.tasks.alive("cancel"), 1);
+            if abort {
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+            } else {
+                sup.handle.shutdown();
+                barrier.wait().await;
+                task.await.unwrap();
+            }
+            assert_eq!(sup.tasks.alive("cancel"), 0);
+        }
     }
 }

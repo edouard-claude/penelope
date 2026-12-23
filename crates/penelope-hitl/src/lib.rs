@@ -200,6 +200,8 @@ impl Decision {
 pub enum HitlError {
     #[error("stockage : {0}")]
     Store(#[from] penelope_store::StoreError),
+    #[error("demande {0} expirée")]
+    Expired(String),
     #[error("demande {0} introuvable")]
     NotFound(String),
     #[error("demande {id} déjà tranchée : {state} par {by} à {at}")]
@@ -400,11 +402,8 @@ impl ApprovalStore {
         d: &Decision,
         effect: Option<(EffectId, UnknownDecision)>,
     ) -> Result<ApprovalRequest> {
-        let (id_s, now, now_ms) = (
-            id.to_string(),
-            self.clock.now_rfc3339(),
-            self.clock.now_ms(),
-        );
+        let id_s = id.to_string();
+        let clock = self.clock.clone();
         let state = if d.approved {
             ApprovalState::Approved
         } else {
@@ -419,11 +418,15 @@ impl ApprovalStore {
 
         let durable = effect.is_some();
         let write = move |tx: &penelope_store::rusqlite::Transaction<'_>| {
+            // Observer l'heure sous le verrou d'écriture. Le balayage reste
+            // responsable de la transition expired et de la notification du run.
+            let now_ms = clock.now_ms();
+            let now = ms_to_rfc3339(now_ms);
             let n = tx.execute(
                 "UPDATE approval_requests
                      SET state=?2, decision=?3, reason=?4, decided_by='owner', decided_via=?5,
                          decided_at=?6, rule_created=?7
-                     WHERE id=?1 AND state='pending' AND (kind='effect_unknown')=?8",
+                     WHERE id=?1 AND state='pending' AND expires_at>?6 AND (kind='effect_unknown')=?8",
                 params![
                     id_s,
                     state.as_str(),
@@ -461,6 +464,9 @@ impl ApprovalStore {
             .await?
             .ok_or_else(|| HitlError::NotFound(id.to_string()))?;
         if !updated {
+            if req.state == ApprovalState::Pending && req.expires_at <= self.clock.now_rfc3339() {
+                return Err(HitlError::Expired(id.into()));
+            }
             return Err(HitlError::AlreadyDecided {
                 id: id.to_string(),
                 state: req.state.as_str().to_string(),

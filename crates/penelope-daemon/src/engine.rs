@@ -55,7 +55,7 @@ impl Daemon {
             tracing::warn!(turn = %turn.id, %error, "événement de fusion non enregistré");
         }
         let origin = &input.origin;
-        let active = self.bus.begin(turn.id.as_str(), &turn.session_id, origin);
+        let active = self.bus.enter(turn.id.as_str(), &turn.session_id, origin);
         let sink = BusSink {
             bus: self.bus.clone(),
             turn_id: turn.id.as_str().to_string(),
@@ -65,7 +65,7 @@ impl Daemon {
         // Un tour tombé avant sa boucle est borné ici : chaque sortie a son `turn.finished`.
         let meta = penelope_agent::TurnMeta::of(turn);
         let result = self
-            .execute_turn(turn, input, active.cancel.clone(), &sink, &meta)
+            .execute_turn(turn, input, active.cancel_token(), &sink, &meta)
             .await;
         crate::agent::close_unopened(&self.services, &turn.session_id, &meta, &result).await;
         let outcome = match result {
@@ -77,7 +77,7 @@ impl Daemon {
                 }
             }
         };
-        self.bus.end(&turn.session_id, turn.id.as_str());
+        drop(active);
         self.handle.record_turn();
         // Un tour a pu écrire en mémoire ou créer une intention : vecteurs manquants.
         embeddings::spawn_backfill(self.embedder());
