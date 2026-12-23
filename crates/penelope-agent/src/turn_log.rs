@@ -75,11 +75,9 @@ fn turn_end(outcome: &anyhow::Result<TurnOutcome>) -> TurnEnd {
         Ok(TurnOutcome::LoopAborted { report, .. }) => TurnEnd::LoopAborted {
             report: report.clone(),
         },
-        Ok(TurnOutcome::Failed { error }) if error.starts_with(CALLS_EXHAUSTED) => {
-            TurnEnd::CallsExhausted {
-                error: error.clone(),
-            }
-        }
+        Ok(TurnOutcome::CallLimit { error }) => TurnEnd::CallsExhausted {
+            error: error.clone(),
+        },
         Ok(TurnOutcome::Failed { error }) => TurnEnd::Failed {
             error: error.clone(),
         },

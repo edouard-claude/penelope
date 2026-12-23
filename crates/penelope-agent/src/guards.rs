@@ -226,12 +226,7 @@ impl TurnGuard for CallCapGuard {
         let max = cx.agent.max_iterations;
         let (calls, _) = cx.agent.services.budget.turn_totals(turn_id).await?;
         if calls >= max as i64 {
-            return Ok(GuardVerdict::Stop(TurnOutcome::Failed {
-                error: format!(
-                    "{CALLS_EXHAUSTED} en {max} appels au modèle (reprises après \
-                     approbation comprises)"
-                ),
-            }));
+            return Ok(GuardVerdict::Stop(TurnOutcome::call_limit(max)));
         }
         Ok(GuardVerdict::Proceed)
     }

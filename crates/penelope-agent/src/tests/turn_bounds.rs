@@ -141,10 +141,7 @@ async fn the_call_cap_closes_the_turn_as_calls_exhausted() {
     }
     let sid = session(&s).await;
     let (out, _, finished) = bounded(&s, &p, &spec(&sid)).await;
-    assert!(
-        matches!(&out, TurnOutcome::Failed { error } if error.starts_with(CALLS_EXHAUSTED)),
-        "{out:?}"
-    );
+    assert!(matches!(&out, TurnOutcome::CallLimit { .. }), "{out:?}");
     assert_eq!(finished["reason"], "calls_exhausted");
 }
 

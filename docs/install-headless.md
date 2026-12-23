@@ -3436,6 +3436,12 @@ réellement le résultat attendu. Un code de sortie nul indique seulement que ce
 commande a réussi. Sans `--check`, le résultat annoncé reste `reported` et un workflow
 attend un accord explicite. Utilise `penelope mission stop` pour arrêter la mission.
 
+Le moteur reconnaît une unique phrase finale `MISSION TERMINÉE` ou `MISSION BLOQUÉE`,
+ou une réponse JSON entière comme `{"verdict":"done"}` (valeurs `done`, `blocked`,
+`continue`). Un doublon ou deux marqueurs contradictoires ne certifient rien.
+Un plafond d’appels permet de poursuivre sans incrémenter les échecs, même si son
+libellé change. Avant un retour à 1.0.142, laisser finir les suites en attente.
+
 Si la dépense de session est illisible ou incohérente à la fin du tour, la mission
 passe en attente. Aucun nouveau tour ni contrôle externe ne part. Vérifier le
 diagnostic de la base et les coûts avec `penelope doctor` et `penelope usage`.

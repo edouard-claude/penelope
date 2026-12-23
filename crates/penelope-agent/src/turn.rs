@@ -268,9 +268,7 @@ impl AgentLoop {
             // Sinon, l'itération suivante résout les appels qui viennent d'être écrits.
         }
 
-        Ok(TurnOutcome::Failed {
-            error: format!("{CALLS_EXHAUSTED} en {} itérations", self.max_iterations),
-        })
+        Ok(TurnOutcome::call_limit(self.max_iterations))
     }
 
     /// Un appel au modèle a échoué : `None` si une reprise permet de reconstruire la

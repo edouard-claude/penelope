@@ -145,7 +145,9 @@ pub fn outcome_json(session_id: &str, turn_id: &str, o: &TurnOutcome) -> Value {
                 "text": penelope_agent::budget_exceeded_text(scope, *spent_usd, *limit_usd),
             }),
         ),
-        TurnOutcome::Failed { error } => ("failed", json!({"error": error})),
+        TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
+            ("failed", json!({"error": error}))
+        }
     };
     let mut v = json!({"session": session_id, "turn": turn_id, "outcome": kind});
     if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
@@ -189,10 +191,12 @@ fn to_stream_event(ev: &penelope_app::bus::BusEvent) -> Option<StreamEvent> {
             session_id,
             text: text.clone(),
         },
-        BusKind::Finished(TurnOutcome::Failed { error }) => StreamEvent::Error {
-            session_id: Some(session_id),
-            message: error.clone(),
-        },
+        BusKind::Finished(TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error }) => {
+            StreamEvent::Error {
+                session_id: Some(session_id),
+                message: error.clone(),
+            }
+        }
         // L'événement d'approbation est déjà parti pendant le tour.
         BusKind::Finished(TurnOutcome::AwaitingApproval { .. }) => return None,
         BusKind::Finished(TurnOutcome::Cancelled) => StreamEvent::Error {
@@ -231,4 +235,40 @@ pub(super) async fn write_line<W: tokio::io::AsyncWrite + Unpin>(
     out.write_all(body.as_bytes()).await?;
     out.flush().await?;
     Ok(())
+}
+
+#[test]
+fn rpc_distinguishes_turn_stops_and_keeps_the_call_limit_error() {
+    let budget = TurnOutcome::BudgetExceeded {
+        scope: "run".into(),
+        spent_usd: 1.,
+        limit_usd: 1.,
+    };
+    let aborted = TurnOutcome::LoopAborted {
+        report: "trace".into(),
+        answer: "arrêt".into(),
+        choices: vec![],
+    };
+    for (outcome, kind) in [
+        (TurnOutcome::call_limit(3), "failed"),
+        (TurnOutcome::Cancelled, "cancelled"),
+        (budget, "budget_exceeded"),
+        (aborted, "loop_aborted"),
+    ] {
+        let reply = outcome_json("s", "t", &outcome);
+        assert_eq!(reply["outcome"], kind);
+        let event = penelope_app::bus::BusEvent {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            origin: penelope_app::bus::Origin::Cli,
+            kind: BusKind::Finished(outcome),
+        };
+        let error = to_stream_event(&event);
+        assert!(matches!(&error,Some(StreamEvent::Error{message,..}) if !message.is_empty()));
+        if kind == "failed" {
+            assert!(
+                matches!(error,Some(StreamEvent::Error{message,..}) if message==reply["error"])
+            );
+        }
+    }
 }

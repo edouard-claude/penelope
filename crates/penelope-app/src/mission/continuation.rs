@@ -32,7 +32,9 @@ pub async fn close(
     generation: Option<String>,
 ) -> penelope_kernel::error::Result<()> {
     let closure = match outcome {
-        TurnOutcome::Failed { error } => Closure::Failed(error.clone()),
+        TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
+            Closure::Failed(error.clone())
+        }
         TurnOutcome::Cancelled => Closure::Cancelled,
         _ => Closure::Done,
     };
@@ -85,18 +87,17 @@ pub async fn drive(s: &Services, ports: &dyn MissionPorts, sid: &str) -> anyhow:
             if r.checking {
                 return Ok(None);
             }
-            if m.check.is_some()
-                && matches!(&r.outcome,TurnOutcome::Answered{text,..} if verdict(text,DONE))
-            {
+            let signal = Signal::read(&r.outcome);
+            if m.check.is_some() && signal == Signal::Done {
                 r.checking = true;
                 raw = serde_json::to_string(&r)?;
                 kv_set(tx, &k, &raw)?;
             }
-            Ok(Some((m, r, raw)))
+            Ok(Some((m, r, raw, signal)))
         })
         .await?;
-    if let Some((m, r, raw)) = work {
-        apply(s, ports, m, &r.outcome, r.source, raw).await?;
+    if let Some((m, r, raw, signal)) = work {
+        apply(s, ports, m, &r.outcome, r.source, raw, signal).await?;
     }
     Ok(())
 }
@@ -112,9 +113,10 @@ async fn apply(
     outcome: &TurnOutcome,
     source: String,
     raw: String,
+    signal: Signal,
 ) -> anyhow::Result<()> {
     let previous = m.turns;
-    let next = match decide(s, &mut m, outcome).await {
+    let next = match decide_with(s, &mut m, outcome, signal).await {
         // Un reçu ignoré ne doit pas réserver la session indéfiniment.
         // Ne retirer que la version lue, sans publier le compteur de decide.
         Next::Ignore => {

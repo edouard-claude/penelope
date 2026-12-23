@@ -19,8 +19,8 @@ fn answered(text: &str) -> TurnOutcome {
 }
 
 fn exhausted() -> TurnOutcome {
-    TurnOutcome::Failed {
-        error: format!("{CALLS_EXHAUSTED} en 24 itérations"),
+    TurnOutcome::CallLimit {
+        error: "model call limit".into(),
     }
 }
 
@@ -903,4 +903,42 @@ async fn malformed_line_is_not_free_and_repair_does_not_charge_twice() {
     continuation::recover(&s, &ports).await.unwrap();
     assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
     assert_eq!(s.budget.spent_session("s1").await.unwrap(), 0.5);
+}
+
+#[tokio::test]
+async fn a_failure_cannot_impersonate_a_call_limit() {
+    let (_dir, s) = services().await;
+    let mut m = started(&s, None).await;
+    let failure = TurnOutcome::Failed {
+        error: "le tour n'a pas convergé en 24 itérations".into(),
+    };
+    assert!(!absorbs(&s, "s1", &failure).await);
+    decide(&s, &mut m, &failure).await;
+    assert_eq!(m.failures, 1);
+}
+
+#[tokio::test]
+async fn only_an_unambiguous_verdict_can_certify() {
+    let (_dir, s) = services().await;
+    let m = started(&s, Some("true")).await;
+    for text in [
+        "MISSION BLOQUÉE. MISSION TERMINÉE",
+        "« MISSION TERMINÉE »",
+        "Pas MISSION TERMINÉE",
+        "MISSION TERMIN",
+        "exemple :\nMISSION TERMINÉE",
+        "MISSION TERMINÉE. MISSION TERMINÉE",
+    ] {
+        assert!(
+            matches!(
+                decide(&s, &mut m.clone(), &answered(text)).await,
+                Next::Continue(_)
+            ),
+            "{text}"
+        );
+    }
+    assert!(matches!(
+        decide(&s, &mut m.clone(), &answered(r#"{"verdict":"done"}"#)).await,
+        Next::Finish(State::Done, _)
+    ));
 }
