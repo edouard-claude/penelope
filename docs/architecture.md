@@ -1,55 +1,8 @@
 # Architecture de Pénélope
 
-## Capacités de mission depuis la 1.0.149
-
-| Zone | Avant extraction | Accès actuel | Test minimal |
-| --- | --- | --- | --- |
-| Décision | Services | État, événement, dépense et heure | Trace en mémoire |
-| Pilote | Services | BudgetLedger, Clock et fonction de vérification | Base en mémoire, horloge de test, verdict injecté |
-| Continuation | Services | Services, transactions et MissionPorts | File et stockage réels, ports simulés |
-
-La composition fournit la fonction de vérification. La boucle d’agent garde
-son accès au stockage pour les crédits, le journal et les échantillons
-d’approbation. Aucun port de canal ne change.
-
-## Décision de mission depuis la 1.0.148
-
-```text
-reçu + état + heure + dépense
-          |
-          v
-       décision ----> Verify(génération, tour, commande)
-          |                       |
-          |                verdict corrélé
-          |                       |
-          v                       v
-       Publish <------------------+
-          |
-          v
-  consommation du reçu + état + éventuelle suite (transaction unique)
-```
-
-La réservation précède la vérification. Après interruption, un résultat perdu
-met la mission en attente. La décision rejette un verdict périmé et le commit
-recontrôle la génération et le compteur persistés. Le budget reste observé
-avant la vérification. Un compteur de tours saturé suspend désormais la mission
-pour éviter tout retour à zéro. Les workflows conservent leur propre moteur.
-
-## Entrées persistées depuis la 1.0.145
-
-La file du noyau isole les lignes illisibles avant attribution du bail.
-À la lecture, `app::engine::input` distingue message, déclenchement planifié,
-réveil par job, nouvelle tentative et reprise après accord. Le daemon valide
-avant les hooks et le modèle. Le JSON d'origine reste intact, extensions et
-images comprises. Une incohérence termine le tour en échec et libère la session.
-
-## Relevé historique
-
-Ce que le code de `main` contient à la 1.0.22 (relevé du 30 septembre 2026) : les 27
-crates, qui dépend de qui, les ports de `penelope-app` et qui les implémente, la frontière
-entre le cœur et le canal, le journal source unique de la conversation, et les règles
-mécaniques qui tiennent le tout. Chaque chiffre se relit avec la commande donnée à côté ;
-ce qui n'est pas encore fait est dit dans la dernière section, jamais présenté comme livré.
+Le binaire compose les services du moteur et les adaptateurs de canal. Pour suivre
+un tour de la file jusqu’au résultat, voir le [parcours du moteur](moteur-mermaid.md).
+Le graphe Cargo et les mesures ci-dessous se relisent depuis la racine du dépôt.
 
 Les décisions qui fondent ce découpage sont [0013](decisions/0013-decoupage-du-daemon.md)
 (le daemon découpé en crates, la passerelle au-dessus) et
@@ -77,7 +30,7 @@ dépend que de crates de niveau strictement inférieur : il n'y a aucun cycle, e
     7   agent   vault   mcp-host
     6   app
     5   workflow
-    4   tools
+    4   tools   agenda-mcp
     3   context   mcp   memory
     2   llm   hitl   skills   telegram
     1   kernel
@@ -88,6 +41,7 @@ Les arêtes qui portent la structure, une fois retirées celles qu'une autre imp
 (réduction transitive) :
 
 ```
+ cli ──────────────► agenda-mcp ──► mcp
  cli ──────────────► evals ──► gateway-telegram ──► daemon
                                 gateway-telegram ──► telegram   (bibliothèque Bot API)
 
@@ -117,40 +71,39 @@ cargo metadata --no-deps --format-version 1 \
 
 ## Les crates
 
-Lignes de `src/` (tests inline et fichiers `tests.rs` compris, `tests/` et `examples/`
-exclus), mesurées à la 1.0.22 :
-`find crates/<crate>/src -name '*.rs' | xargs cat | wc -l`.
+Le tableau présente le rôle de chaque crate. Pour ses dépendances directes,
+utiliser la commande de la section [Les couches](#les-couches).
 
-| Crate | Rôle | Dépendances internes directes | Lignes |
-|---|---|---|---|
-| `penelope-store` | SQLite en WAL, migrations versionnées, acteur écrivain unique | aucune | 2 875 |
-| `penelope-observe` | journaux JSON, caviardage (`Redactor`), détection d'injection, métriques | aucune | 2 277 |
-| `penelope-platform` | la seule crate qui connaît l'OS : dossiers, processus, secrets, bac à sable, service, anti-veille, réduction d'image (`ImageShrinker`), découverte de la machine (`discover`) | aucune | 7 387 |
-| `penelope-kernel` | journal d'événements, ledger d'effets, configuration, sessions, file des tours, budget | store | 11 532 |
-| `penelope-llm` | fournisseurs, catalogue (les modèles locaux rangés à part), routage, coûts, appels d'outils rendus en texte (`sse::text_tool_call`) | kernel, observe, platform, store | 10 082 |
-| `penelope-hitl` | politiques, demandes d'approbation, échantillons du juge (`samples`) | kernel, observe, store | 3 986 |
-| `penelope-skills` | skills, rechargement à chaud | kernel, observe, platform, store | 1 428 |
-| `penelope-telegram` | client Bot API typé, rendu, gabarits, formulaires | kernel, observe, store | 6 304 |
-| `penelope-context` | moteur de contexte, compaction, pliage du journal, projecteur, différence du préfixe (`prompt.updated`) | kernel, llm, observe, store | 14 860 |
-| `penelope-mcp` | client MCP, transports, OAuth | kernel, llm, observe, platform, store | 6 950 |
-| `penelope-memory` | vault, index, rappel, consolidation, signaux d'usage, `owner_quote` | kernel, llm, observe, platform, store | 10 767 |
-| `penelope-tools` | définitions des outils natifs, détecteur de boucles, arguments | hitl, kernel, llm, mcp, memory, observe, platform, skills, store | 6 840 |
-| `penelope-workflow` | schéma, validation, runs et planifications, compilation d'un plan approuvé (`plan`), configuration et verdicts de livraison (`delivery`, `delivery/gate.rs`) | hitl, kernel, llm, observe, platform, store, tools | 9 641 |
-| `penelope-app` | `Services`, les ports, le bus des tours, les boucles supervisées, l'élicitation, la liste d'outils gelée (`frozen_tools`), l'inventaire et la carte de la machine (`machine`, `environment`), le juge (`judge`, `model_judge`) | les douze crates métier ci-dessus sauf telegram | 7 669 |
-| `penelope-agent` | la boucle d'agent et le pipeline d'outils | app, hitl, kernel, llm, observe, store, tools | 8 843 |
-| `penelope-mcp-host` | superviseur des serveurs MCP, OAuth des serveurs | app, kernel, llm, mcp, observe, platform, store | 5 071 |
-| `penelope-vault` | la mémoire en fichiers : pages, concepts, épisodes, notes, revue, signaux d'usage jugés au message suivant (`usage_feedback`) | app, context, hitl, kernel, llm, mcp, memory, observe, platform, store, tools | 6 520 |
-| `penelope-conversation` | conversation d'une session, préfixe retenu et sa différence (`prefix`), compaction de fond et résumé sur le préfixe (`compaction/on_prefix.rs`), titres, alerte de budget | app, context, kernel, llm, observe, store, vault | 4 030 |
-| `penelope-dream` | consolidation nocturne, cartes de contradiction et entrées contestées (`dream/clash.rs`), digest, accueil, ingestion | app, hitl, kernel, llm, memory, observe, platform, store, vault | 8 807 |
-| `penelope-executor` | outils natifs, `self_status`, documentation embarquée, vision, voix, magasin des jobs | app, context, kernel, llm, mcp, memory, observe, platform, skills, store, tools, vault, workflow | 7 228 |
-| `penelope-ops` | doctor (dont `local.rs`, `judge.rs`, `machine.rs`), mise à jour, sauvegarde, Hermes, Codex, purge, fork et retour arrière, arrêts journalisés (`lifecycle`) | app, context, kernel, llm, mcp, memory, observe, platform, skills, store, vault | 13 440 |
-| `penelope-orchestrator` | moteur de workflows, ordonnanceur, veille et réveil (`scheduler/wake.rs`), livraison et gate de production (`workflow/delivery`) | agent, app, conversation, dream, executor, hitl, kernel, llm, mcp, observe, platform, store, tools, vault, workflow | 11 388 |
-| `penelope-daemon` | composition, moteur des tours, coureurs, supervision, RPC | toutes les crates ci-dessus sauf telegram | 14 730 |
-| `penelope-gateway-telegram` | la passerelle Telegram, adaptateur pilotant, trace des outils (`telegram/trace.rs`) | agent, app, context, conversation, daemon, dream, executor, hitl, kernel, llm, mcp-host, memory, observe, ops, orchestrator, platform, skills, store, telegram, vault, workflow | 22 970 |
-| `penelope-evals` | suites déterministes, scénarios rejouables, rejeu | agent, app, context, conversation, daemon, dream, executor, gateway-telegram, hitl, kernel, llm, mcp, mcp-host, memory, observe, ops, orchestrator, platform, skills, store, telegram, tools, vault, workflow | 7 184 |
-| `penelope-agenda-mcp` | le serveur MCP d'agenda CalDAV en lecture (iCalendar, récurrences, `PROPFIND` et `REPORT`), servi par `penelope agenda-mcp` et par son propre binaire | mcp | 3 375 |
-| `penelope-cli` | le binaire `penelope` : CLI, client RPC, composition, `dataset export`, `local install` et `agenda-mcp` sans daemon | agenda-mcp, agent, daemon, evals, gateway-telegram, hitl, kernel, observe, ops, platform, store, telegram, tools, workflow | 4 846 |
-| `penelope-archtest` | les règles d'architecture et le gel | aucune | 4 024 |
+| Crate | Rôle |
+|---|---|
+| `penelope-store` | SQLite en WAL, migrations versionnées, acteur écrivain unique |
+| `penelope-observe` | journaux JSON, caviardage (`Redactor`), détection d'injection, métriques |
+| `penelope-platform` | la seule crate qui connaît l'OS : dossiers, processus, secrets, bac à sable, service, anti-veille, réduction d'image (`ImageShrinker`), découverte de la machine (`discover`) |
+| `penelope-kernel` | journal d'événements, ledger d'effets, configuration, sessions, file des tours, budget |
+| `penelope-llm` | fournisseurs, catalogue (les modèles locaux rangés à part), routage, coûts, appels d'outils rendus en texte (`sse::text_tool_call`) |
+| `penelope-hitl` | politiques, demandes d'approbation, échantillons du juge (`samples`) |
+| `penelope-skills` | skills, rechargement à chaud |
+| `penelope-telegram` | client Bot API typé, rendu, gabarits, formulaires |
+| `penelope-context` | moteur de contexte, compaction, pliage du journal, projecteur, différence du préfixe (`prompt.updated`) |
+| `penelope-mcp` | client MCP, transports, OAuth |
+| `penelope-memory` | vault, index, rappel, consolidation, signaux d'usage, `owner_quote` |
+| `penelope-tools` | définitions des outils natifs, détecteur de boucles, arguments |
+| `penelope-workflow` | schéma, validation, runs et planifications, compilation d'un plan approuvé (`plan`), configuration et verdicts de livraison (`delivery`, `delivery/gate.rs`) |
+| `penelope-app` | `Services`, les ports, le bus des tours, les boucles supervisées, l'élicitation, la liste d'outils gelée (`frozen_tools`), l'inventaire et la carte de la machine (`machine`, `environment`), le juge (`judge`, `model_judge`) |
+| `penelope-agent` | la boucle d'agent et le pipeline d'outils |
+| `penelope-mcp-host` | superviseur des serveurs MCP, OAuth des serveurs |
+| `penelope-vault` | la mémoire en fichiers : pages, concepts, épisodes, notes, revue, signaux d'usage jugés au message suivant (`usage_feedback`) |
+| `penelope-conversation` | conversation d'une session, préfixe retenu et sa différence (`prefix`), compaction de fond et résumé sur le préfixe (`compaction/on_prefix.rs`), titres, alerte de budget |
+| `penelope-dream` | consolidation nocturne, cartes de contradiction et entrées contestées (`dream/clash.rs`), digest, accueil, ingestion |
+| `penelope-executor` | outils natifs, `self_status`, documentation embarquée, vision, voix, magasin des jobs |
+| `penelope-ops` | doctor (dont `local.rs`, `judge.rs`, `machine.rs`), mise à jour, sauvegarde, Hermes, Codex, purge, fork et retour arrière, arrêts journalisés (`lifecycle`) |
+| `penelope-orchestrator` | moteur de workflows, ordonnanceur, veille et réveil (`scheduler/wake.rs`), livraison et gate de production (`workflow/delivery`) |
+| `penelope-daemon` | composition, moteur des tours, coureurs, supervision, RPC |
+| `penelope-gateway-telegram` | la passerelle Telegram, adaptateur pilotant, trace des outils (`telegram/trace.rs`) |
+| `penelope-evals` | suites déterministes, scénarios rejouables, rejeu |
+| `penelope-agenda-mcp` | le serveur MCP d'agenda CalDAV en lecture (iCalendar, récurrences, `PROPFIND` et `REPORT`), servi par `penelope agenda-mcp` et par son propre binaire |
+| `penelope-cli` | le binaire `penelope` : CLI, client RPC, composition, `dataset export`, `local install` et `agenda-mcp` sans daemon |
+| `penelope-archtest` | les règles d'architecture et le gel |
 
 `penelope-cli` dépend de `penelope-hitl` depuis la 1.0.13 (#233) : la lecture des
 échantillons du juge (`penelope dataset export`) vit à côté de leur écriture. Elle dépend
@@ -158,23 +111,29 @@ de `penelope-agenda-mcp` depuis la 1.0.37 (#295, décision
 [0018](decisions/0018-agenda-caldav-en-lecture.md)) : le serveur d'agenda entre dans la
 release sans second binaire à emballer.
 
-221 679 lignes en tout (`find crates/*/src -name '*.rs' | xargs cat | wc -l`). Hors
-fichiers de tests, le plus gros fichier fait 956 lignes
-(`penelope-evals/src/scenario.rs`, puis `penelope-daemon/src/supervisor.rs`, 946) ; aucun
-ne dépasse 1 000 lignes, et la liste de référence du gel est vide (voir plus bas) :
+Deux relevés complémentaires. Le premier compte toutes les lignes Rust de chaque
+`src/`, tests inclus. Le second liste les fichiers de plus de 800 lignes, hors
+`tests.rs`, `*_tests.rs` et dossiers `tests/`. Les tests intégrés à un fichier
+de produit comptent dans sa taille. Pour les seuils bloquants, le test
+d’architecture tient aussi compte des modules de test déclarés dans le budget.
 
 ```bash
+for src in crates/*/src; do
+  printf '%s ' "$src"
+  find "$src" -name '*.rs' -exec cat {} + | wc -l
+done
+
 find crates/*/src -name '*.rs' ! -name 'tests.rs' ! -name '*_tests.rs' ! -path '*/tests/*' \
-  | xargs wc -l | sort -n | tail -7
+  -exec wc -l {} + | awk '$1 > 800 && $2 ~ /[.]rs$/ { print $1, $2 }' | sort -nr
 ```
 
 ### Ce que le daemon garde
 
-`penelope-daemon/src` compte 20 modules (liste blanche `[daemon].modules` du budget) :
+`penelope-daemon/src` regroupe les modules suivants (liste blanche `[daemon].modules` du budget) :
 
 - la composition : `runtime` (`Daemon`, son cœur `Core`, `Hooks`, `Providers`, reprise
   au démarrage, état), `supervisor` (`Daemon::run`, boucles supervisées), `runner`
-  (coureurs de la file des tours) ;
+  (traitement de la file des tours) ;
 - le moteur des tours : `engine` (le tour dans `engine.rs` ; les ports du moteur
   implémentés par `Core` dans `engine/intake.rs`, `engine/models.rs`, `engine/media.rs` ;
   `impl Admin` dans `engine/admin.rs`),
@@ -239,13 +198,60 @@ fichiers ne nomme `Daemon` (R6, T33) :
                                    └── run, recover, run_turn (process)
 ```
 
+## Du tour à la mission
+
+Le tour courant détient le bail. Le coût est imputé au tour d’origine.
+Les identifiants de session, de run et de tour sont des types distincts dans `TurnSpec`.
+
+### Capacités de mission
+
+| Zone | Avant extraction | Accès actuel | Test minimal |
+| --- | --- | --- | --- |
+| Décision | Services | État, événement, dépense et heure | Trace en mémoire |
+| Pilote | Services | BudgetLedger, Clock et fonction de vérification | Base en mémoire, horloge de test, verdict injecté |
+| Continuation | Services | Services, transactions et MissionPorts | File et stockage réels, ports simulés |
+
+La composition fournit la fonction de vérification. La boucle d’agent garde
+son accès au stockage pour les crédits, le journal et les échantillons
+d’approbation. Aucun port de canal ne change.
+
+### Décision de mission
+
+```text
+reçu + état + heure + dépense
+          |
+          v
+       décision ----> Verify(génération, tour, commande)
+          |                       |
+          |                verdict corrélé
+          |                       |
+          v                       v
+       Publish <------------------+
+          |
+          v
+  consommation du reçu + état + éventuelle suite (transaction unique)
+```
+
+La réservation précède la vérification. Après un crash, un résultat perdu
+met la mission en attente. La décision rejette un verdict périmé et le commit
+recontrôle la génération et le compteur persistés. Une annulation explicite arrête la mission. Sans vérification indépendante, le résultat reste annoncé (`Reported`). Un verdict favorable de la vérification permet de conclure (`Done`). Le budget reste observé
+avant la vérification. Un compteur de tours saturé suspend désormais la mission
+pour éviter tout retour à zéro. Les workflows conservent leur propre moteur.
+
+### Entrées persistées
+
+La file du noyau isole les lignes illisibles avant attribution du bail.
+À la lecture, `app::engine::input` distingue message, déclenchement planifié,
+réveil par job, nouvelle tentative et reprise après accord. Le daemon valide
+avant les hooks et le modèle. Le JSON d'origine reste intact, extensions et
+images comprises. Une incohérence termine le tour en échec et libère la session.
+
 ## Les ports
 
 Un port est un trait défini sous la crate qui le consomme, implémenté au-dessus. Presque
 tous vivent dans `penelope-app`, sous toutes les crates du cœur. La colonne « consommé
-par » liste les crates qui en tiennent un `dyn`, hors tests. Le dépôt compte 46 traits
-publics en tout (44 à la 1.0.3 ; `grep -rhoE '^\s*pub trait [A-Za-z_]+' crates/*/src | wc -l`),
-ports compris.
+par » liste les crates qui en tiennent un `dyn`, hors tests. Pour retrouver les déclarations de traits publics, utiliser
+`rg -n '^\s*pub trait ' crates/*/src --type rust`.
 
 ### Ports de `penelope-app`
 
@@ -294,9 +300,9 @@ Ce que `penelope-app` fournit en plus des traits :
 
 La boucle ne reçoit pas `Services` mais `AgentServices` (`ports.rs`) : les registres
 qu'elle touche, quatre ports que seul le daemon sait implémenter sur la base,
-`AttemptSink` et `Judge` (branché par le daemon, `agent.rs`), et depuis la 1.0.22 le
+`AttemptSink` et `Judge` (branché par le daemon, `agent.rs`), et le
 fournisseur des modèles de repli (`FallbackProviders`, posé sur la requête par
-`AgentSpec::with_providers`, `engine.rs`). Le dernier appel d'une session, pour l'audit
+`TurnSpec::with_providers`, `engine.rs`). Le dernier appel d'une session, pour l'audit
 du cache, se lit dans le `BudgetLedger` du noyau (`previous_call`) ; les parties pures de
 l'audit (empreinte, fournisseur collant, cause d'un raté) sont dans `penelope_llm::cache`.
 
@@ -335,15 +341,15 @@ montent sur `Services::for_tests` et `MockProviders`, sans daemon.
 Le cœur ne nomme pas Telegram. La règle est mécanique (`penelope-archtest`,
 `freeze.rs`) :
 
-- 22 crates sont déclarées agnostiques (`CHANNEL_AGNOSTIC_CRATES` : tout le socle, les
-  crates métier sauf `penelope-telegram`, et le cœur jusqu'au daemon) ; 5 ont le droit de
+- Les crates agnostiques sont déclarées dans le test (`CHANNEL_AGNOSTIC_CRATES` : tout le socle, les
+  crates métier sauf `penelope-telegram`, et le cœur jusqu'au daemon) ; les autres ont le droit de
   nommer le canal (`CHANNEL_CRATES` : `penelope-telegram`, la passerelle, la CLI, les
   évaluations, archtest). Une crate qui n'est d'aucun côté fait échouer
   `every_crate_is_on_one_side_of_the_channel_boundary`.
 - Dans une crate agnostique, les lignes de code (hors commentaires et tests) ne citent le
   motif `CHANNEL_PATTERN` (`telegram` en toute casse, `tg_…`, `chat_id`, `topic_id`,
-  `callback_data`, `find_by_topic`) que dans la mesure de `[channel.allowed]` : 35 fichiers,
-  248 mentions en tout, bornes qui ne peuvent que descendre. Les entrées permanentes le
+  `callback_data`, `find_by_topic`) que dans la mesure de `[channel.allowed]` : les plafonds
+  par fichier ne peuvent que descendre. Les entrées permanentes le
   disent en commentaire : l'historique SQL, immuable (`store/migrations.rs`,
   `store/migrations/init.rs`), le schéma qui nomme ses canaux (`kernel/config.rs`,
   `kernel/config/channel.rs`), la forme des jetons (`observe/redact.rs`) et
@@ -409,8 +415,7 @@ faire.
 - Une règle par crate du socle et du cœur (`dependency_rules`, `lib.rs`) : store,
   kernel, observe, platform, llm, context, hitl, telegram, app, mcp-host, vault, ops,
   agent, dream, executor, conversation, orchestrator. Une dépendance hors de la liste
-  échoue (`ca_3_1_dependency_rules_hold`). Les crates sans règle : mcp, memory, skills,
-  tools, workflow, daemon, gateway-telegram, cli, evals, archtest.
+  échoue (`ca_3_1_dependency_rules_hold`). La liste de référence se trouve dans `dependency_rules`.
 - Un test nommé par interdit qui compte : `the_agent_crate_sees_neither_context_memory_channel_nor_daemon`,
   `the_executor_crate_sees_neither_the_daemon_nor_the_agent_loop`,
   `the_conversation_crate_sees_neither_daemon_loop_nor_channel`,
@@ -430,46 +435,39 @@ Les nombres de `crates/penelope-archtest/budget.toml` ne montent jamais :
 `scripts/check-budget.sh` refuse en CI toute remontée sans le trailer
 `Dérogation-budget: #N` (décision 0015).
 
-| Règle | Ce qu'elle tient | Valeur à la 1.0.22 |
-|---|---|---|
-| R1 | plafond d'un fichier source, tests inline compris | 1 000 lignes |
-| R2 | plafond d'un fichier de tests | 1 500 lignes |
-| R3 | liste de référence des fichiers au-dessus, qui ne peut que rétrécir | vide |
-| R4 | plafond de lignes de `penelope-daemon/src` | 14 800 (14 730 mesurées) |
-| R5 | liste blanche des modules du daemon ; `impl Daemon` dans quatre fichiers | 20 modules ; `runtime`, `engine`, `runner`, `supervisor` |
-| R6 | occurrences du type `Daemon` par fichier du daemon | 23, toutes dans les 4 fichiers de `impl_daemon` |
-| R7 | `#[allow(clippy::too_many_lines)]` comptés, seuil du lint à 200 lignes | 0 |
-| R8 | critères d'acceptation `ca_*` qui ne disparaissent pas | 77 |
-| R9 | lignes de produit non couvertes, plafond par crate (`[coverage.uncovered]`) | 27 crates plafonnées |
-| R10 | surfaces visibles sans scénario (`[scenarios].missing`) | vide |
-| frontière canal | voir plus haut | 35 fichiers, 248 mentions |
+Les plafonds et les exceptions sont dans
+[`budget.toml`](../crates/penelope-archtest/budget.toml).
 
-Les valeurs se relisent dans `budget.toml` ; la mesure de R4 avec la commande de la
-section « Les crates ». R10 est vérifiée par `every_visible_surface_has_a_scenario`
+| Règle | Ce qu’elle contrôle | Section du budget |
+|---|---|---|
+| R1 à R3 | Taille des sources et des tests, exceptions historiques | `files` |
+| R4 | Taille du daemon | `crates` |
+| R5 et R6 | Modules, implémentations et usages de `Daemon` | `daemon` |
+| R7 | Dérogations à la limite de longueur des fonctions | `lints` |
+| R8 | Maintien des tests d’acceptation | `ca` |
+| R9 | Lignes de produit non couvertes par crate | `coverage.uncovered` |
+| R10 | Surfaces visibles sans scénario | `scenarios.missing` |
+| Frontière canal | Mentions du canal dans le cœur | `channel.allowed` |
+
+R10 est vérifiée par `every_visible_surface_has_a_scenario`
 (`scenarios.rs`) : chaque commande Telegram, outil natif et méthode RPC est exercé par
-au moins un des 75 scénarios de `crates/penelope-evals/scenarios/`
+au moins un des scénarios de `crates/penelope-evals/scenarios/`
 (`ls -d crates/penelope-evals/scenarios/*/ | wc -l`), ce qu'on lit dans leurs fichiers et
 non dans une déclaration. R11 est tenue par la suite `scenarios` de `penelope-evals`
 (scénarios de session rejouables sans clé).
 
 R9 n'est pas dans `cargo test` : `scripts/coverage-check.sh` mesure
 (`cargo llvm-cov --workspace`, vingt minutes et plus) et compare chaque crate à son plafond
-et au relevé de `main` au point de fourche (`[coverage.main]`, trois crates dispensées avec
+et au relevé de `main` au point de fourche (`[coverage.main]`, crates dispensées avec
 leur raison dans `[coverage.exceptions]`). Il se lance à la main ; `--update` n'abaisse
 jamais qu'à la mesure. Depuis la 1.0.9 (#243), le cliquet de la CI refuse aussi un
 plafond de `[coverage.uncovered]` qui monte ou disparaît.
 
 ## Ce qui reste
 
-- **Découpage sous 800 lignes** (charte §3.4) : cinq fichiers de produit dépassent encore
-  800 lignes (commande de la section « Les crates ») : `penelope-evals/src/scenario.rs`
-  (956), `penelope-daemon/src/supervisor.rs` (946), `penelope-context/src/projector.rs`
-  (846), `penelope-memory/src/candidates.rs` (841) et `penelope-hitl/src/cmdline.rs`
-  (812) ; `penelope-observe/src/redact.rs`, qui en faisait partie à la 1.0.3, est repassé
-  sous la barre avec le type `Redactor` (1.0.18). `supervisor.rs` est presque entièrement
-  un bloc `impl Daemon`, que R6 réserve à quatre fichiers ; le couper demande de convertir
-  des méthodes en fonctions sur `Core` ou sur un port, comme T33 l'a fait pour
-  `engine.rs` (524 lignes).
+- **Découpage sous 800 lignes** (charte §3.4). Le second relevé de la section
+  [Les crates](#les-crates) identifie les candidats à examiner. Ce seuil de revue
+  est distinct des plafonds R1 et R2.
 - **Mesure de R9** : le cliquet refuse en CI un plafond de `[coverage.uncovered]` qui
   monte (#243), mais la mesure elle-même (`scripts/coverage-check.sh`) n'y tourne pas :
   elle est manuelle.
@@ -478,7 +476,7 @@ plafond de `[coverage.uncovered]` qui monte ou disparaît.
   la mère de se replier (décision 0017, écarts restants).
 - **Après la V1** : T34 (registre d'outils natifs enfichable, au lieu des appels
   `Orchestrator::schedule_*` depuis l'exécuteur), T37 (`Origin::Channel` et liaison de
-  session générique : la plupart des 248 mentions restantes du canal y sont).
+  session générique : voir les mentions restantes dans le budget).
 - **Graphe cargo** : `penelope-agent` atteint encore `penelope-context` par
   `penelope-app`, qui porte `Services` et son moteur de contexte ; la règle `reach.rs`
   garantit qu'aucun type ne passe, pas que l'arête disparaisse.

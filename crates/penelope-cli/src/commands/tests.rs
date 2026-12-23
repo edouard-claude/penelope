@@ -907,3 +907,53 @@ fn importing_a_block_takes_only_a_project() {
         c.command
     );
 }
+
+/// L'index `docs/README.md` cite chaque commande visible et chacune de ses
+/// sous-commandes, et ne cite aucune commande disparue.
+#[test]
+fn the_command_index_matches_the_cli() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/README.md");
+    let doc = std::fs::read_to_string(path).unwrap();
+    let (_, rest) = doc
+        .split_once("\n## Commandes en ligne\n")
+        .expect("section");
+    let section = rest.split("\n## ").next().unwrap();
+    // Première colonne seulement ; `\|` y sépare des sous-commandes, pas des cellules.
+    let mut cited: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in section.lines().filter(|l| l.starts_with("| `")) {
+        let row = row.replace("\\|", " ");
+        let cell = row.split('|').nth(1).unwrap();
+        for span in cell.split('`').skip(1).step_by(2) {
+            let mut words = span
+                .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+                .filter(|w| !w.is_empty())
+                .map(str::to_string);
+            let name = words.next().unwrap();
+            cited.entry(name).or_default().extend(words);
+        }
+    }
+    let cli = Cli::command();
+    let (mut missing, mut known) = (Vec::new(), BTreeSet::new());
+    for c in cli.get_subcommands() {
+        known.insert(c.get_name().to_string());
+        known.extend(c.get_all_aliases().map(str::to_string));
+        if c.is_hide_set() || c.get_name() == "help" {
+            continue;
+        }
+        let words = cited.get(c.get_name()).cloned().unwrap_or_default();
+        if !cited.contains_key(c.get_name()) {
+            missing.push(c.get_name().to_string());
+        }
+        for sub in c.get_subcommands().filter(|s| !s.is_hide_set()) {
+            if sub.get_name() != "help" && !words.contains(sub.get_name()) {
+                missing.push(format!("{} {}", c.get_name(), sub.get_name()));
+            }
+        }
+    }
+    let unknown: Vec<_> = cited.keys().filter(|c| !known.contains(*c)).collect();
+    assert!(
+        missing.is_empty() && unknown.is_empty(),
+        "docs/README.md, « Commandes en ligne » : absentes {missing:?}, inconnues {unknown:?}"
+    );
+}
