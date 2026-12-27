@@ -1,3 +1,5 @@
+<img align="right" src="docs/assets/penelope.png" width="72" height="72" alt="">
+
 # Pénélope
 
 [![CI](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml/badge.svg)](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml)
