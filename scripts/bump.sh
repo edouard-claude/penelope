@@ -33,9 +33,10 @@ CURRENT=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 # Les occurrences de la version courante dans Cargo.toml : la ligne `[workspace.package]`
 # et une par `penelope-* = { path = …, version = … }`. Leur nombre suit les crates du
 # workspace (dix-sept avec penelope-app) ; elles doivent toutes être réécrites.
-expected=$(grep -c "\"${CURRENT}\"" Cargo.toml)
-sed -i.bak "s/\"${CURRENT}\"/\"${V}\"/g" Cargo.toml && rm -f Cargo.toml.bak
-n=$(grep -c "\"${V}\"" Cargo.toml)
+internal_versions() { grep -E '^(version = |penelope-[^ ]+ = .*path = "crates/)' Cargo.toml; }
+expected=$(internal_versions | grep -Fc "\"${CURRENT}\"")
+sed -i.bak -E "/^(version = |penelope-[^ ]+ = .*path = \"crates\/)/s/\"${CURRENT}\"/\"${V}\"/g" Cargo.toml && rm -f Cargo.toml.bak
+n=$(internal_versions | grep -Fc "\"${V}\"")
 [ "$n" -eq "$expected" ] || {
     echo "Cargo.toml : $n lignes réécrites, $expected attendues" >&2; exit 1; }
 
