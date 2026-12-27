@@ -31,6 +31,9 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Conversations et mémoire explicitement partagées via JetStream.
+    #[command(subcommand)]
+    Sync(penelope_sync::Command),
     /// Installe le service système.
     Install,
     /// Désinstalle le service système.
@@ -66,16 +69,7 @@ pub enum Command {
         lines: usize,
     },
     /// Dialogue vocal continu au casque (macOS, ffmpeg et ffplay). Ctrl-C pour terminer.
-    Voice {
-        #[arg(long)]
-        session: Option<String>,
-        /// Index du microphone AVFoundation.
-        #[arg(long, default_value = "0")]
-        input: u16,
-        /// Seuil RMS en PCM signé 16 bits.
-        #[arg(long, default_value_t=650, value_parser=clap::value_parser!(u16).range(1..=32767))]
-        threshold: u16,
-    },
+    Voice(VoiceArgs),
     /// Converse avec Pénélope : un message, ou une session interactive sans argument.
     Chat {
         /// Session à utiliser (par défaut : la session courante de la CLI).
@@ -754,7 +748,11 @@ pub enum McpCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum WfCmd {
-    List,
+    List {
+        /// Relire les définitions personnelles avant de les lister.
+        #[arg(long)]
+        refresh: bool,
+    },
     Show {
         id: String,
     },
@@ -968,4 +966,19 @@ pub enum SkillCmd {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct VoiceArgs {
+    /// Client natif : PCM mono s16le 16 kHz sur stdin, événements et WAV sur stdout.
+    #[arg(long, conflicts_with = "input")]
+    pub stdio: bool,
+    #[arg(long)]
+    pub session: Option<String>,
+    /// Index du microphone AVFoundation.
+    #[arg(long, default_value = "0")]
+    pub input: u16,
+    /// Seuil RMS en PCM signé 16 bits.
+    #[arg(long, default_value_t=650, value_parser=clap::value_parser!(u16).range(1..=32767))]
+    pub threshold: u16,
 }

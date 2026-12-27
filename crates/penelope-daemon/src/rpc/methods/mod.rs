@@ -3,9 +3,10 @@
 use super::*;
 
 mod approvals;
+
 mod codex;
 mod doctor;
-mod mcp;
+
 mod memory;
 mod ops;
 mod sessions;
@@ -29,11 +30,30 @@ impl Rpc {
             "config" | "secret" => self.config(method, p).await,
             "model" if method == method::MODEL_AUTH => self.codex(method, p).await,
             "model" => self.models(method, p).await,
-            "mcp" => self.mcp_admin(method, p).await,
+            "mcp" => {
+                penelope_mcp_host::rpc_admin::rpc(
+                    self.services(),
+                    self.daemon.slots.mcp_supervisor(),
+                    method,
+                    p,
+                )
+                .await
+            }
             "mem" | "vault" | "intent" | "onboard" => self.memory(method, p).await,
             "wf" | "schedule" => self.workflows(method, p).await,
             "skill" => self.skills(method, p).await,
             "context" => penelope_conversation::context_report::rpc(self.services(), p).await,
+            "approval" if method == method::APPROVAL_DECIDE => {
+                let id = required_str(p, "id")?;
+                let decision = penelope_orchestrator::cards::decision(
+                    self.services(),
+                    &id,
+                    &required_str(p, "action")?,
+                    p,
+                )
+                .await?;
+                self.decide_and_resume(&id, &decision).await
+            }
             "approvals" | "approve" | "deny" | "quiet" | "policies" | "policy" => {
                 self.approvals(method, p).await
             }

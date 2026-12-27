@@ -1,0 +1,14 @@
+[package]
+name = "penelope-commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Catalogue des commandes du moteur, indépendant du canal"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Contrat sérialisable partagé avec les adaptateurs.
+serde.workspace = true

@@ -59,6 +59,24 @@ pub struct Services {
 }
 
 impl Services {
+    /// Recharge les définitions déposées par le compagnon, sans bloquer la boucle RPC.
+    pub async fn refresh_user_workflows(&self) -> std::result::Result<(), tokio::task::JoinError> {
+        let known = workflow_known_with(
+            &self.config.config(),
+            &self.mcp_tools,
+            &self.workflows,
+            &self.channel,
+        )
+        .await;
+        let registry = self.workflows.clone();
+        let dir = self.platform.dirs.workflows();
+        tokio::task::spawn_blocking(move || {
+            registry.load_dir(&dir, penelope_workflow::registry::Scope::User, &known)
+        })
+        .await?;
+        Ok(())
+    }
+
     /// Construit tous les services à partir d'une racine. `cards` : les cartes du canal,
     /// passées par la composition, pour valider les workflows dès leur chargement.
     pub async fn bootstrap(

@@ -1,0 +1,31 @@
+[package]
+name = "penelope-companion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Cas d’usage partagés des compagnons Pénélope"
+
+[features]
+host = ["dep:tokio", "dep:reqwest"]
+
+[dependencies]
+# Catalogue partagé des commandes et de leur contrat RPC.
+penelope-commands.workspace = true
+# Instantanés et messages du journal.
+serde.workspace = true
+serde_json.workspace = true
+# Blocs des pièces jointes et identifiants hors ligne, y compris sous WebAssembly.
+base64.workspace = true
+uuid = { version = "1", features = ["v4", "js"] }
+# Transport réservé au processus hôte.
+tokio = { version = "1", features = ["time", "net", "rt"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "penelope-companion"
+path = "src/main.rs"
+required-features = ["host"]

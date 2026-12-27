@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Catalogue partagé des commandes et de leur contrat RPC.
+penelope-commands.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

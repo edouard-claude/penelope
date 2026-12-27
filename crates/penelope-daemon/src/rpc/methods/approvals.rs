@@ -7,6 +7,9 @@ impl Rpc {
     pub(super) async fn approvals(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
         let s = self.services();
         match method {
+            method::APPROVALS if p["cards"] == true => {
+                penelope_orchestrator::cards::cards(s, p).await
+            }
             method::APPROVALS => Ok(serde_json::to_value(s.approvals.pending(50).await?)?),
             method::APPROVE => {
                 let id = required_str(p, "id")?;
@@ -96,22 +99,47 @@ impl Rpc {
         {
             anyhow::bail!("demande {id} déjà tranchée : retirée, {why}");
         }
-        let before = Some(asked.state);
-        crate::agent::decide_approval(s, id, decision).await?;
+        let recorded = crate::agent::decide_approval(s, id, decision)
+            .await?
+            .recorded();
         let a = s
             .approvals
             .get(id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("demande {id} introuvable"))?;
-        if before != Some(penelope_hitl::ApprovalState::Pending) {
+        if !recorded {
             anyhow::bail!(
                 "demande {id} déjà tranchée : {} via {}",
                 a.state.as_str(),
                 a.decided_via.clone().unwrap_or_default()
             );
         }
+        if a.kind == penelope_hitl::ApprovalKind::BudgetExceeded
+            && a.payload["budget"] == true
+            && decision.via == "ui"
+            && !penelope_orchestrator::cards::budget_card(
+                &crate::workflow::context_of(&self.daemon),
+                &a,
+                decision,
+            )
+            .await?
+        {
+            return Ok(serde_json::to_value(a)?);
+        }
         // Propositions de mémoire : la décision s'applique ici, aucun tour à reprendre.
         if a.kind == penelope_hitl::ApprovalKind::MemoryProposal {
+            if a.payload["contradiction"] == true {
+                let action = if !decision.approved {
+                    "memory_reject"
+                } else if decision.choice == "memory_as_exception" {
+                    "memory_as_exception"
+                } else {
+                    "memory_accept"
+                };
+                penelope_dream::ingest::apply_contradiction(&self.daemon.dream(), id, action)
+                    .await?;
+                return Ok(serde_json::to_value(a)?);
+            }
             if a.state == penelope_hitl::ApprovalState::Approved {
                 let written =
                     penelope_dream::ingest::apply_memory_proposal(&self.daemon.dream(), id).await?;

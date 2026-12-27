@@ -1,0 +1,14 @@
+{
+  "method": "mcp.prompt",
+  "params": {
+    "name": "absent",
+    "prompt": "revue",
+    "args": {}
+  },
+  "response": {
+    "error": {
+      "code": -32603,
+      "message": "string"
+    }
+  }
+}

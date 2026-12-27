@@ -12,6 +12,22 @@ use tokio::{
 };
 mod detector;
 
+// Longueur réseau (type compris), type ASCII, puis éventuellement un WAV.
+// Aucun texte de conversation dans les journaux du client natif.
+fn packet(mut out: impl std::io::Write, kind: u8, payload: &[u8]) -> std::io::Result<()> {
+    if payload.len() > 16 * 1024 * 1024 {
+        return Err(std::io::Error::other("réponse audio trop longue"));
+    }
+    out.write_all(&(1 + payload.len() as u32).to_be_bytes())?;
+    out.write_all(&[kind])?;
+    out.write_all(payload)?;
+    out.flush()
+}
+
+fn event(kind: u8, payload: &[u8]) -> std::io::Result<()> {
+    packet(std::io::stdout().lock(), kind, payload)
+}
+
 struct Audio {
     stt: (String, Arc<dyn Provider>),
     tts: (String, Arc<dyn Provider>),
@@ -25,7 +41,7 @@ impl Audio {
         let platform = penelope_platform::Platform::bootstrap(cli.home.clone())?;
         let (mut cfg, _) =
             penelope_kernel::Config::read(&std::fs::read_to_string(platform.dirs.config_file())?)?;
-        cfg.validate()?;
+        cfg.validate_local_voice()?;
         let stt = cfg
             .role_model("stt")
             .ok_or_else(|| anyhow::anyhow!("modèle stt absent"))?;
@@ -64,6 +80,7 @@ impl Audio {
         socket: &std::path::Path,
         session: Option<&str>,
         data: Vec<u8>,
+        stdio: bool,
     ) -> anyhow::Result<()> {
         let wav = Wav {
             format: 1,
@@ -86,15 +103,21 @@ impl Audio {
         if text.is_empty() {
             return Ok(());
         }
-        eprintln!("› {text}");
-        let result = crate::client::call_stream(
-            socket,
-            m::CHAT_STREAM,
-            json!({"session":session,"text":text}),
-            |_| {},
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        if !stdio {
+            eprintln!("› {text}");
+        }
+        let result = if let Some(shared) = session.and_then(|s| s.strip_prefix("sync:")) {
+            json!({"outcome":"answered","text":penelope_sync::chat(shared,text).await?})
+        } else {
+            crate::client::call_stream(
+                socket,
+                m::CHAT_STREAM,
+                json!({"session":session,"text":text}),
+                |_| {},
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+        };
         let answer = match result["outcome"].as_str() {
             Some("answered") => result["text"].as_str().unwrap_or_default(),
             Some("awaiting_approval") => {
@@ -102,7 +125,9 @@ impl Audio {
             }
             _ => anyhow::bail!("tour interrompu ou en échec"),
         };
-        println!("{answer}");
+        if !stdio {
+            println!("{answer}");
+        }
         let body: String = speech_text(answer).chars().take(self.limit).collect();
         for part in chunks(&body, 350) {
             let bytes = timeout(
@@ -112,6 +137,10 @@ impl Audio {
             .await?
             .map_err(|e| anyhow::anyhow!("{}", e.message))?;
             Wav::parse(&bytes).map_err(anyhow::Error::msg)?;
+            if stdio {
+                event(b'W', &bytes)?;
+                continue;
+            }
             let mut player = Process::new("ffplay")
                 .args(["-nodisp", "-autoexit", "-loglevel", "error", "-i", "pipe:0"])
                 .stdin(Stdio::piped())
@@ -129,14 +158,24 @@ impl Audio {
     }
 }
 
-pub(super) async fn run(
-    cli: &Cli,
-    session: Option<String>,
-    input: u16,
-    threshold: u16,
-) -> CliResult<()> {
+pub(super) async fn run(cli: &Cli, args: &cli::VoiceArgs) -> CliResult<()> {
+    let cli::VoiceArgs {
+        ref session,
+        input,
+        threshold,
+        stdio,
+    } = *args;
     let socket = socket_path(cli.home.clone())?;
     let audio = Audio::open(cli).map_err(|e| CliError::Validation(e.to_string()))?;
+    if stdio {
+        return listen(
+            tokio::io::stdin(),
+            threshold,
+            |bytes| audio.turn(&socket, session.as_deref(), bytes, true),
+            |kind| event(kind, &[]).map_err(|e| CliError::Io(e.to_string())),
+        )
+        .await;
+    }
     let mut mic = Process::new("ffmpeg")
         .args([
             "-nostdin",
@@ -165,16 +204,22 @@ pub(super) async fn run(
     eprintln!("Micro actif en continu. Utilise un casque. Ctrl-C pour terminer.");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => Ok(()),
-        result = listen(pcm, threshold, |bytes| audio.turn(&socket, session.as_deref(), bytes)) => result,
+        result = listen(pcm, threshold, |bytes| audio.turn(&socket, session.as_deref(), bytes, false), |_| Ok(())) => result,
     }
 }
 
-async fn listen<R, F, T>(mut pcm: R, threshold: u16, mut turn: F) -> CliResult<()>
+async fn listen<R, F, T>(
+    mut pcm: R,
+    threshold: u16,
+    mut turn: F,
+    mut notify: impl FnMut(u8) -> CliResult<()>,
+) -> CliResult<()>
 where
     R: tokio::io::AsyncRead + Unpin,
     F: FnMut(Vec<u8>) -> T,
     T: std::future::Future<Output = anyhow::Result<()>>,
 {
+    notify(b'R')?;
     let mut detector = Detector::new(threshold);
     let mut frame = [0; FRAME];
     let mut used = 0;
@@ -184,7 +229,10 @@ where
         tokio::select! {
             result = &mut active => {
                 if let Err(e) = result {
+                    notify(b'E')?;
                     eprintln!("Tour vocal : {e}");
+                } else {
+                    notify(b'D')?;
                 }
                 active = Box::pin(std::future::pending());
             }
@@ -201,9 +249,18 @@ where
                 }
                 used = 0;
                 match detector.push(&frame) {
-                    Signal::Start => active = Box::pin(std::future::pending()),
-                    Signal::End(bytes) => active = Box::pin(turn(bytes)),
-                    Signal::TooLong => eprintln!("Plus de 30 secondes continues, prise ignorée."),
+                    Signal::Start => {
+                        active = Box::pin(std::future::pending());
+                        notify(b'S')?;
+                    },
+                    Signal::End(bytes) => {
+                        notify(b'T')?;
+                        active = Box::pin(turn(bytes));
+                    },
+                    Signal::TooLong => {
+                        notify(b'L')?;
+                        eprintln!("Plus de 30 secondes continues, prise ignorée.");
+                    },
                     Signal::Silence => {}
                 }
             }
@@ -218,14 +275,19 @@ async fn speech_interrupts_an_unfinished_turn_before_the_next_pause() {
     let (started, live) = oneshot::channel();
     let (playing, stopped) = oneshot::channel::<()>();
     let mut signals = Some((started, playing));
-    let listener = listen(pcm, 650, |_| {
-        let (start, guard) = signals.take().expect("un seul tour complet");
-        async move {
-            let _guard = guard;
-            start.send(()).unwrap();
-            std::future::pending().await
-        }
-    });
+    let listener = listen(
+        pcm,
+        650,
+        |_| {
+            let (start, guard) = signals.take().expect("un seul tour complet");
+            async move {
+                let _guard = guard;
+                start.send(()).unwrap();
+                std::future::pending().await
+            }
+        },
+        |_| Ok(()),
+    );
     let input = async move {
         mic.write_all(&[8; FRAME * 5]).await.unwrap();
         mic.write_all(&[0; FRAME * 25]).await.unwrap();
@@ -241,4 +303,12 @@ async fn speech_interrupts_an_unfinished_turn_before_the_next_pause() {
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn native_packets_keep_their_boundaries() {
+    let mut out = Vec::new();
+    packet(&mut out, b'W', &[0, 1, 2]).unwrap();
+    packet(&mut out, b'S', &[]).unwrap();
+    assert_eq!(out, b"\x00\x00\x00\x04W\x00\x01\x02\x00\x00\x00\x01S");
 }

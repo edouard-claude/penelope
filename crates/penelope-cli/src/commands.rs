@@ -133,11 +133,8 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             lines,
         } => return logs(&cli, turn.as_deref(), session.as_deref(), *lines),
         Command::Upgrade { .. } => return upgrade(&cli).await,
-        Command::Voice {
-            session,
-            input,
-            threshold,
-        } => return voice::run(&cli, session.clone(), *input, *threshold).await,
+        Command::Sync(c) => return sync_command(c).await,
+        Command::Voice(args) => return voice::run(&cli, args).await,
         Command::Chat { session, message } => {
             return chat(&cli, session.clone(), message.clone()).await;
         }
@@ -340,3 +337,9 @@ mod term;
 mod tests;
 mod upgrade;
 mod voice;
+
+async fn sync_command(command: &penelope_sync::Command) -> CliResult<()> {
+    penelope_sync::run(command.clone())
+        .await
+        .map_err(|e| CliError::Io(e.to_string()))
+}

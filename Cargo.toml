@@ -119,6 +119,12 @@ penelope-daemon   = { path = "crates/penelope-daemon", version = "1.0.156" }
 penelope-gateway-telegram = { path = "crates/penelope-gateway-telegram", version = "1.0.156" }
 penelope-agenda-mcp = { path = "crates/penelope-agenda-mcp", version = "1.0.156" }
 
+# Contrats des commandes et services du compagnon communs aux adaptateurs.
+penelope-commands = { path = "crates/penelope-commands", version = "1.0.156" }
+penelope-companion = { path = "crates/penelope-companion", version = "1.0.156" }
+# Journal partagé des conversations explicitement synchronisées.
+penelope-sync = { path = "crates/penelope-sync", version = "1.0.156" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

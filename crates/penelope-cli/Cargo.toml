@@ -13,6 +13,8 @@ name = "penelope"
 path = "src/main.rs"
 
 [dependencies]
+# Routage explicite des sessions sync: via JetStream.
+penelope-sync.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

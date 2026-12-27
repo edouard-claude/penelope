@@ -42,6 +42,7 @@ daemon par la socket locale.
 | `doctor` | diagnostic complet : configuration, secrets, modèles, MCP, machine, mémoire, veille | [Diagnostic](install-headless.md#3-diagnostic) |
 | `chat [message]`, `onboard [partie]` | converser en SSH ; l'entretien d'accueil | [Premier essai en CLI](install-headless.md#7-premier-essai-en-cli) |
 | `voice` | converser au micro du Mac | [Parler à Pénélope](install-headless.md#parler-à-pénélope-sur-le-mac) |
+| `sync init\|status\|worker\|send\|note\|history\|result\|surface\|device-access` | conversations partagées et secours OpenRouter | [Bascule Mac et VPS](sync.md) |
 | `mission start\|status\|stop` | lancer, suivre ou arrêter une mission | [Missions de code](install-headless.md#missions-de-code) |
 | `job attach`, `term` | rejoindre un job ou ouvrir un terminal partagé | [Jobs d’outils](install-headless.md#jobs-doutils) |
 | `context` | mesurer la place disponible dans la fenêtre de la session | [Mesurer la fenêtre](context.md#mesurer-la-fenêtre--penelope-context) |

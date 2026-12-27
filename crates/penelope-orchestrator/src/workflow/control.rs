@@ -254,3 +254,32 @@ pub async fn form_of(s: &Services, run_id: &str, visit: &str) -> Option<Value> {
     let id = wf.step(&step)?.input.strip_prefix("form:")?.to_string();
     wf.settings.forms.get(&id).cloned()
 }
+
+/// Projection pour le graphe du compagnon, sans les entrées ni les sorties d'outils.
+/// Une question est une attente dans un run actif, ce n'est pas une panne du run.
+pub async fn monitor(s: &Services, id: &str) -> anyhow::Result<Value> {
+    let run = s
+        .runs
+        .get(id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("run absent"))?;
+    let mut question = None;
+    if run.state == RunState::Running
+        && let Some(step) = run.current_step.as_deref()
+        && s.kv_get(&visit_key("asked", &run, step)).await?.is_some()
+        && s.kv_get(&visit_key("answer", &run, step)).await?.is_none()
+    {
+        question = Some(question_id(s, &run, step).await?);
+    }
+    let history = s
+        .runs
+        .trace(id)
+        .await?
+        .into_iter()
+        .filter(|v| !v["endedAt"].is_null())
+        .map(|v| json!({"step":v["step"],"ended":true,"result":v["result"]}))
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"id":id,"step":run.current_step,"state":if question.is_some(){"waiting"}else{run.state.as_str()},"visit":run.iterations,"question":question,"workflow":run.workflow_id,"history":history}),
+    )
+}

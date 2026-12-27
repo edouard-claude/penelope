@@ -3,10 +3,87 @@
 use super::*;
 
 impl Rpc {
+    async fn owner_memory(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
+        let s = self.services();
+        let sid = required_str(p, "session")?;
+        anyhow::ensure!(s.sessions.get(&sid).await?.is_some(), "session absente");
+        let vault = penelope_app::helpers::vault_dir(s);
+        match method {
+            method::MEM_NOTE | method::MEM_REMEMBER => {
+                let text = required_str(p, "text")?;
+                anyhow::ensure!(
+                    !text.trim().is_empty() && text.len() <= 4096,
+                    "texte invalide"
+                );
+                let uid = penelope_vault::vault_ops::remember(
+                    s,
+                    &vault,
+                    if method == method::MEM_NOTE {
+                        penelope_memory::Level::Episodic
+                    } else {
+                        penelope_memory::Level::Coeur
+                    },
+                    &text,
+                    &sid,
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+                Ok(json!({"uid":uid}))
+            }
+            method::MEM_FORGET_SESSION => {
+                anyhow::ensure!(p["confirmed"] == true, "confirmation requise");
+                let entries = s.memory.forget_session(&sid).await?;
+                for uid in &entries {
+                    penelope_vault::vault_ops::forget(s, &vault, uid)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                }
+                Ok(json!({"forgotten":entries.len()}))
+            }
+            method::MEM_DOCUMENT => {
+                use base64::{Engine as _, engine::general_purpose::STANDARD};
+                let name = required_str(p, "name")?;
+                anyhow::ensure!(
+                    p["owner"] == true
+                        && !name.contains(['/', '\\'])
+                        && name.len() <= 180
+                        && penelope_memory::ingest::is_ingestible(&name),
+                    "document invalide"
+                );
+                let bytes = STANDARD.decode(required_str(p, "data")?)?;
+                anyhow::ensure!(
+                    !bytes.is_empty() && bytes.len() <= 150000,
+                    "taille invalide"
+                );
+                let (id, cancel) = self.daemon.bus.start_ingest(&sid);
+                let doc = penelope_dream::ingest::ingest(
+                    &self.daemon.dream(),
+                    &name,
+                    bytes,
+                    "ui",
+                    penelope_memory::Origin::Owner,
+                    Some(&sid),
+                    &cancel,
+                )
+                .await;
+                self.daemon.bus.end_ingest(&sid, id);
+                let doc = doc.map_err(anyhow::Error::msg)?;
+                Ok(
+                    json!({"document":doc.slug,"passages":doc.passages,"duplicate":doc.duplicate,"approval_id":doc.approval_id}),
+                )
+            }
+            _ => anyhow::bail!("méthode mémoire inconnue"),
+        }
+    }
+
     /// Mémoire, coffre, intentions et accueil.
     pub(super) async fn memory(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
         let s = self.services();
         match method {
+            method::MEM_NOTE
+            | method::MEM_REMEMBER
+            | method::MEM_FORGET_SESSION
+            | method::MEM_DOCUMENT => self.owner_memory(method, p).await,
             method::MEM_SEARCH => {
                 let q = required_str(p, "query")?;
                 let hits = s

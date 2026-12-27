@@ -1,0 +1,11 @@
+secrets/
+*.key
+*.csr
+*.crt
+worker.env
+__pycache__/
+renew.host
+renew_ed25519*
+*.env
+*.sqlite*
+relay/

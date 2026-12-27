@@ -4,23 +4,31 @@ use super::*;
 use crate::workflow::context_of;
 
 impl Rpc {
+    async fn list_workflows(&self, p: &Value) -> anyhow::Result<Value> {
+        let s = self.services();
+        if p["refresh"] == true {
+            s.refresh_user_workflows().await?;
+        }
+        Ok(json!(
+            s.workflows
+                .all()
+                .iter()
+                .map(|e| json!({
+                    "id": e.workflow.metadata.id,
+                    "name": e.workflow.metadata.name,
+                    "scope": e.scope.as_str(),
+                    "steps": e.workflow.steps.len(),
+                    "runsHere": e.workflow.runs_on(s.platform.os_name()),
+                }))
+                .collect::<Vec<_>>()
+        ))
+    }
+
     /// Workflows et planifications.
     pub(super) async fn workflows(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
         let s = self.services();
         match method {
-            method::WF_LIST => Ok(json!(
-                s.workflows
-                    .all()
-                    .iter()
-                    .map(|e| json!({
-                        "id": e.workflow.metadata.id,
-                        "name": e.workflow.metadata.name,
-                        "scope": e.scope.as_str(),
-                        "steps": e.workflow.steps.len(),
-                        "runsHere": e.workflow.runs_on(s.platform.os_name()),
-                    }))
-                    .collect::<Vec<_>>()
-            )),
+            method::WF_LIST => self.list_workflows(p).await,
             method::WF_SHOW => {
                 let id = required_str(p, "id")?;
                 let w = s
@@ -53,6 +61,9 @@ impl Rpc {
             method::WF_RUNS => penelope_orchestrator::workflow::runs_listing(s, 50).await,
             method::WF_TRACE => {
                 let id = required_str(p, "run")?;
+                if p["monitor"] == true {
+                    return penelope_orchestrator::workflow::monitor(s, &id).await;
+                }
                 Ok(json!(s.runs.trace(&id).await?))
             }
             method::WF_WORKTREES => penelope_orchestrator::workflow::worktree::rpc(s, p).await,
@@ -87,10 +98,11 @@ impl Rpc {
                         current.current_step.unwrap_or_default(),
                         current.iterations
                     );
+                    let visit = p["visit"].as_str().unwrap_or(&visit);
                     penelope_orchestrator::workflow::answer(
                         &context_of(&self.daemon),
                         &run,
-                        &visit,
+                        visit,
                         &choice,
                         p.get("input").and_then(|i| i.as_str()),
                     )

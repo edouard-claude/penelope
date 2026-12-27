@@ -11,6 +11,10 @@ une décision, surveiller un travail en cours et te demander ton accord quand un
 
 [Installer sur macOS](docs/install-headless.md) · [Utiliser Telegram](docs/telegram.md) · [Documentation](docs/README.md) · [Comparer avec OpenClaw et Hermes](docs/comparaison.md)
 
+## Utiliser Pénélope sur Mac et iPhone
+
+L’[interface Rust et Dioxus](https://github.com/edouard-claude/penelope-ui) partage les conversations, les demandes d’approbation et l’éditeur de workflows. Pour joindre le Mac hors du réseau local, installe le [relais WebRTC](https://github.com/edouard-claude/penelope-relay). La [synchronisation avec JetStream](docs/sync.md) permet de reprendre les fils partagés sur le VPS quand le Mac est hors ligne.
+
 ## Une journée avec Pénélope
 
 > **8 h 30** — « Chaque matin, regarde mon agenda et mes tickets ouverts. Qu’est-ce qui mérite mon attention avant midi ? »

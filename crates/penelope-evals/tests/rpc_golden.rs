@@ -442,6 +442,14 @@ fn params_of(m: &str) -> Value {
         method::DENY => json!({"id": "$approval_no", "reason": "pas maintenant"}),
         method::POLICY_REVOKE => json!({"id": "$rule"}),
         method::QUIET => json!({"range": "22:00-07:00"}),
+        method::APPROVAL_DECIDE => json!({"id":"absente","action":"once"}),
+        method::MCP_PROMPTS => json!({"name":"absent"}),
+        method::MCP_PROMPT => json!({"name":"absent","prompt":"revue","args":{}}),
+        method::MEM_NOTE | method::MEM_REMEMBER => {
+            json!({"session":"$session","text":"Les revues ont lieu le jeudi."})
+        }
+        method::MEM_FORGET_SESSION => json!({"session":"$session","confirmed":true}),
+        method::MEM_DOCUMENT => json!({"session":"$session","name":"note.md","owner":false}),
         method::MEM_SEARCH => json!({"query": "Martin"}),
         method::MEM_SHOW => json!({"uid": "u_show"}),
         method::MEM_SIGNALS => json!({"uid": "u_signals"}),

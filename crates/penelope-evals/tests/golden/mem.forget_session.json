@@ -1,0 +1,12 @@
+{
+  "method": "mem.forget_session",
+  "params": {
+    "session": "$session",
+    "confirmed": true
+  },
+  "response": {
+    "result": {
+      "forgotten": "integer"
+    }
+  }
+}

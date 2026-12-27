@@ -1,0 +1,32 @@
+[package]
+name = "penelope-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+[lints]
+workspace = true
+[dependencies]
+# Politique commune de lecture par appareil appairé.
+penelope-companion.workspace = true
+# Client officiel JetStream, TLS et écritures conditionnelles.
+# Lecture asynchrone des sondes NATS éphémères, sans écriture JetStream.
+futures.workspace = true
+async-nats = { version = "=0.50.0", default-features = false, features = ["ring","jetstream","server_2_10"] }
+# Projections transactionnelles et journal chiffré avant publication.
+rusqlite.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Interface et fournisseurs existants.
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+penelope-llm.workspace = true
+penelope-kernel.workspace = true
+
+[dev-dependencies]
+# Journal et répliques isolés lors du test de bascule.
+tempfile.workspace = true

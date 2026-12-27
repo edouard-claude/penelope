@@ -1,0 +1,14 @@
+{
+  "method": "mem.document",
+  "params": {
+    "session": "$session",
+    "name": "note.md",
+    "owner": false
+  },
+  "response": {
+    "error": {
+      "code": -32603,
+      "message": "string"
+    }
+  }
+}

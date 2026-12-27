@@ -1,0 +1,48 @@
+name = "rpc-compagnon"
+description = "Mémoire de session et garde-fous des commandes du compagnon."
+pin_model = "main"
+
+[[steps]]
+kind = "rpc"
+method = "session.new"
+params = { title = "Atelier" }
+bind = "fil"
+
+[[steps]]
+kind = "rpc"
+method = "mem.note"
+params = { session = "$fil.id", text = "Compte rendu de la revue de ce matin." }
+
+[[steps]]
+kind = "rpc"
+method = "mem.remember"
+params = { session = "$fil.id", text = "Les revues du projet se tiennent le jeudi." }
+
+[[steps]]
+kind = "rpc"
+method = "mem.forget_session"
+params = { session = "$fil.id", confirmed = true }
+
+[[steps]]
+kind = "rpc"
+method = "mem.document"
+params = { session = "$fil.id", name = "note.md", data = "bm90ZQ==", owner = false }
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "mcp.prompts"
+params = { name = "absent" }
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "mcp.prompt"
+params = { name = "absent", prompt = "absent", args = {} }
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "approval.decide"
+params = { id = "absente", action = "always" }
+error = true

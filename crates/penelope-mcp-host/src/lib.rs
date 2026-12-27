@@ -188,5 +188,6 @@ impl Info {
 /// Faux serveurs MCP en mémoire, partagés par les tests du daemon.
 pub mod testing;
 
+pub mod rpc_admin;
 #[cfg(test)]
 mod tests;

@@ -267,3 +267,5 @@ pub use watch::{pending_of_autonomous, relocate, retarget, run_status};
 pub(crate) mod harness;
 #[cfg(test)]
 mod tests;
+
+pub use control::monitor;

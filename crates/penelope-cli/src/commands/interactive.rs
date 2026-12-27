@@ -138,6 +138,16 @@ pub(super) async fn chat(
     let socket = socket_path(cli.home.clone())?;
     if !message.is_empty() {
         let text = message.join(" ");
+        if cli.json {
+            let result = call(
+                &socket,
+                m::CHAT_SEND,
+                json!({"text":text,"session":session}),
+            )
+            .await?;
+            println!("{result}");
+            return Ok(());
+        }
         return chat_turn(&socket, &text, session.as_deref(), false).await;
     }
 
@@ -195,6 +205,13 @@ async fn chat_turn(
 ) -> CliResult<()> {
     use std::io::Write;
 
+    if let Some(shared) = session.and_then(|s| s.strip_prefix("sync:")) {
+        let answer = penelope_sync::chat(shared, text)
+            .await
+            .map_err(|e| CliError::Io(e.to_string()))?;
+        println!("{answer}");
+        return Ok(());
+    }
     let mut streamed = false;
     let mut on_event = |ev: &Value| match ev["type"].as_str() {
         Some("delta") => {

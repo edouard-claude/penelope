@@ -1,0 +1,41 @@
+name: penelope-sync
+services:
+  journal:
+    image: nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523
+    command: ["-c","/etc/nats/penelope.conf"]
+    ports: ["0.0.0.0:4222:4222"]
+    volumes:
+      - ./nats.conf:/etc/nats/penelope.conf:ro
+      - ./secrets/server:/etc/nats/tls:ro
+      - journal:/data
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 192m
+    cpus: 0.35
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    logging: &logging
+      options: {max-size: "5m", max-file: "2"}
+  standby:
+    image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+    network_mode: service:journal
+    depends_on: [journal]
+    entrypoint: ["/bin/sh","/app/worker.sh"]
+    command: ["worker","vps"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.4
+    mem_limit: 256m
+    volumes:
+      - ./penelope-sync:/app/penelope-sync:ro
+      - ./worker.sh:/app/worker.sh:ro
+      - ./secrets/worker:/run/secrets/sync:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+      - ./secrets/vps:/run/client:ro
+      - replica:/state
+    logging: *logging
+volumes:
+  journal:
+  replica:

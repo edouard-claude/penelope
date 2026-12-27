@@ -815,3 +815,144 @@ async fn every_declared_method_is_either_served_or_explicitly_absent() {
         "la liste des méthodes non servies a changé : mettre à jour docs/progress.md"
     );
 }
+
+#[tokio::test]
+async fn approval_cards_validate_scope_and_prevent_duplicate_decisions() {
+    use penelope_hitl::ApprovalKind;
+    use penelope_kernel::risk::RiskClass;
+    let (_d, r) = rpc().await;
+    let s = r.services();
+    let a = s
+        .approvals
+        .create(
+            ApprovalKind::ToolCall,
+            "http_fetch",
+            RiskClass::External,
+            json!({"arguments":{"url":"https://example.org/doc"},"double":true}),
+            vec![],
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let req = json!({"cards":true,"id":a.id.0});
+    let answer = call(&r, method::APPROVALS, req.clone())
+        .await
+        .result
+        .unwrap();
+    assert_eq!(
+        answer["cards"][0]["actions"],
+        json!(["once", "always", "deny"])
+    );
+    for action in ["once", "always", "session", "plus5"] {
+        assert!(
+            call(&r, "approval.decide", json!({"id":a.id.0,"action":action}))
+                .await
+                .error
+                .is_some()
+        );
+    }
+    let deny = json!({"id":a.id.0,"action":"deny","reason":"test"});
+    let (first, second) = tokio::join!(
+        call(&r, "approval.decide", deny.clone()),
+        call(&r, "approval.decide", deny)
+    );
+    assert_ne!(first.error.is_none(), second.error.is_none());
+    assert_eq!(
+        call(&r, method::APPROVALS, req).await.result.unwrap()["cards"],
+        json!([])
+    );
+    let checkpoint = s
+        .approvals
+        .create(
+            ApprovalKind::BudgetExceeded,
+            "tour",
+            RiskClass::Unknown,
+            json!({"checkpoint":true}),
+            vec![],
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let response = call(
+        &r,
+        "approval.decide",
+        json!({"id":checkpoint.id.0,"action":"once"}),
+    )
+    .await;
+    assert_eq!(response.result.unwrap()["state"], "approved");
+}
+
+#[tokio::test]
+async fn approval_cards_scope_and_budget() {
+    use penelope_hitl::ApprovalKind;
+    use penelope_kernel::risk::RiskClass;
+    let (_d, r) = rpc().await;
+    let s = r.services();
+    let session = call(&r, method::SESSION_NEW, json!({}))
+        .await
+        .result
+        .unwrap();
+    let sid = session["id"].as_str().unwrap();
+    let tool = s
+        .approvals
+        .create(
+            ApprovalKind::ToolCall,
+            "http_fetch",
+            RiskClass::External,
+            json!({"arguments":{"url":"https://example.org/doc"}}),
+            vec![],
+            Some(sid),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let approve = call(
+        &r,
+        "approval.decide",
+        json!({"id":tool.id.0,"action":"session","confirmed":true}),
+    )
+    .await;
+    assert!(approve.error.is_none(), "{:?}", approve.error);
+    assert!(
+        s.policies
+            .active_rules()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.window == penelope_kernel::risk::PolicyWindow::Session)
+    );
+    let budget = s
+        .approvals
+        .create(
+            ApprovalKind::BudgetExceeded,
+            "jour",
+            RiskClass::Unknown,
+            json!({"budget":true,"scope":"jour","spent":21.0,"limit":20.0}),
+            vec![],
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let raise = call(
+        &r,
+        "approval.decide",
+        json!({"id":budget.id.0,"action":"plus5","confirmed":true}),
+    )
+    .await;
+    assert!(raise.error.is_none());
+    assert_eq!(
+        s.budget
+            .limits(&s.config.config().budget, None, None)
+            .await
+            .unwrap()
+            .0,
+        26.0
+    );
+}

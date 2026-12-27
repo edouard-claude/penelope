@@ -113,6 +113,17 @@ impl Config {
 
     /// Validation sémantique, au-delà du typage TOML (§4.4 étape 2).
     pub fn validate(&self) -> Result<()> {
+        if self.owner.telegram_user_id == 0 {
+            return Err(KernelError::config(
+                "owner.telegram_user_id est obligatoire (aucun propriétaire = bot ouvert)",
+            ));
+        }
+        self.validate_local_voice()
+    }
+
+    /// La voix CLI n’ouvre aucun bot. Les deux modèles audio sont ensuite
+    /// contrôlés par Audio::open, qui exige une adresse de boucle locale.
+    pub fn validate_local_voice(&self) -> Result<()> {
         self.validate_owner_and_channels()?;
         self.validate_models()?;
         self.validate_profiles()?;
@@ -151,11 +162,6 @@ impl Config {
 
     /// Propriétaire, flux runtime et canal Telegram.
     fn validate_owner_and_channels(&self) -> Result<()> {
-        if self.owner.telegram_user_id == 0 {
-            return Err(KernelError::config(
-                "owner.telegram_user_id est obligatoire (aucun propriétaire = bot ouvert)",
-            ));
-        }
         self.owner
             .timezone
             .parse::<crate::time::Tz>()

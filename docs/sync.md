@@ -1,0 +1,95 @@
+# Conversations partagées entre Mac et VPS
+
+Le binaire `penelope-sync` et la commande `penelope sync` utilisent le même crate. Le journal JetStream du VPS fait autorité pour les fils et notes explicitement partagés. Chaque hôte garde une réplique SQLite séparée de la base du daemon. Les clients chiffrent les événements avant publication avec XChaCha20-Poly1305. Le processus de secours a la clé de déchiffrement et peut donc lire ces fils. Une réponse de secours transmet à OpenRouter le message, les notes et l’historique récent du fil.
+
+## Usage
+
+Sur le Mac configuré, utiliser le lanceur `penelope-sync`. Choisir un identifiant unique et stable par demande, y compris pour les notes. Le même identifiant avec le même contenu restitue le résultat précédent. Le même identifiant avec un autre contenu est refusé.
+
+```sh
+penelope-sync status
+penelope-sync note --session bureau --id note-001 langue français
+penelope-sync send --session bureau --id message-001 'Quelle est ma langue de travail ?'
+penelope-sync result message-001
+penelope-sync history bureau
+penelope-sync note --session bureau --id note-002 langue
+```
+
+La dernière commande retire la note du contexte futur. L’historique chiffré est conservé. Les arguments de ligne de commande peuvent figurer dans l’historique du shell. Pour une saisie interactive, charger l’environnement privé puis lancer `penelope chat --session sync:bureau`. Chaque nouvelle saisie crée un identifiant. Pour reprendre après une coupure, consulter `result` avec l’identifiant affiché. La commande `penelope voice --session sync:bureau` utilise le même chemin pour le texte transcrit, avec la capture, la transcription et la synthèse sur le Mac.
+
+Sur le VPS, dans le répertoire du déploiement, utiliser par exemple `docker compose exec -T standby /bin/sh /app/worker.sh status`. La même commande accepte `send`, `result` et `history`, y compris lorsque le Mac est éteint.
+
+## Comportement à la coupure
+
+Les deux workers suivent la même file. Chaque publication indique la dernière séquence attendue du flux. En cas de conflit, le perdant relit les événements. La déduplication repose sur les identifiants persistants du journal, indépendamment de la fenêtre de déduplication de NATS.
+
+Le Mac peut prendre le premier tour immédiatement si le port de son modèle local répond. Le VPS attend trois secondes après observation du tour disponible, réglables via `PENELOPE_GRACE_MS`. Le Mac retrouve la priorité après rattrapage du journal. Un appel commencé par le VPS reste sur le VPS.
+
+Le numéro de séquence de la prise sert de jeton de clôture. Un seul worker reçoit l’accusé qui autorise un appel. La prise est renouvelée toutes les cinq secondes. Après 25 secondes sans renouvellement observé, un autre worker peut clôturer le tour en état `uncertain`. La réponse en attente de publication est conservée localement et ne peut plus remplacer un résultat clôturé. Une perte de l’accusé de prise, une panne du modèle ou un arrêt en cours d’inférence peuvent laisser une demande sans réponse. Une nouvelle tentative volontaire exige un nouvel identifiant et peut être facturée. L’absence de doublons s’applique au rejeu d’un même identifiant dans ce journal.
+
+Le contexte inclut au plus les 32 échanges récents qui tiennent dans le budget de 48 000 octets, notes comprises. Les conversations ordinaires, la mémoire privée du daemon, les outils, les missions, les automatisations, Telegram et le transport iPhone ne sont pas déplacés. Sans accès à JetStream, les écritures partagées s’arrêtent. Le daemon local ordinaire reste indépendant. Un VPS unique reste un point de panne.
+
+## Installation du VPS
+
+Les fichiers du service se trouvent dans `deploy/sync`. Construire le binaire Linux pour l’architecture du VPS avec `cargo build --locked -p penelope-sync --release` sur Linux ou par compilation croisée. Placer le binaire, `compose.yaml`, `worker.sh` et `nats.conf` dans un répertoire privé dédié. Le déploiement Compose utilise les certificats racines de l’hôte Linux.
+
+## Identités et accès
+
+NATS écoute sur TCP 4222 en IPv4. TLS 1.3 précède tout échange NATS. Seule l’autorité privée des serveurs est acceptée côté Rust. Le serveur associe le SAN email du certificat client à un utilisateur explicite. Chaque appareil peut publier sur `penelope.sync.v1` et demander les métadonnées ou un événement de `PENELOPE_SYNC_V1`. Il peut uniquement écouter `_INBOX.<appareil>.>`. Aucun droit de gestion de flux en exploitation. Les deux workers ont accès à tout le journal partagé. Les droits par sujet ne séparent pas les sessions.
+
+Avec OpenSSL 3, invoquer `sh /chemin/vers/deploy/sync/pki.sh` depuis des répertoires privés (700) en dehors du dépôt, fichiers en 600. Les arguments successifs sont les suivants.
+
+1. Dans le répertoire de signature isolé, `ca` produit deux autorités. Sauvegarder leurs clés hors ligne. Aucune clé de signature sur le VPS.
+2. Sur le VPS, dans deux répertoires distincts `secrets/server` et `secrets/vps`, lancer respectivement `request server` et `request vps`. Sur le Mac, dans le sous-répertoire privé `mac`, lancer `request mac`. Seuls les CSR quittent les appareils.
+3. Vérifier la provenance des CSR puis les copier dans le répertoire de signature. Lancer `sign server nom.dns.du.vps`, `sign vps`, `sign mac`. Retourner chaque certificat .crt à côté de sa clé et copier `clients.crt` sous le nom `ca.crt` dans `secrets/server`, puis `servers.crt` sous le nom `ca.crt` dans `secrets/vps` et `mac`.
+4. Dans `secrets/worker` écrire les affectations shell de `PENELOPE_SYNC_KEY` (32 octets en base64, générés une seule fois par `openssl rand -base64 32`), `PENELOPE_SYNC_MODEL` et `OPENROUTER_API_KEY`. Conserver la clé existante pour une migration.
+
+Uniquement pour un journal neuf, ajouter temporairement `"$JS.API.STREAM.CREATE.PENELOPE_SYNC_V1"` au tableau publish du seul VPS (copier la liste journal_pub dans sa règle). Exécuter `docker compose up -d journal` puis `docker compose run --rm --no-deps standby init`. Restaurer la configuration restrictive avant le démarrage normal avec `docker compose up -d --force-recreate journal standby`.
+
+## Renouvellement automatique
+
+Les feuilles durent 180 jours. Le Mac renouvelle à 60 jours de l’échéance à partir des CSR conservés dans `~/.penelope-sync-ca`. Les clés existantes restent sur chaque machine. Les autorités doivent rester accessibles sur le Mac, en mode 600 dans un répertoire 700. Leur remplacement reste manuel avec alerte à 210 jours. Le Mac doit avoir une session ouverte et joindre le VPS au moins une fois pendant la fenêtre de 60 jours.
+
+* Mac Apple Silicon avec Python 3.11+ et OpenSSL 3 Homebrew. Copier `renew.py` et `pki.sh` dans le répertoire privé PenelopeSync. Adapter HOST dans les deux copies de renew.py au déploiement. Générer une clé SSH Ed25519 dédiée `renew_ed25519` dans ce répertoire. Vérifier la clé d’hôte SSH dans known_hosts. Lancer `python3 deploy/sync/agent.py renew` après installation du VPS. launchd contrôle à la connexion, toutes les 12 heures et à 10 h 15.
+* VPS sous Linux. Installer `renew.py` en 700 dans `/opt/penelope-sync` et `renew.cron` en 644 dans `/etc/cron.d/penelope-mtls`, propriétaire root. Dans authorized_keys de root, préfixer la clé publique dédiée par `restrict,command="/usr/bin/python3 -I /opt/penelope-sync/renew.py serve"` suivi d’une espace. Cette clé autorise uniquement le contrôle et le dépôt des deux certificats publics. Le trafic applicatif reste en mTLS direct.
+* Les fichiers sont remplacés par renommage atomique. NATS reçoit SIGHUP après validation de la configuration. Les connexions existantes restent ouvertes. Les nouveaux clients lisent les nouvelles feuilles. Chaque lot local est restauré si sa sonde échoue. Les lots Mac et VPS sont indépendants.
+* Vérifier `renew.ok` ou `renew.failed` dans chaque répertoire privé. Sur le Mac, l’échec déclenche une notification macOS via osascript, soumise aux réglages de notifications. Consulter aussi `renew.log`. Sur le VPS, le contrôle indépendant toutes les 12 heures signale les échecs et les échéances sous 45 jours dans `journalctl -t penelope-mtls`. Relancer avec `launchctl kickstart gui/$(id -u)/app.penelope.sync.renew`. Pour une rotation immédiate, lancer `/opt/homebrew/bin/python3 -I "$HOME/Library/Application Support/PenelopeSync/renew.py" force`.
+* Tests isolés avec `python3 -B deploy/sync/test_renew.py` sous Python 3.11 ou supérieur.
+
+Pour chaque nouvel appareil créer un identifiant inédit, son certificat, une ligne utilisateur et un préfixe de réponses distinct. Pour révoquer, retirer la ligne, recréer le serveur et le relais pour couper les sessions, puis vérifier le refus. Ne jamais réutiliser un identifiant compromis. Une compromission de la clé du journal nécessite aussi une rotation applicative et une migration des données.
+
+Le stream fichier est borné à 1 Gio et refuse les nouvelles publications lorsqu’il est plein. Surveiller le stockage et sauvegarder le volume JetStream et la clé séparément. Ne jamais recréer automatiquement le flux lors d’une panne. Les répliques refusent une autre date de création. Ne pas utiliser `docker compose down -v` pour une mise à jour.
+
+## Installation du Mac
+
+Installer `penelope-sync` et `deploy/sync/mac.sh` dans `~/Library/Application Support/PenelopeSync`, répertoire de mode 700. Créer `worker.env` en mode 600, avec la clé du journal et les réglages locaux suivants. Conserver la clé OpenRouter uniquement côté secours pour ce service.
+
+```sh
+PENELOPE_SYNC_KEY=REMPLACER
+PENELOPE_NATS_URL=tls://nom.dns.du.vps:4222
+PENELOPE_NATS_DEVICE=mac
+PENELOPE_NATS_CA="$HOME/Library/Application Support/PenelopeSync/mac/ca.crt"
+PENELOPE_NATS_CERT="$HOME/Library/Application Support/PenelopeSync/mac/mac.crt"
+PENELOPE_NATS_KEY="$HOME/Library/Application Support/PenelopeSync/mac/mac.key"
+PENELOPE_SYNC_DB="$HOME/Library/Application Support/PenelopeSync/mac.sqlite"
+PENELOPE_LOCAL_URL=http://127.0.0.1:18182/v1
+PENELOPE_SYNC_MODEL=default_model
+```
+
+Pour un modèle MLX déjà téléchargé, installer mlx-lm dans l’environnement virtuel `mlx` du répertoire privé, puis lancer `python3 deploy/sync/agent.py mlx /chemin/absolu/du/snapshot`. On peut aussi réutiliser un serveur local compatible OpenAI en adaptant le modèle et son URL. Lancer ensuite `python3 deploy/sync/agent.py worker` et placer un lien vers `mac.sh` dans le PATH sous le nom `penelope-sync`. Les agents launchd du compte se nomment `app.penelope.sync.mlx` et `app.penelope.sync.worker`. Ils démarrent à l’ouverture de session.
+
+## Tests
+
+`cargo test -p penelope-sync --test failover -- --ignored --nocapture` lance un serveur NATS local temporaire et deux workers avec des doublures HTTP. Prévoir OpenSSL 3 et `nats-server` dans le PATH. Le test isole les bases, force une coupure après envoi et redémarre le serveur avant de reconstruire une nouvelle réplique.
+
+Avec les variables PENELOPE_NATS_* exportées, `python3 deploy/sync/check_access.py` vérifie le refus de TLS 1.2, des clients sans certificat, des abonnements hors périmètre et des publications interdites.
+
+## Compagnon connecté
+
+Les applications partagent les fils ui-*. Le processus Mac utilise le binaire penelope dans le répertoire privé PenelopeSync quand PENELOPE_COMPANION pointe sur ce répertoire. Chaque fil possède son fichier local contenant l’identifiant de session du daemon. Le CLI surface accepte sur stdin des objets JSON poll, ask ou note. Les identifiants restent stables pendant les réessais. Le VPS peut traiter les messages du chat mais ne pilote pas les outils du Mac.
+
+Les agents daemon, runtime et audio se lancent avec deploy/sync/agent.py. Copier runtime.py dans le répertoire privé. Le premier exécute le daemon, le deuxième interroge le journal et le CLI local, le troisième héberge mlx-audio sur 127.0.0.1:18183. La configuration de cette installation utilise Whisper small MLX et Voxtral TTS en local. Les contrôles de workflow passent par des notes réservées au fil ui-runtime-v1. Ce fil est réservé aux clients de confiance, dotés du pouvoir de lancer des workflows sur le Mac. Le Mac réserve chaque identifiant de commande sur disque avant tout effet et vérifie le nœud et la visite lors des décisions. Les définitions sont validées avant mise en place dans workflows. Les actions du compagnon sont des instantanés publiés séparément des brouillons. Relire les workflows sans relancer le daemon avec penelope wf list --refresh.
+
+### Nom DNS pour le renouvellement
+
+Avant d’activer les tâches de renouvellement, écrire le nom DNS figurant sur le certificat serveur, seul et sans port, dans le fichier privé `renew.host` des deux machines. Le lanceur le lit dans `~/Library/Application Support/PenelopeSync/` sur le Mac et dans `/opt/penelope-sync/` sur le VPS. Pour mettre à jour une installation existante, créer ces fichiers **avant** de remplacer `renew.py`.

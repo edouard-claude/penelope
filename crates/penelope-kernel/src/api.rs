@@ -222,6 +222,13 @@ pub mod method {
     pub const MEM_HISTORY: &str = "mem.history";
     pub const MEM_RESTORE: &str = "mem.restore";
     pub const MEM_REINDEX: &str = "mem.reindex";
+    pub const MEM_NOTE: &str = "mem.note";
+    pub const MEM_REMEMBER: &str = "mem.remember";
+    pub const MEM_FORGET_SESSION: &str = "mem.forget_session";
+    pub const MEM_DOCUMENT: &str = "mem.document";
+    pub const MCP_PROMPT: &str = "mcp.prompt";
+    pub const MCP_PROMPTS: &str = "mcp.prompts";
+    pub const APPROVAL_DECIDE: &str = "approval.decide";
     pub const MEM_FORGET: &str = "mem.forget";
     pub const MEM_CANDIDATES: &str = "mem.candidates";
     /// Propose le découpage d'une entrée fourre-tout, par carte (issue #145).
@@ -364,6 +371,13 @@ pub mod method {
         MEM_HISTORY,
         MEM_RESTORE,
         MEM_REINDEX,
+        MEM_NOTE,
+        MEM_REMEMBER,
+        MEM_FORGET_SESSION,
+        MEM_DOCUMENT,
+        MCP_PROMPT,
+        MCP_PROMPTS,
+        APPROVAL_DECIDE,
         MEM_FORGET,
         MEM_CANDIDATES,
         MEM_SPLIT,

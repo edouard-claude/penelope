@@ -15,7 +15,9 @@ use penelope_kernel::api::exit_code;
 async fn main() {
     let cli = commands::Cli::parse();
     // Le daemon installe sa propre journalisation (fichiers journaliers + stderr).
-    if !matches!(cli.command, commands::Command::Daemon) {
+    if !matches!(cli.command, commands::Command::Daemon)
+        && !matches!(&cli.command, commands::Command::Voice(args) if args.stdio)
+    {
         penelope_observe::init_test();
     }
 

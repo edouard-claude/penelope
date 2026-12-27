@@ -122,7 +122,7 @@ pub fn route(cmd: &Command) -> CliResult<(&'static str, Value)> {
             }),
         ),
 
-        Command::Wf(WfCmd::List) => (m::WF_LIST, json!({})),
+        Command::Wf(WfCmd::List { refresh }) => (m::WF_LIST, json!({"refresh":refresh})),
         Command::Wf(WfCmd::Show { id }) => (m::WF_SHOW, json!({"id": id})),
         Command::Wf(WfCmd::Runs) => (m::WF_RUNS, json!({})),
         Command::Wf(WfCmd::Trace { run }) => (m::WF_TRACE, json!({"run": run})),

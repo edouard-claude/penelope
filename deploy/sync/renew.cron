@@ -1,0 +1,1 @@
+17 0,12 * * * root /usr/bin/python3 -I /opt/penelope-sync/renew.py watch

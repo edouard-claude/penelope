@@ -1,0 +1,12 @@
+{
+  "method": "mem.remember",
+  "params": {
+    "session": "$session",
+    "text": "Les revues ont lieu le jeudi."
+  },
+  "response": {
+    "result": {
+      "uid": "string"
+    }
+  }
+}

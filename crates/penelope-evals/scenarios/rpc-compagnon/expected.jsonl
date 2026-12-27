@@ -1,0 +1,14 @@
+{"type":"outcome","step":1,"input":"rpc : session.new","result":{"id":"{{session:2}}","kind":"chat","title":"Atelier","model_alias":null,"model_id":null,"created_at":"{{ts}}","updated_at":"{{ts}}","closed_at":null,"parent_id":null,"tg_chat_id":null,"tg_topic_id":null,"workspace":null,"metadata":{},"usage_anchor":null,"spent_usd":0.0,"state":"active","episode_seq":0,"last_activity":"{{ts}}","budget_usd":null}}
+{"type":"outcome","step":2,"input":"rpc : mem.note","result":{"uid":"{{ulid:1}}"}}
+{"type":"outcome","step":3,"input":"rpc : mem.remember","result":{"uid":"{{ulid:2}}"}}
+{"type":"outcome","step":4,"input":"rpc : mem.forget_session","result":{"forgotten":2}}
+{"type":"outcome","step":5,"input":"rpc : mem.document","error":{"code":-32603,"message":"document invalide"}}
+{"type":"outcome","step":6,"input":"rpc : mcp.prompts","error":{"code":-32603,"message":"superviseur MCP non démarré dans ce daemon"}}
+{"type":"outcome","step":7,"input":"rpc : mcp.prompt","error":{"code":-32603,"message":"superviseur MCP non démarré dans ce daemon"}}
+{"type":"outcome","step":8,"input":"rpc : approval.decide","error":{"code":-32603,"message":"Demande absente"}}
+{"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"session","id":"{{session:2}}","kind":"chat","title":"Atelier","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
+{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"runs_resumed":0,"tool_jobs_lost":0,"turns_requeued":0}}
+{"type":"event","session":"{{session:2}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
+{"type":"audit","ok":true,"checked":3,"purged":0}

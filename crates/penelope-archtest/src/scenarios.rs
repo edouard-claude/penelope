@@ -3,7 +3,7 @@
 //!
 //! Les surfaces sont lues dans le code, comme le reste d'archtest, par motifs :
 //! - les commandes Telegram, entrées `c("nom", …)` de `commands::all`
-//!   (`crates/penelope-telegram/src/commands.rs` et `commands/*.rs` s'il est découpé) ;
+//!   (`crates/penelope-commands/src/lib.rs`) ;
 //! - les outils natifs, entrées `spec("nom", …)` du catalogue
 //!   (`crates/penelope-tools/src/spec.rs` et ses sections `spec/*.rs`) ;
 //!
@@ -34,7 +34,7 @@ use crate::snapshot::{Snapshot, SourceFile, test_module_start};
 /// Les scénarios, relatifs à la racine du dépôt.
 pub const SCENARIOS_DIR: &str = "crates/penelope-evals/scenarios";
 /// Catalogue des commandes Telegram.
-pub const COMMANDS_FILE: &str = "crates/penelope-telegram/src/commands.rs";
+pub const COMMANDS_FILE: &str = "crates/penelope-commands/src/lib.rs";
 /// Catalogue des outils natifs ; ses sections sont sous `spec/`.
 pub const TOOLS_FILE: &str = "crates/penelope-tools/src/spec.rs";
 /// Catalogue des méthodes RPC.

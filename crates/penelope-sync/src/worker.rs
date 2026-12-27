@@ -1,0 +1,301 @@
+use super::{
+    journal::{Journal, required},
+    state::{Event, Host, Metrics, Tokens},
+};
+use anyhow::{Context, Result, ensure};
+use penelope_llm::{
+    CancelToken, Catalog, ChatMessage, ChatRequest, FinishReason, OpenAiCompatProvider,
+    OpenRouterProvider, Provider, collect_stream,
+};
+use std::{
+    env,
+    time::{Duration, Instant},
+};
+use tokio::time::{sleep, timeout};
+const POLL: Duration = Duration::from_millis(400);
+const RENEW: Duration = Duration::from_secs(5);
+const STALE: Duration = Duration::from_secs(25);
+
+struct Engine {
+    provider: Box<dyn Provider>,
+    catalog: Catalog,
+    model: String,
+    probe: Option<String>,
+    local: Option<OpenAiCompatProvider>,
+}
+impl Engine {
+    fn new(host: Host) -> Result<Self> {
+        let catalog = Catalog::new();
+        let model = required("PENELOPE_SYNC_MODEL")?;
+        let mut probe = None;
+        let mut local = None;
+        let provider: Box<dyn Provider> = match host {
+            Host::Mac => {
+                let url = required("PENELOPE_LOCAL_URL")?;
+                ensure!(
+                    penelope_kernel::config::loopback_url(&url),
+                    "URL locale requise"
+                );
+                probe = Some(
+                    url.split_once("://")
+                        .context("URL locale")?
+                        .1
+                        .split('/')
+                        .next()
+                        .context("port")?
+                        .to_owned(),
+                );
+                let endpoint = OpenAiCompatProvider::new(
+                    url,
+                    env::var("PENELOPE_LOCAL_KEY").unwrap_or_default(),
+                    catalog.clone(),
+                )?;
+                local = Some(endpoint.clone());
+                Box::new(endpoint)
+            }
+            Host::Vps => {
+                let (url, key) = match env::var("PENELOPE_SYNC_TEST_ENDPOINT") {
+                    Ok(url) => {
+                        ensure!(
+                            penelope_kernel::config::loopback_url(&url),
+                            "doublure locale uniquement"
+                        );
+                        (url, "test".into())
+                    }
+                    Err(_) => (
+                        "https://openrouter.ai/api/v1".to_owned(),
+                        required("OPENROUTER_API_KEY")?,
+                    ),
+                };
+                Box::new(OpenRouterProvider::new(url, key, catalog.clone())?)
+            }
+        };
+        Ok(Self {
+            probe,
+            local,
+            provider,
+            catalog,
+            model,
+        })
+    }
+    async fn available(&self) -> bool {
+        let Some(addr) = &self.probe else { return true };
+        matches!(
+            timeout(
+                Duration::from_millis(500),
+                tokio::net::TcpStream::connect(addr)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    }
+    async fn answer(
+        &self,
+        messages: Vec<ChatMessage>,
+        selected: Option<&str>,
+    ) -> Result<(String, Metrics)> {
+        let model = selected.unwrap_or(&self.model);
+        let req = ChatRequest {
+            model: model.to_owned(),
+            messages,
+            stream: true,
+            max_tokens: Some(4096),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let rx = self.provider.chat_stream(req, CancelToken::new()).await?;
+        let answer = collect_stream(rx, model, self.provider.name(), &self.catalog).await?;
+        let text = answer.message.text();
+        ensure!(
+            matches!(answer.finish, FinishReason::Stop | FinishReason::Length)
+                && !text.is_empty()
+                && text.len() <= 96_000,
+            "réponse incomplète"
+        );
+        let u = answer.usage;
+        let tokens = (u.prompt > 0 || u.completion > 0).then_some(Tokens {
+            input: u.prompt,
+            output: u.completion,
+            cached: u.cached,
+        });
+        Ok((
+            text,
+            Metrics {
+                duration_ms: start.elapsed().as_millis() as u64,
+                tokens,
+            },
+        ))
+    }
+}
+
+async fn run_claim(
+    j: &mut Journal,
+    engine: &Engine,
+    id: String,
+    fence: u64,
+    messages: Vec<ChatMessage>,
+    pulse: &super::presence::Pulse,
+) -> Result<()> {
+    let event = j
+        .state
+        .requests
+        .get(&id)
+        .context("requête absente")?
+        .clone();
+    let design = super::widgets::is_design(&event);
+    let catalog = j.state.widgets.guide();
+    let call = timeout(Duration::from_secs(180), async {
+        if !design
+            && let Some(local) = &engine.local
+            && let Some(text) =
+                super::desktop::answer(&event, &messages, local, &engine.model, &catalog, |phase| {
+                    pulse.activity(fence, phase)
+                })
+                .await?
+        {
+            return Ok(text);
+        }
+        let selected = match &event {
+            Event::Ask { model, .. } if engine.probe.is_none() => model.as_deref(),
+            _ => None,
+        };
+        engine.answer(messages, selected).await
+    });
+    tokio::pin!(call);
+    let mut tick = tokio::time::interval(RENEW);
+    tick.tick().await;
+    let answer = loop {
+        tokio::select! {
+            result=&mut call=>break match result{
+                Ok(Ok(text))=>Some(text),
+                _=>{eprintln!("Inférence interrompue ou refusée, tour {fence} non rejoué"); None}
+            },
+            _=tick.tick()=>{
+                // Une perte du lien n'autorise pas de seconde inférence. La
+                // réponse est conservée localement tant que la prise reste valide.
+                if j.refresh().await.is_ok() {
+                    pulse.mark(j);
+                    if !j.state.owns(&id,fence){return Ok(())}
+                    if matches!(j.append(&Event::Renew{id:id.clone(),fence}).await,Ok(true)) && j.refresh().await.is_ok(){
+                        pulse.mark(j);
+                    }
+                }
+            }
+        }
+    };
+    let answer = answer.map(|(text, m)| {
+        let output =
+            if !design && matches!(&event,Event::Ask{session,..} if session.starts_with("ui-")) {
+                j.state.widgets.materialize(&text).unwrap_or(text)
+            } else {
+                text
+            };
+        (output, m)
+    });
+    let (answer, metrics) = answer.map_or((None, None), |(text, stats)| (Some(text), Some(stats)));
+    j.save(
+        fence,
+        &Event::End {
+            id,
+            fence,
+            answer,
+            metrics,
+        },
+    )?;
+    Ok(())
+}
+
+pub async fn serve(host: Host) -> Result<()> {
+    let engine = Engine::new(host)?;
+    let mut j = Journal::open(false).await?;
+    // À la demande d’arrêt, finir la prise et publier son résultat avant de quitter.
+    let shutdown = tokio::spawn(tokio::signal::ctrl_c());
+    let pulse = super::presence::Pulse::start(&j, host, engine.probe.clone()).await?;
+    let mut waiting = None;
+    let grace = Duration::from_millis(
+        env::var("PENELOPE_GRACE_MS")
+            .unwrap_or_else(|_| "3000".into())
+            .parse::<u64>()?
+            .clamp(500, 60000),
+    );
+    eprintln!("Synchronisation {host:?} prête, séquence {}", j.state.seq);
+    loop {
+        j.refresh().await?;
+        pulse.mark(&j);
+        if j.flush().await? {
+            continue;
+        }
+        if shutdown.is_finished() {
+            shutdown.await??;
+            return Ok(());
+        }
+        let Some(id) = j.state.pending.front().cloned() else {
+            waiting = None;
+            sleep(POLL).await;
+            continue;
+        };
+        if let Some(active) = &j.state.active {
+            if active.seen.elapsed() > STALE {
+                j.append(&Event::End {
+                    id,
+                    fence: active.fence,
+                    answer: None,
+                    metrics: None,
+                })
+                .await?;
+            } else {
+                sleep(POLL).await;
+            }
+            continue;
+        }
+        // Même avec un secours imposé, le Mac garde tout le délai de priorité.
+        if host == Host::Vps {
+            if !matches!(&waiting,Some((old,_)) if old==&id) {
+                waiting = Some((id.clone(), Instant::now()));
+            }
+            if waiting.as_ref().is_some_and(|(_, at)| at.elapsed() < grace) {
+                sleep(POLL).await;
+                continue;
+            }
+        }
+        if !engine.available().await || (host == Host::Mac && !super::desktop::ready()) {
+            sleep(POLL).await;
+            continue;
+        }
+        let messages = j.state.messages(&id)?;
+        let fence = j.state.seq + 1;
+        if j.append(&Event::Start {
+            id: id.clone(),
+            host,
+        })
+        .await?
+        {
+            j.refresh().await?;
+            if j.state.owns(&id, fence) {
+                pulse.mark(&j);
+                run_claim(&mut j, &engine, id, fence, messages, &pulse).await?;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "modèle local uniquement"]
+async fn real_widget() {
+    use super::widgets::Book;
+    use serde_json::json;
+    let engine = Engine::new(Host::Mac).unwrap();
+    let mut book = Book::default();
+    let brief=json!({"brief":"Crée une carte OpenStreetMap pour situer plusieurs restaurants avec des points nommés, champ lieux."}).to_string();
+    let (answer, _) = engine.answer(book.prompt(&brief), None).await.unwrap();
+    book.start("ui-atlas", &brief);
+    book.finish("ui-atlas", Some(&answer));
+    book.change("publish", "ui-atlas", Some("ui-atlas"));
+    assert_eq!(book.published.len(), 1, "{answer}");
+    let (response,_)=engine.answer(vec![ChatMessage::system(book.guide()),ChatMessage::user("Montre-moi mes deux restaurants à Chiang Mai, A (18.789,98.97), B (18.797,98.98).")],None).await.unwrap();
+    assert!(
+        book.materialize(&response)
+            .is_some_and(|s| s.contains("presentation")),
+        "{response}"
+    );
+}

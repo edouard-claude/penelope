@@ -8,3 +8,16 @@ spec
 !crates/penelope-store/tests/fixtures/*.db
 # Le module spec/ de penelope-tools (découpage T32) est du code, pas le dossier spec/ ignoré.
 !crates/penelope-tools/src/spec/
+
+# Sorties locales et identifiants privés
+/generated_images/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*.mobileprovision
+
+# Profils LLVM produits par les tests de couverture
+*.profraw

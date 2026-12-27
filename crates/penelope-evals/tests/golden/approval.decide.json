@@ -1,0 +1,13 @@
+{
+  "method": "approval.decide",
+  "params": {
+    "id": "absente",
+    "action": "once"
+  },
+  "response": {
+    "error": {
+      "code": -32603,
+      "message": "string"
+    }
+  }
+}

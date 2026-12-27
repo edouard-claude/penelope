@@ -260,8 +260,16 @@ pub fn dependency_rules() -> BTreeMap<&'static str, Vec<&'static str>> {
     );
     m.insert(
         "penelope-telegram",
-        vec!["penelope-kernel", "penelope-store", "penelope-observe"],
+        vec![
+            "penelope-kernel",
+            "penelope-store",
+            "penelope-observe",
+            "penelope-commands",
+        ],
     );
+    // Le contrat est une feuille. Aucun adaptateur ou service du daemon dans le compagnon.
+    m.insert("penelope-commands", vec![]);
+    m.insert("penelope-companion", vec!["penelope-commands"]);
     // Le socle de l'application (épopée #208, T21) : les crates métier, jamais le daemon
     // ni une crate extraite du daemon, qui sont au-dessus de lui, ni le canal (T36 :
     // gabarits, actions et formulaires sont dans la passerelle, derrière les ports).

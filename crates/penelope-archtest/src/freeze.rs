@@ -424,6 +424,8 @@ pub fn acceptance_test_violations(snap: &Snapshot, budget: &Budget) -> Vec<Strin
 pub const CHANNEL_AGNOSTIC_CRATES: &[&str] = &[
     "penelope-kernel",
     "penelope-store",
+    "penelope-companion",
+    "penelope-sync",
     "penelope-observe",
     "penelope-platform",
     "penelope-tools",
@@ -451,6 +453,8 @@ pub const CHANNEL_AGNOSTIC_CRATES: &[&str] = &[
 /// Crates qui ont le droit de nommer un canal : la passerelle, ce qui est au-dessus
 /// d'elle (la CLI et les évaluations), et ce crate-ci, qui porte la table des motifs.
 pub const CHANNEL_CRATES: &[&str] = &[
+    // Métadonnées du canal partagées par les adaptateurs, sans dépendance métier.
+    "penelope-commands",
     "penelope-telegram",
     "penelope-gateway-telegram",
     "penelope-cli",

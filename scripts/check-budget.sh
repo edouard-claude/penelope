@@ -48,7 +48,7 @@ short=$(git rev-parse --short "$base")
 # TOOLS_FILE et leurs sous-modules, API_FILE) ; les fichiers de tests n'en sont pas.
 r11=0
 catalogs=$(git diff --name-only "$base" HEAD -- \
-        crates/penelope-telegram/src/commands.rs crates/penelope-telegram/src/commands \
+        crates/penelope-commands/src \
         crates/penelope-tools/src/spec.rs crates/penelope-tools/src/spec \
         crates/penelope-kernel/src/api.rs \
     | grep -v '/tests\.rs$' || true)
