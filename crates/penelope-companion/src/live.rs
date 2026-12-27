@@ -8,6 +8,9 @@ pub fn id() -> String {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Link {
+    #[serde(skip)]
+    pub context_updates:
+        std::collections::HashMap<String, (String, Option<crate::context::Sample>)>,
     #[serde(default)]
     pub titles: std::collections::HashMap<String, String>,
     #[serde(default)]

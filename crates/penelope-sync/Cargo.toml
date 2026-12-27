@@ -20,6 +20,8 @@ getrandom.workspace = true
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Opérations RFC 6902 contrôlées par le studio.
+json-patch.workspace = true
 # Interface et fournisseurs existants.
 anyhow.workspace = true
 clap.workspace = true

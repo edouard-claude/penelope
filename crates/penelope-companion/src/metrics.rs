@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Metrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::context::Sample>,
     pub duration_ms: u64,
     pub tokens: Option<Tokens>,
 }

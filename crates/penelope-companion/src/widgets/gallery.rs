@@ -19,7 +19,16 @@ pub enum Stage {
 }
 
 #[derive(Clone, PartialEq)]
+pub struct Revision {
+    pub id: String,
+    pub number: u64,
+    pub name: String,
+    pub brief: String,
+}
+#[derive(Clone, PartialEq)]
 pub struct Entry {
+    pub number: u64,
+    pub history: Vec<Revision>,
     pub id: String,
     pub name: String,
     pub usage: String,
@@ -34,6 +43,18 @@ impl Entry {
         let spec = &v["spec"];
         let brief = text(&v["brief"]);
         Self {
+            number: v["number"].as_u64().unwrap_or_default(),
+            history: rows(&v["history"])
+                .iter()
+                .filter_map(|r| {
+                    Some(Revision {
+                        id: r["id"].as_str()?.to_owned(),
+                        number: r["number"].as_u64()?,
+                        name: text(&r["name"]),
+                        brief: text(&r["brief"]),
+                    })
+                })
+                .collect(),
             id: text(&v["id"]),
             name: spec["name"]
                 .as_str()
@@ -111,6 +132,21 @@ impl Link {
             .push(json!({"op":"design","id":id,"brief":brief.trim(),"base":base}));
         self.widget_error.clear();
         Some(id)
+    }
+    pub fn restore_widget(&mut self, revision: &str, target: &str) -> bool {
+        if !self.gallery_ready()
+            || self.changing(revision)
+            || !self.gallery_entry(revision).is_some_and(|e| {
+                e.published && e.id == revision && e.history.iter().any(|v| v.id == target)
+            })
+        {
+            self.widget_error = "Version indisponible. Actualise puis réessaie.".into();
+            return false;
+        }
+        self.queue
+            .push(json!({"op":"restore","id":id(),"revision":revision,"target":target}));
+        self.widget_error.clear();
+        true
     }
     pub fn change_widget(&mut self, revision: &str, remove: bool) -> bool {
         if !self.gallery_ready()

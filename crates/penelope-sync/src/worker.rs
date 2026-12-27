@@ -122,6 +122,7 @@ impl Engine {
             text,
             Metrics {
                 duration_ms: start.elapsed().as_millis() as u64,
+                context: penelope_companion::context::Sample::remote(model, u.prompt),
                 tokens,
             },
         ))
@@ -287,7 +288,10 @@ async fn real_widget() {
     let engine = Engine::new(Host::Mac).unwrap();
     let mut book = Book::default();
     let brief=json!({"brief":"Crée une carte OpenStreetMap pour situer plusieurs restaurants avec des points nommés, champ lieux."}).to_string();
-    let (answer, _) = engine.answer(book.prompt(&brief), None).await.unwrap();
+    let (answer, _) = engine
+        .answer(book.prompt("ui-atlas", &brief), None)
+        .await
+        .unwrap();
     book.start("ui-atlas", &brief);
     book.finish("ui-atlas", Some(&answer));
     book.change("publish", "ui-atlas", Some("ui-atlas"));
@@ -297,5 +301,38 @@ async fn real_widget() {
         book.materialize(&response)
             .is_some_and(|s| s.contains("presentation")),
         "{response}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "modèle local uniquement"]
+async fn real_widget_patch() {
+    use super::widgets::Book;
+    use serde_json::json;
+    let engine = Engine::new(Host::Mac).unwrap();
+    let mut book = Book::default();
+    book.start("ui-first", "{}");
+    book.finish("ui-first", Some(r#"{"name":"Suivi","usage":"Suivi du budget","blocks":[{"kind":"metric","key":"prix","title":"Prix"}],"example":{"prix":42}}"#));
+    book.change("publish", "ui-first", Some("ui-first"));
+    let brief=json!({"brief":"Ajoute à la fin une jauge de progression du budget avec une valeur d’exemple de 60. Garde le prix et le nom.","base":"ui-first","patch":true}).to_string();
+    book.start("ui-next", &brief);
+    let (answer, _) = engine
+        .answer(book.prompt("ui-next", &brief), None)
+        .await
+        .unwrap();
+    book.finish("ui-next", Some(&answer));
+    book.change("publish-next", "ui-next", Some("ui-next"));
+    let spec = &book.published["ui-first"]["spec"];
+    assert_eq!(spec["preview"]["blocks"][1]["kind"], "gauge", "{answer}");
+    assert_eq!(spec["preview"]["blocks"][1]["data"], 60);
+    assert_eq!(spec["preview"]["blocks"][0]["data"], 42);
+    assert_eq!(spec["name"], "Suivi");
+    book.change("ui-undo", "ui-next", Some("restore:ui-first"));
+    assert_eq!(
+        book.published["ui-first"]["spec"]["blocks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
 }

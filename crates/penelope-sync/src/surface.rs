@@ -14,6 +14,11 @@ enum Action {
         brief: String,
         base: Option<String>,
     },
+    Restore {
+        id: String,
+        revision: String,
+        target: String,
+    },
     Publish {
         id: String,
         revision: String,
@@ -51,8 +56,26 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
             j.submit(Event::Ask {
                 session: super::widgets::STUDIO.into(),
                 id,
-                text: json!({"brief":brief,"base":base}).to_string(),
+                text: json!({"brief":brief,"base":base,"patch":base.is_some()}).to_string(),
                 model: None,
+            })
+            .await?;
+        }
+        Action::Restore {
+            id,
+            revision,
+            target,
+        } => {
+            ensure!(
+                allowed(&id) && allowed(&revision) && allowed(&target),
+                "révision invalide"
+            );
+            operation = Some(id.clone());
+            j.submit(Event::Note {
+                session: super::widgets::BOOK.into(),
+                id,
+                name: revision,
+                value: Some(format!("restore:{target}")),
             })
             .await?;
         }

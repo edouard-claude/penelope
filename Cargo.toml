@@ -30,6 +30,8 @@ httparse = "1"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+# Application RFC 6902 des modifications de widgets sur une copie isolée.
+json-patch = { version = "3.0.1", default-features = false }
 toml = "0.8"
 toml_edit = "0.22"
 

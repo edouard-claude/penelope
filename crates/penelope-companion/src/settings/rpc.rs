@@ -358,6 +358,7 @@ fn phone_read(p: &Value) -> Reply {
                 &[
                     "window",
                     "window_known",
+                    "window_source",
                     "last",
                     "compactions",
                     "totals",

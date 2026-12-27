@@ -362,6 +362,7 @@ fn limited_authority_does_not_enable_mutations() {
     let local = json!({"state":"mac","control":false});
     for (name, arg, access) in [
         ("context", "", Access::Read),
+        ("compact", "", Access::Blocked),
         ("mode", "auto", Access::Blocked),
         ("mode", "", Access::Read),
         ("budget", "session 5", Access::Blocked),

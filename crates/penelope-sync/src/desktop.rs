@@ -86,23 +86,50 @@ pub async fn answer(
     let duration_ms = start.elapsed().as_millis() as u64;
     let turn = serde_json::from_slice::<serde_json::Value>(&output)?;
     // Le relevé est facultatif. Une erreur de mesure ne doit jamais effacer la réponse.
-    let tokens = if let Some(key) = turn["turn"].as_str() {
+    let (tokens, context) = if let Some(key) = turn["turn"].as_str() {
         let budget = std::time::Duration::from_millis(1500)
             .min(std::time::Duration::from_secs(176).saturating_sub(start.elapsed()));
-        tokio::time::timeout(budget, read_tokens(&cli, &id, key))
-            .await
-            .ok()
-            .flatten()
+        tokio::join!(
+            async {
+                tokio::time::timeout(budget, read_tokens(&cli, &id, key))
+                    .await
+                    .ok()
+                    .flatten()
+            },
+            async {
+                tokio::time::timeout(budget, read_context(&cli, &id))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        )
     } else {
-        None
+        (None, None)
     };
     Ok(Some((
         answer,
         Metrics {
+            context,
             duration_ms,
             tokens,
         },
     )))
+}
+
+async fn read_context(
+    cli: &std::path::Path,
+    session: &str,
+) -> Option<penelope_companion::context::Sample> {
+    let out = Command::new(cli)
+        .args(["--json", "context", session])
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    penelope_companion::context::Sample::local(&serde_json::from_slice(&out.stdout).ok()?)
 }
 
 async fn read_tokens(cli: &std::path::Path, session: &str, key: &str) -> Option<Tokens> {

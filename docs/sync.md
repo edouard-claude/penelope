@@ -93,3 +93,9 @@ Les agents daemon, runtime et audio se lancent avec deploy/sync/agent.py. Copier
 ### Nom DNS pour le renouvellement
 
 Avant d’activer les tâches de renouvellement, écrire le nom DNS figurant sur le certificat serveur, seul et sans port, dans le fichier privé `renew.host` des deux machines. Le lanceur le lit dans `~/Library/Application Support/PenelopeSync/` sur le Mac et dans `/opt/penelope-sync/` sur le VPS. Pour mettre à jour une installation existante, créer ces fichiers **avant** de remplacer `renew.py`.
+
+## Révisions des widgets
+
+Déployer ensemble les workers Mac et VPS et les exécutables qui traitent les demandes des compagnons avant d’utiliser les révisions. Les anciens événements sans marqueur restent lisibles comme des définitions complètes. Une modification du studio marquée `patch` fige la définition de départ sans son aperçu. Le modèle reçoit cette définition et la demande. Le moteur applique de 1 à 32 opérations RFC 6902 sur une copie, contrôle les chemins, limite la taille intermédiaire et valide les blocs et exemples avant de recalculer l’aperçu. Un échec laisse le widget publié intact.
+
+Le journal reconstitue les publications dans l’ordre. La projection mobile et desktop expose les résumés des vingt versions précédentes par widget. Une restauration exige la révision courante et une cible du même widget. Elle crée une nouvelle publication avec l’identifiant unique de la demande, sans inférence. Une publication concurrente invalide une restauration ou une publication fondée sur une révision dépassée. Supprimer le widget retire aussi son historique de la galerie.

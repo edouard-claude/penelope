@@ -10,13 +10,14 @@ pub type Entry = [String; 4];
 #[derive(Default)]
 pub struct Catalog {
     pub rows: Vec<Entry>,
+    windows: std::collections::HashMap<String, u64>,
     at: u64,
     retry: u64,
     busy: bool,
     error: bool,
     volatile: bool,
 }
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     id.len() <= 160
         && id.matches('/').count() == 1
         && id.split('/').all(|s| {
@@ -42,8 +43,13 @@ fn price(v: &Value) -> String {
         .trim_end_matches('.')
         .to_owned()
 }
+#[cfg(test)]
 fn parse(raw: &str) -> Option<Vec<Entry>> {
+    Some(decode(raw)?.rows)
+}
+fn decode(raw: &str) -> Option<Catalog> {
     let v: Value = serde_json::from_str(raw).ok()?;
+    let mut windows = std::collections::HashMap::new();
     let mut seen = HashSet::new();
     let rows: Vec<_> = v["data"]
         .as_array()?
@@ -62,6 +68,9 @@ fn parse(raw: &str) -> Option<Vec<Entry>> {
             if !valid(id) || !seen.insert(id) {
                 return None;
             }
+            if let Some(n) = m["context_length"].as_u64().filter(|n| *n > 0) {
+                windows.insert(id.to_owned(), n);
+            }
             let p = &m["pricing"];
             Some([
                 id.into(),
@@ -71,19 +80,33 @@ fn parse(raw: &str) -> Option<Vec<Entry>> {
             ])
         })
         .collect();
-    (!rows.is_empty()).then_some(rows)
+    (!rows.is_empty()).then_some(Catalog {
+        rows,
+        windows,
+        ..Default::default()
+    })
 }
 impl Catalog {
     fn cached(raw: &str, t: u64) -> Option<Self> {
-        let (at, rows): (u64, Vec<Entry>) = serde_json::from_str(raw).ok()?;
+        let mut v: Value = serde_json::from_str(raw).ok()?;
+        let at = v[0].as_u64()?;
+        let rows: Vec<Entry> = serde_json::from_value(v.get_mut(1)?.take()).ok()?;
+        let windows = v
+            .get_mut(2)
+            .and_then(|w| serde_json::from_value(w.take()).ok())
+            .unwrap_or_default();
         if at == 0 || at > t || rows.is_empty() || rows.iter().any(|r| !valid(&r[0])) {
             return None;
         }
         Some(Self {
             rows,
+            windows,
             at,
             ..Default::default()
         })
+    }
+    pub fn window(&self, id: &str) -> Option<u64> {
+        self.windows.get(id).copied()
     }
     pub fn due(&self, t: u64) -> bool {
         !self.busy
@@ -152,14 +175,15 @@ impl Catalog {
         io: impl AsyncFn(Operation) -> Option<String>,
         now: fn() -> u64,
     ) -> Option<Self> {
-        let rows = parse(&io(Operation::Fetch).await?)?;
+        let Self { rows, windows, .. } = decode(&io(Operation::Fetch).await?)?;
         let at = now();
-        let saved = io(Operation::Save(json!([at, rows]).to_string()))
+        let saved = io(Operation::Save(json!([at, rows, windows]).to_string()))
             .await
             .is_some();
         Some(Self {
             at,
             rows,
+            windows,
             volatile: !saved,
             ..Self::default()
         })
@@ -256,7 +280,7 @@ mod tests {
             Operation::Fetch => Some(
                 json!({"data":[{"id":"test/model","architecture":{
                 "input_modalities":["text"], "output_modalities":["text"]},
-                "pricing":{"prompt":"0.00000015","completion":"0.000001"}}]})
+                "context_length":32000,"pricing":{"prompt":"0.00000015","completion":"0.000001"}}]})
                 .to_string(),
             ),
             Operation::Save(text) => {
@@ -272,6 +296,7 @@ mod tests {
                 let refreshed = Catalog::refresh(&io, || 100).await.unwrap();
                 let loaded = Catalog::load(&io, || 105).await;
                 assert_eq!(loaded.rows, refreshed.rows);
+                assert_eq!(loaded.window(&loaded.rows[0][0]), Some(32000));
                 assert_eq!(loaded.rows[0][2..], ["0.15", "1"]);
                 assert!(!loaded.due(105));
                 assert!(loaded.due(100 + TTL));
