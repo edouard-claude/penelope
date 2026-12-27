@@ -664,7 +664,7 @@ pub fn profile_with_denied_reads(
     // n'est pas un répertoire de travail.
     p.deny_read = deny_read
         .iter()
-        .filter(|d| !workspace.starts_with(d))
+        .filter(|d| penelope_platform::dirs::is_sync_private(d) || !workspace.starts_with(d))
         .cloned()
         .collect();
     p

@@ -5,7 +5,7 @@ use std::{fs, path::PathBuf};
 fn session(thread: &str) -> Result<String, &'static str> {
     session_for(thread, false)
 }
-fn companion_dir() -> Result<PathBuf, &'static str> {
+pub(super) fn companion_dir() -> Result<PathBuf, &'static str> {
     let dir = if let Some(home) = std::env::var_os("PENELOPE_HOME") {
         PathBuf::from(home).join("companion")
     } else {
@@ -86,7 +86,12 @@ fn session_for(thread: &str, create: bool) -> Result<String, &'static str> {
             return Err(e);
         }
     }
-    if !fs::symlink_metadata(&path).is_ok_and(|f| f.is_file() && f.len() <= 128) {
+    bound_session(&path)
+}
+
+pub(super) fn bound_session(path: &std::path::Path) -> Result<String, &'static str> {
+    let absent = NO_SESSION;
+    if !fs::symlink_metadata(path).is_ok_and(|f| f.is_file() && f.len() <= 128) {
         return Err(absent);
     }
     let id = fs::read_to_string(path).map_err(|_| absent)?;
@@ -219,8 +224,64 @@ fn welcome(p: &Value, name: &str, arg: &str) -> Reply {
     Ok(result)
 }
 
+#[derive(serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Command {
+    WfSchedule,
+    WfOpen,
+    WfPublish,
+    WfTrack,
+    Note,
+    Status,
+    Retiens,
+    Mien,
+    Forget,
+    P,
+    LaunchPlan,
+    WelcomeAnswer,
+    WelcomeSave,
+    Tool,
+    Title,
+    Close,
+    Purge,
+    Switch,
+    Fork,
+    Rewind,
+    Compact,
+    Export,
+    Stop,
+    Projet,
+    Mode,
+    Usage,
+    Budget,
+    Context,
+    Mission,
+    Recall,
+    Appris,
+    Pratique,
+    Oublie,
+    Dream,
+    Accueil,
+    Audit,
+    Intentions,
+    Policies,
+    Quiet,
+    Doctor,
+    Restart,
+    Upgrade,
+    Mcp,
+    Logs,
+    Skill,
+    Approvals,
+    ApprovalDecide,
+    Run,
+    Resume,
+}
+
 pub fn run(p: Value) -> Reply {
-    let name = p["name"].as_str().unwrap_or_default();
+    let bad = "Paramètre absent ou invalide.";
+    let name = p["name"].as_str().ok_or(bad)?;
+    let command: Command = serde_json::from_value(p["name"].clone()).map_err(|_| bad)?;
     let arg = p["input"].as_str().unwrap_or_default().trim();
     let sid = || {
         session_for(
@@ -232,42 +293,50 @@ pub fn run(p: Value) -> Reply {
                     && arg != "stop"),
         )
     };
-    let bad = "Paramètre absent ou invalide.";
     if (crate::actions::requires_confirmation(name, arg) || crate::tools::confirmation_required(&p))
         && p["confirmed"] != true
     {
         return Err("Confirmation requise.");
     }
+    if p.get("input").is_some_and(|a| !a.is_string())
+        || p.get("thread")
+            .is_some_and(|a| !a.is_string() && !a.is_null())
+        || p.get("confirmed").is_some_and(|a| !a.is_boolean())
+    {
+        return Err(bad);
+    }
     if arg.len() > 4096 {
         return Err(bad);
     }
-    let (method, params) = match name {
-        "wf_schedule" => return super::workflow::schedule(&p),
-        "wf_open" => return super::workflow::open(&p),
-        "wf_publish" => return super::workflow::publish(&p),
-        "wf_track" => return super::workflow::track(&p),
-        "note" if !arg.is_empty() => ("mem.note", json!({"text":arg,"session":sid()?})),
-        "status" => ("status", json!({})),
-        "retiens" if p["confirmed"] == true && !arg.is_empty() => {
+    let (method, params) = match command {
+        Command::WfSchedule => return super::workflow::schedule(&p),
+        Command::WfOpen => return super::workflow::open(&p),
+        Command::WfPublish => return super::workflow::publish(&p),
+        Command::WfTrack => return super::workflow::track(&p),
+        Command::Note if !arg.is_empty() => ("mem.note", json!({"text":arg,"session":sid()?})),
+        Command::Status => ("status", json!({})),
+        Command::Retiens if p["confirmed"] == true && !arg.is_empty() => {
             ("mem.remember", json!({"session":sid()?,"text":arg}))
         }
-        "mien" if p["confirmed"] == true => (
+        Command::Mien if p["confirmed"] == true => (
             "mem.document",
             json!({"session":sid()?,"name":p["filename"],"data":p["data"],"owner":true}),
         ),
-        "forget" => return forget_session(&p, arg),
-        "p" => return prompt(arg),
-        "launch_plan" => (
+        Command::Forget => return forget_session(&p, arg),
+        Command::P => return prompt(arg),
+        Command::LaunchPlan => (
             "wf.plan.go",
             json!({"session":sid()?,"version":p["version"].as_u64().ok_or(bad)?,"fingerprint":p["fingerprint"].as_str().ok_or(bad)?}),
         ),
-        "welcome_answer" | "welcome_save" => return welcome(&p, name, arg),
-        "tool" if p["operation"] == "approvals" => return approval(&json!({"name":"approvals"})),
-        "tool" => crate::tools::prepare(p["operation"].as_str().ok_or(bad)?, arg, sid)?,
-        "title" if crate::actions::valid_title(arg) => {
+        Command::WelcomeAnswer | Command::WelcomeSave => return welcome(&p, name, arg),
+        Command::Tool if p["operation"] == "approvals" => {
+            return approval(&json!({"name":"approvals"}));
+        }
+        Command::Tool => crate::tools::prepare(p["operation"].as_str().ok_or(bad)?, arg, sid)?,
+        Command::Title if crate::actions::valid_title(arg) => {
             ("session.title", json!({"session":sid()?,"title":arg}))
         }
-        "close" | "purge" => {
+        Command::Close | Command::Purge => {
             let id = sid()?;
             if name == "purge" && p["proof"] != "PURGER" {
                 return Err(bad);
@@ -284,8 +353,8 @@ pub fn run(p: Value) -> Reply {
                 json!({"session":id}),
             )
         }
-        "switch" => return linked_thread(arg),
-        "fork" => {
+        Command::Switch => return linked_thread(arg),
+        Command::Fork => {
             let mut data = json!({"session":sid()?});
             if !arg.is_empty() {
                 data["title"] = json!(arg)
@@ -295,18 +364,18 @@ pub fn run(p: Value) -> Reply {
             bind_thread(&thread, result["session"].as_str().ok_or(bad)?)?;
             return Ok(json!({"thread":thread,"title":if arg.is_empty(){"Copie du fil"}else{arg}}));
         }
-        "rewind" => (
+        Command::Rewind => (
             "session.rewind",
             json!({"session":sid()?,"turns":arg.parse::<u32>().ok().filter(|n|*n>0).ok_or(bad)?}),
         ),
-        "compact" => ("session.compact", json!({"session":sid()?})),
-        "export" => ("session.export", json!({"session":sid()?})),
-        "stop" => ("chat.stop", json!({"session":sid()?})),
-        "projet" => ("session.project", json!({"session":sid()?,"project":arg})),
-        "mode" => ("session.mode", json!({"session":sid()?,"mode":arg})),
-        "usage" | "budget" => usage(name, arg, sid)?,
-        "context" => ("context", json!({"session":sid()?})),
-        "mission" => match arg {
+        Command::Compact => ("session.compact", json!({"session":sid()?})),
+        Command::Export => ("session.export", json!({"session":sid()?})),
+        Command::Stop => ("chat.stop", json!({"session":sid()?})),
+        Command::Projet => ("session.project", json!({"session":sid()?,"project":arg})),
+        Command::Mode => ("session.mode", json!({"session":sid()?,"mode":arg})),
+        Command::Usage | Command::Budget => usage(name, arg, sid)?,
+        Command::Context => ("context", json!({"session":sid()?})),
+        Command::Mission => match arg {
             "" | "status" => ("mission.status", json!({"session":sid()?})),
             "stop" => ("mission.stop", json!({"session":sid()?})),
             _ => {
@@ -317,13 +386,13 @@ pub fn run(p: Value) -> Reply {
                 )
             }
         },
-        "recall" if !arg.is_empty() => ("mem.search", json!({"query":arg})),
-        "appris" => (
+        Command::Recall if !arg.is_empty() => ("mem.search", json!({"query":arg})),
+        Command::Appris => (
             "mem.learned",
             json!({"days":if arg.is_empty(){7}else{arg.parse::<u32>().ok().filter(|n|*n>0).ok_or(bad)?}}),
         ),
-        "pratique" if !arg.is_empty() => ("mem.show", json!({"uid":arg})),
-        "oublie" if !arg.is_empty() => {
+        Command::Pratique if !arg.is_empty() => ("mem.show", json!({"uid":arg})),
+        Command::Oublie if !arg.is_empty() => {
             let rows = local("mem.search", json!({"query":arg}))?;
             let Some(uid) = p["session"].as_str().filter(|s| !s.is_empty()) else {
                 return Ok(rows);
@@ -337,19 +406,19 @@ pub fn run(p: Value) -> Reply {
             }
             ("mem.forget", json!({"uid":uid}))
         }
-        "dream" => ("mem.dream", json!({"dry_run":false})),
-        "accueil" => ("onboard.next", json!({"part":arg})),
-        "audit" => ("mem.audit", json!({})),
-        "intentions" => ("intent.list", json!({})),
-        "policies" => ("policies", json!({})),
-        "quiet" if arg.is_empty() => ("quiet", json!({})),
-        "quiet" => (
+        Command::Dream => ("mem.dream", json!({"dry_run":false})),
+        Command::Accueil => ("onboard.next", json!({"part":arg})),
+        Command::Audit => ("mem.audit", json!({})),
+        Command::Intentions => ("intent.list", json!({})),
+        Command::Policies => ("policies", json!({})),
+        Command::Quiet if arg.is_empty() => ("quiet", json!({})),
+        Command::Quiet => (
             "quiet",
             json!({"range":if matches!(arg,"off"|"non"|"aucune"){""}else{arg}}),
         ),
-        "doctor" => ("doctor", json!({})),
-        "restart" => ("restart", json!({"by":"cli","why":"Interface Pénélope"})),
-        "upgrade" => (
+        Command::Doctor => ("doctor", json!({})),
+        Command::Restart => ("restart", json!({"by":"cli","why":"Interface Pénélope"})),
+        Command::Upgrade => (
             "upgrade",
             match arg {
                 "install" => json!({}),
@@ -358,22 +427,22 @@ pub fn run(p: Value) -> Reply {
                 _ => return Err(bad),
             },
         ),
-        "mcp" if arg.starts_with("logs ") => {
+        Command::Mcp if arg.starts_with("logs ") => {
             ("mcp.logs", json!({"name":arg[5..].trim(),"lines":30}))
         }
-        "logs" if !arg.is_empty() => (
+        Command::Logs if !arg.is_empty() => (
             "mcp.logs",
             json!({"name":arg.trim_start_matches("mcp "),"lines":30}),
         ),
-        "skill" if !arg.is_empty() && !arg.starts_with("rollback ") => {
+        Command::Skill if !arg.is_empty() && !arg.starts_with("rollback ") => {
             ("skill.show", json!({"name":arg}))
         }
-        "skill" if arg.starts_with("rollback ") => (
+        Command::Skill if arg.starts_with("rollback ") => (
             "skill.rollback",
             json!({"name":arg.trim_start_matches("rollback ")}),
         ),
-        "approvals" | "approval_decide" => return approval(&p),
-        "run" => {
+        Command::Approvals | Command::ApprovalDecide => return approval(&p),
+        Command::Run => {
             let mut parts = arg.split_whitespace();
             let id = parts.next().ok_or(bad)?;
             let mut data = json!({});
@@ -383,7 +452,7 @@ pub fn run(p: Value) -> Reply {
             }
             ("wf.run", json!({"id":id,"params":data}))
         }
-        "resume" if !arg.is_empty() => ("wf.control", json!({"run":arg,"op":"resume"})),
+        Command::Resume if !arg.is_empty() => ("wf.control", json!({"run":arg,"op":"resume"})),
         _ => return Err(bad),
     };
     let params = if method == "wf.validate" {

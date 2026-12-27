@@ -12,6 +12,7 @@ pub mod error;
 pub mod oauth;
 pub mod plugins;
 pub mod protocol;
+mod public_http;
 pub mod registry;
 pub mod supervisor;
 pub mod tasks;

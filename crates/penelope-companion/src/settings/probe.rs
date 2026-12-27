@@ -1,5 +1,7 @@
 //! Découverte volontaire depuis le Mac, sans secret ni appel d’outil.
-use super::rpc::{Reply, local};
+use super::rpc::{Failure, Reply, daemon, local};
+#[path = "../../../penelope-mcp/src/public_http.rs"]
+mod public_http;
 use reqwest::{Client, Url, header};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -26,7 +28,7 @@ pub(super) fn inspect(params: &Value) -> Reply {
         .enable_all()
         .build()
         .map_err(|_| "Réseau indisponible.")?;
-    rt.block_on(discover(url))
+    rt.block_on(discover(url, None))
 }
 
 fn packet(bytes: &[u8]) -> Option<Value> {
@@ -55,9 +57,10 @@ async fn read(mut r: reqwest::Response) -> Option<Value> {
     packet(&bytes)
 }
 
-async fn discover(url: Url) -> Reply {
+async fn discover(url: Url, pinned: Option<reqwest::ClientBuilder>) -> Reply {
     let fail = "Découverte impossible. Vérifie l’adresse MCP et l’accès depuis le Mac.";
-    let client = Client::builder()
+    let client = pinned
+        .unwrap_or_else(Client::builder)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
@@ -160,12 +163,12 @@ pub(super) fn connect(mut params: Value) -> Reply {
         return Err("Identifiants incorrects");
     }
     local("secret.set", json!({"name":key,"value":value}))?;
-    let result = local("mcp.add", json!({"config":config}));
+    let result = daemon("mcp.add", json!({"config":config}));
     // Après une perte de réponse le serveur peut déjà être enregistré.
-    if matches!(result,Err(e) if e.starts_with("Déclaration refusée")) {
+    if matches!(result, Err(Failure::DeclarationRejected)) {
         local("secret.rm", json!({"name":key}))?;
     }
-    result
+    result.map_err(Failure::message)
 }
 
 #[cfg(test)]
@@ -220,7 +223,7 @@ pub(super) fn limited(method: &str, p: Value) -> Reply {
         return Err(invalid);
     }
     if method == "ui.mcp.lookup" {
-        return inspect(&json!({"url":url.as_str()}));
+        return public_probe(url, true);
     }
     let key = p["name"].as_str().ok_or(invalid)?;
     if method != "ui.mcp.url"
@@ -233,8 +236,8 @@ pub(super) fn limited(method: &str, p: Value) -> Reply {
     {
         return Err(invalid);
     }
-    let config =
-        json!({"name":key,"transport":"http","url":url.as_str(),"enabled":true,"timeout":"45s"});
+    public_probe(url.clone(), false)?;
+    let config = json!({"name":key,"transport":"http","url":url.as_str(),"enabled":true,"timeout":"45s","public_only":true});
     if p["authorization"].is_null() {
         local("mcp.add", json!({"config":config}))
     } else {
@@ -242,6 +245,34 @@ pub(super) fn limited(method: &str, p: Value) -> Reply {
     }
 }
 
+fn public_probe(url: Url, inspect: bool) -> Reply {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| public_http::INVALID)?
+        .block_on(async {
+            let client = public_http::pinned(&url).await?;
+            if inspect {
+                discover(url, Some(client)).await
+            } else {
+                Ok(Value::Null)
+            }
+        })
+}
+
+#[test]
+fn limited_rejects_local_origins_without_sending() {
+    for url in [
+        "https://localhost.",
+        "https://[::1]",
+        "https://127.0.0.1",
+        "https://10.0.0.8",
+    ] {
+        for m in ["ui.mcp.lookup", "ui.mcp.url"] {
+            assert!(limited(m, json!({"name":"test","url":url})).is_err());
+        }
+    }
+}
 #[test]
 fn limited_is_add_only() {
     for packet in [

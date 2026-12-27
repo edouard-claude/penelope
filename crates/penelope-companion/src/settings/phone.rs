@@ -15,29 +15,34 @@ pub fn decode(method: &str, mut out: Value) -> Reply {
     if out.get("result").is_some() {
         return Ok(out["result"].take());
     }
+    use crate::device::Method;
+    let method = Method::parse(method);
     Err(match out["error"].as_str() {
-        Some("denied") if matches!(method, "ui.approvals" | "ui.decide") => {
+        Some("denied") if matches!(method, Some(Method::Approvals | Method::Decide)) => {
             "Mac connecté. Dans Pénélope Voix, active « Autoriser les décisions de l’iPhone »."
         }
         Some("stale") => "Demande déjà traitée, retirée ou expirée. Actualise la carte.",
-        Some("offline") if matches!(method, "ui.approvals" | "ui.decide") => {
+        Some("offline") if matches!(method, Some(Method::Approvals | Method::Decide)) => {
             "Liaison avec Pénélope Voix impossible. Vérifie l’accès iPhone sur le Mac."
         }
-        Some("denied") if matches!(method, "ui.mcp.url" | "ui.mcp.lookup") => {
+        Some("denied") if matches!(method, Some(Method::AddUrl | Method::Lookup)) => {
             "Dans Pénélope Voix sur le Mac, active « Ajouter des MCP depuis l’iPhone »."
         }
-        Some("refused") if matches!(method, "ui.mcp.url" | "ui.mcp.lookup") => {
+        Some("refused") if matches!(method, Some(Method::AddUrl | Method::Lookup)) => {
             "Vérifie l’URL HTTPS sans paramètres, le nom du serveur et l’accès du Mac."
         }
-        Some("denied") if method == "ui.deposit" => {
+        Some("denied") if method == Some(Method::Deposit) => {
             "Dans Voix sur le Mac, active « Autoriser le dépôt de fichiers »."
         }
         Some("deposit") => "Le Mac a refusé le fichier. Vérifie le format et la taille.",
         Some("pair") => "Associe d’abord ton iPhone dans Chat → Voix.",
+        Some("noSession") if method == Some(Method::Deposit) => {
+            "Envoie un premier message dans ce fil quand le Mac est actif, puis joins le fichier."
+        }
         Some("noSession") => {
             "Aucun échange sur le Mac pour ce fil. Envoie un message quand le Mac est actif."
         }
-        Some("denied") if method == "ui.read" => {
+        Some("denied") if method == Some(Method::Read) => {
             "Dans Voix sur le Mac, active « Autoriser les consultations » pour cet iPhone."
         }
         Some("denied") => "Sur le Mac, autorise les réglages de cet iPhone dans Pénélope · Voix.",

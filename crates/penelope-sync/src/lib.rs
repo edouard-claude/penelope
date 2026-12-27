@@ -1,6 +1,7 @@
 //! Conversations et notes partagées uniquement sur demande.
 #![forbid(unsafe_code)]
 mod activity;
+mod auth;
 mod desktop;
 mod device;
 mod journal;
@@ -21,6 +22,8 @@ use tokio::time::{sleep, timeout};
 pub enum Command {
     /// Crée une fois le journal sur le VPS.
     Init,
+    /// Crée la clé de signature locale hors du dépôt et affiche uniquement la clé publique.
+    Identity { path: std::path::PathBuf },
     /// Lit une action JSON sur stdin et projette les conversations des apps.
     Surface,
     /// Vérifie une requête du compagnon avant toute action locale.
@@ -66,6 +69,9 @@ fn valid(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 fn result(j: &Journal, id: &str) -> Value {
+    if j.state.expired.contains(id) {
+        return json!({"id":id,"state":"expired"});
+    }
     if let Some((host, answer)) = j.state.answers.get(id) {
         let mut row = json!({"id":id,"host":host,"state":if answer.is_some(){"answered"}else{"uncertain"},"text":answer});
         if let Some(stats) = j.state.metrics.get(id) {
@@ -85,7 +91,12 @@ fn result(j: &Journal, id: &str) -> Value {
 }
 async fn send(j: &mut Journal, id: String, session: String, text: String) -> Result<Value> {
     ensure!(
-        valid(&id) && valid(&session) && !text.trim().is_empty() && text.len() <= 32000,
+        valid(&id)
+            && valid(&session)
+            && session != auth::DEVICE
+            && session != "ui-runtime-v1"
+            && !text.trim().is_empty()
+            && text.len() <= 32000,
         "identifiant, fil ou texte invalide"
     );
     j.submit(Event::Ask {
@@ -118,6 +129,9 @@ pub async fn chat(session: &str, text: &str) -> Result<String> {
         .to_owned())
 }
 pub async fn run(cmd: Command) -> Result<()> {
+    if let Command::Identity { path } = cmd {
+        return auth::generate(&path);
+    }
     if matches!(cmd, Command::DeviceAccess) {
         return device::check();
     }
@@ -126,10 +140,10 @@ pub async fn run(cmd: Command) -> Result<()> {
     }
     let mut j = Journal::open(matches!(cmd, Command::Init)).await?;
     let value = match cmd {
-        Command::Worker { .. } | Command::DeviceAccess => unreachable!(),
+        Command::Worker { .. } | Command::Identity { .. } | Command::DeviceAccess => unreachable!(),
         Command::Surface => surface::exchange(&mut j).await?,
         Command::Init | Command::Status => {
-            json!({"sequence":j.state.seq,"queued":j.state.pending.len(),"active":j.state.active.as_ref().map(|a|json!({"host":a.host,"fence":a.fence}))})
+            json!({"rejected":j.rejected,"sequence":j.state.seq,"queued":j.state.pending.len(),"active":j.state.active.as_ref().map(|a|json!({"host":a.host,"fence":a.fence}))})
         }
         Command::Send { session, id, text } => send(&mut j, id, session, text).await?,
         Command::Note {
@@ -142,6 +156,8 @@ pub async fn run(cmd: Command) -> Result<()> {
                 valid(&id)
                     && valid(&session)
                     && valid(&name)
+                    && session != auth::DEVICE
+                    && (session != "ui-runtime-v1" || (j.local() && name == "snapshot"))
                     && value.as_ref().is_none_or(|v| v.len() <= 8192),
                 "identifiant, fil ou note invalide"
             );

@@ -149,7 +149,7 @@ impl Workspace {
         } else {
             "À jour"
         };
-        let mut source = "JetStream";
+        let mut source = "";
         for t in v["turns"].as_array().into_iter().flatten() {
             let Some(session) = t["session"].as_str() else {
                 continue;
@@ -198,6 +198,9 @@ impl Workspace {
             };
             let answer = match result["state"].as_str() {
                 Some("answered") => result["text"].as_str().unwrap_or_default(),
+                Some("expired") => {
+                    "Demande expirée ou accès révoqué. Aucun envoi automatique. Vérifie le message avant de le renvoyer."
+                }
                 Some("uncertain") => "Réponse incertaine. Aucun renvoi automatique.",
                 Some("started") => {
                     status = "En cours";
@@ -265,6 +268,7 @@ impl Workspace {
                     }
                 }
                 let post = Post {
+                    expired: result["state"] == "expired",
                     active: result["state"] == "started",
                     metrics: if result["state"] == "answered" {
                         serde_json::from_value(result["metrics"].clone()).ok()
@@ -286,20 +290,23 @@ impl Workspace {
                 }
             }
         }
-        if self.link.notes.iter().any(|n| {
-            n["session"] == "ui-runtime-v1"
-                && n["name"].as_str().is_some_and(|s| s.starts_with("cmd-"))
-        }) {
-            status = "Attente Mac";
-        }
         self.link.status = if self.link.queue.is_empty() {
-            status
+            match v["queue"].as_str() {
+                Some("started") => "En cours",
+                Some("pending") => "En attente",
+                _ => status,
+            }
         } else {
             "Envoi…"
         }
         .into();
+        let origin = if source.is_empty() {
+            String::new()
+        } else {
+            format!(" · dernière réponse : {source}")
+        };
         self.link.detail = format!(
-            "{} · journal nº {seq} · dernière réponse : {source} · {} à envoyer",
+            "{} · journal nº {seq}{origin} · {} à envoyer",
             host(self),
             self.link.queue.len()
         );
@@ -362,7 +369,13 @@ impl Poller {
             return None;
         }
         Some((
-            action.cloned().unwrap_or_else(|| json!({"op":"poll"})),
+            action.cloned().unwrap_or_else(|| {
+                if link.routing && link.seq > 0 {
+                    json!({"op":"poll","since":link.seq})
+                } else {
+                    json!({"op":"poll"})
+                }
+            }),
             action.is_some(),
         ))
     }

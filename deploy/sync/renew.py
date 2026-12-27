@@ -16,7 +16,7 @@ CA = HOME / ".penelope-sync-ca"
 MAC = HOME / "Library/Application Support/PenelopeSync"
 VPS = Path("/opt/penelope-sync")
 DAY = 86400
-REMOTE = ("server", "vps")
+REMOTE = ("server", "vps", "gateway")
 os.umask(0o077)
 os.environ["PATH"] = ("/opt/homebrew/bin:" if sys.platform == "darwin" else "") + "/usr/bin:/bin"
 
@@ -117,6 +117,7 @@ def install(bundle):
             replace(leaf(name), text)
         if "server" in bundle:
             reload_server()
+            probe("gateway", bundle["server"])
             run("docker", "compose", "exec", "-T", "standby", "sh", "/app/worker.sh",
                 "status", cwd=VPS)
         else:

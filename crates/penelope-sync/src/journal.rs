@@ -1,6 +1,7 @@
 //! JetStream détient l'ordre. SQLite conserve uniquement les enveloppes chiffrées.
 //! Un processus local peut rattraper le curseur d'un autre sans renvoyer un tour.
 use super::{
+    auth::{self, Identity, Phone},
     random,
     state::{Event, State},
 };
@@ -28,6 +29,9 @@ pub struct Journal {
     db: Connection,
     key: XChaCha20Poly1305,
     epoch: String,
+    identity: Identity,
+    pub rejected: u64,
+    encrypted_seen: bool,
 }
 pub fn required(name: &str) -> Result<String> {
     env::var(name)
@@ -61,6 +65,7 @@ fn options(url: &str) -> Result<async_nats::ConnectOptions> {
 
 impl Journal {
     pub async fn open(init: bool) -> Result<Self> {
+        let identity = Identity::load()?;
         let url = required("PENELOPE_NATS_URL")?;
         let key = STANDARD.decode(required("PENELOPE_SYNC_KEY")?)?;
         let key = XChaCha20Poly1305::new_from_slice(&key)
@@ -99,6 +104,10 @@ impl Journal {
                 && !cfg.allow_rollup,
             "politique JetStream incompatible"
         );
+        ensure!(
+            identity.legacy <= info.state.last_sequence,
+            "limite de migration invalide"
+        );
         let epoch = info.created.unix_timestamp_nanos().to_string();
         let db = Connection::open(required("PENELOPE_SYNC_DB")?)?;
         db.busy_timeout(Duration::from_secs(5))?;
@@ -106,6 +115,7 @@ impl Journal {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
           CREATE TABLE IF NOT EXISTS origin(id INTEGER PRIMARY KEY, epoch TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS replica(seq INTEGER PRIMARY KEY, body BLOB NOT NULL);
+          CREATE TABLE IF NOT EXISTS rejected(seq INTEGER PRIMARY KEY);
           CREATE TABLE IF NOT EXISTS results(fence INTEGER PRIMARY KEY, body BLOB NOT NULL);",
         )?;
         db.execute("INSERT OR IGNORE INTO origin VALUES(1,?)", [&epoch])?;
@@ -123,18 +133,21 @@ impl Journal {
             db,
             state: State::default(),
             epoch,
+            identity,
+            rejected: 0,
+            encrypted_seen: false,
         };
         j.refresh().await?;
         Ok(j)
     }
-    fn seal(&self, tag: &str, event: &Event) -> Result<Vec<u8>> {
+    fn seal(&self, tag: &str, msg: &[u8]) -> Result<Vec<u8>> {
         let mut nonce = random::<24>()?.to_vec();
         let bytes = self
             .key
             .encrypt(
                 XNonce::from_slice(&nonce),
                 Payload {
-                    msg: &serde_json::to_vec(event)?,
+                    msg,
                     aad: format!("v1/{}/{tag}", self.epoch).as_bytes(),
                 },
             )
@@ -142,7 +155,7 @@ impl Journal {
         nonce.extend(bytes);
         Ok(nonce)
     }
-    fn decode(&self, tag: &str, body: &[u8]) -> Result<Event> {
+    fn decode(&self, tag: &str, body: &[u8]) -> Result<Vec<u8>> {
         ensure!(body.len() >= 40, "enveloppe tronquée");
         let bytes = self
             .key
@@ -154,7 +167,7 @@ impl Journal {
                 },
             )
             .map_err(|_| anyhow!("clé ou journal invalide"))?;
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(bytes)
     }
     pub async fn refresh(&mut self) -> Result<()> {
         let info = self.stream.get_info().await?;
@@ -174,8 +187,8 @@ impl Journal {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let event = if let Some(bytes) = cached {
-                self.decode(&seq.to_string(), &bytes)?
+            let body = if let Some(bytes) = cached {
+                bytes
             } else {
                 let raw = self.stream.get_raw_message(seq).await?;
                 ensure!(
@@ -183,22 +196,82 @@ impl Journal {
                     "événement inattendu"
                 );
                 let body = raw.payload.as_ref();
-                let event = self.decode(&seq.to_string(), body)?;
+
                 self.db.execute(
                     "INSERT OR IGNORE INTO replica VALUES(?,?)",
                     params![i64::try_from(seq)?, body],
                 )?;
-                event
+                body.to_vec()
             };
-            self.state.apply(seq, event)?;
+            self.encrypted_seen |= body.len() >= 40;
+            if self.ingest(seq, &body).is_err() {
+                // Aucune erreur réseau ou disque n’est avalée ici. Une seule entrée est isolée.
+                let new = self.db.execute(
+                    "INSERT OR IGNORE INTO rejected VALUES(?)",
+                    [i64::try_from(seq)?],
+                )?;
+                if new > 0 {
+                    eprintln!("Alerte sync : entrée rejetée à la séquence {seq}");
+                }
+                self.rejected += 1;
+                self.state.seq = seq;
+            }
+        }
+        ensure!(
+            !self.encrypted_seen || self.rejected < self.state.seq,
+            "aucune entrée authentifiée, vérifier les clés avant reprise"
+        );
+        Ok(())
+    }
+    fn ingest(&mut self, seq: u64, body: &[u8]) -> Result<()> {
+        let bytes = self.decode(&seq.to_string(), body)?;
+        let verified = self.identity.read(&bytes, &self.epoch, seq, &self.state)?;
+        let ask =
+            matches!(verified.event, Event::Ask { .. }).then(|| verified.event.id().to_owned());
+        self.state.apply(seq, verified.event)?;
+        if let Some(id) = ask {
+            self.state
+                .submitted
+                .insert(id, (verified.at, verified.phone));
         }
         Ok(())
+    }
+    pub fn local(&self) -> bool {
+        self.identity.local()
+    }
+    pub async fn sync_phone(&mut self) -> Result<()> {
+        let pin = auth::pinned()?;
+        if pin != self.state.phone {
+            self.submit(Event::Note {
+                id: format!("key-{:032x}", u128::from_be_bytes(random()?)),
+                session: auth::DEVICE.into(),
+                name: "phone".into(),
+                value: pin,
+            })
+            .await?;
+            self.refresh().await?;
+        }
+        Ok(())
+    }
+    pub fn authorized(&self, id: &str) -> bool {
+        let Some((at, phone)) = self.state.submitted.get(id) else {
+            return false;
+        };
+        auth::fresh(*at)
+            && phone.as_ref().is_none_or(|k| {
+                self.state.phone.as_ref() == Some(k)
+                    && (!self.local() || auth::pinned().ok().flatten().as_ref() == Some(k))
+            })
     }
     // En cas de perte de l'accusé, aucune tentative d'inférence. Seul l'auteur
     // ayant reçu l'accusé de sa propre prise peut appeler le modèle.
     pub async fn append(&self, event: &Event) -> Result<bool> {
+        self.append_as(event, None).await
+    }
+    async fn append_as(&self, event: &Event, proof: Option<&Phone>) -> Result<bool> {
         let seq = self.state.seq;
-        let bytes = self.seal(&(seq + 1).to_string(), event)?;
+        let data = self.identity.encode(event, proof, &self.epoch, seq + 1)?;
+        let bytes = self.seal(&(seq + 1).to_string(), &data)?;
         let msg = PublishMessage::build()
             .payload(bytes.into())
             .expected_last_sequence(seq);
@@ -216,8 +289,17 @@ impl Journal {
         }
     }
     pub async fn submit(&mut self, evt: Event) -> Result<()> {
+        self.submit_as(evt, None).await
+    }
+    pub async fn submit_as(&mut self, evt: Event, proof: Option<&Phone>) -> Result<()> {
         loop {
             self.refresh().await?;
+            if let Some(p) = proof {
+                ensure!(
+                    auth::fresh(p.at) && p.verify(self.state.phone.as_deref())? == evt,
+                    "signature refusée"
+                );
+            }
             if let Some(existing) = self.state.requests.get(evt.id()) {
                 ensure!(
                     existing == &evt,
@@ -225,13 +307,13 @@ impl Journal {
                 );
                 return Ok(());
             }
-            if self.append(&evt).await? {
+            if self.append_as(&evt, proof).await? {
                 return Ok(());
             }
         }
     }
     pub fn save(&self, fence: u64, event: &Event) -> Result<()> {
-        let bytes = self.seal(&format!("result/{fence}"), event)?;
+        let bytes = self.seal(&format!("result/{fence}"), &serde_json::to_vec(event)?)?;
         self.db.execute(
             "INSERT INTO results VALUES(?,?)",
             params![i64::try_from(fence)?, bytes],
@@ -251,7 +333,8 @@ impl Journal {
             return Ok(false);
         };
         let fence = u64::try_from(fence)?;
-        let event = self.decode(&format!("result/{fence}"), &body)?;
+        let event: Event =
+            serde_json::from_slice(&self.decode(&format!("result/{fence}"), &body)?)?;
         if self.state.owns(event.id(), fence) && !self.append(&event).await? {
             return Ok(true);
         }

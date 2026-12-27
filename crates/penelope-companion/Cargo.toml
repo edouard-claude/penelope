@@ -1,4 +1,5 @@
 [package]
+default-run = "penelope-companion"
 name = "penelope-companion"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +8,7 @@ rust-version.workspace = true
 description = "Cas d’usage partagés des compagnons Pénélope"
 
 [features]
-host = ["dep:tokio", "dep:reqwest"]
+host = ["dep:tokio", "dep:reqwest","dep:rustix"]
 
 [dependencies]
 # Catalogue partagé des commandes et de leur contrat RPC.
@@ -21,6 +22,10 @@ uuid = { version = "1", features = ["v4", "js"] }
 # Transport réservé au processus hôte.
 tokio = { version = "1", features = ["time", "net", "rt"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# Un processus par dépôt. Le verrou est libéré même après un arrêt brutal.
+rustix = { workspace = true, optional = true }
 
 [lints]
 workspace = true

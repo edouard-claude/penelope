@@ -50,8 +50,7 @@ pub struct ToolRequest {
 /// Les lectures refusées, en chemins de cet hôte.
 fn denied(req: &ToolRequest) -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
-    req.deny_read
-        .iter()
+    penelope_platform::dirs::denied_paths(&req.deny_read)
         .filter(|d| !d.contains('{'))
         .map(|d| match d.strip_prefix("~/") {
             Some(rest) if !home.is_empty() => Path::new(&home).join(rest),

@@ -63,7 +63,9 @@ pub fn stdio_profile(
     kept.extend(cfg.roots.iter().map(|r| s.platform.dirs.expand(r)));
     profile.deny_read = penelope_app::helpers::denied_reads(s)
         .into_iter()
-        .filter(|d| !kept.iter().any(|k| k.starts_with(d)))
+        .filter(|d| {
+            penelope_platform::dirs::is_sync_private(d) || !kept.iter().any(|k| k.starts_with(d))
+        })
         .collect();
     Ok(profile.with_keychain(declared_for_keychain(s, cfg)))
 }
@@ -178,7 +180,9 @@ impl Connector for ProcessConnector {
                 Ok(t as Arc<dyn Transport>)
             }
             kind @ ("http" | "sse") => {
-                let t = if kind == "sse" {
+                let t = if cfg.public_only {
+                    penelope_mcp::HttpTransport::public(resolved.url.clone()).await
+                } else if kind == "sse" {
                     penelope_mcp::HttpTransport::legacy(resolved.url.clone())
                 } else {
                     penelope_mcp::HttpTransport::new(resolved.url.clone())

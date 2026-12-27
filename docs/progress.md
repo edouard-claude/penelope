@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 23 décembre 2026.
+Dernière mise à jour : 27 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,20 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.157
+
+Les demandes du téléphone et les événements du Mac sont signés. La reprise isole les
+entrées invalides et les demandes expirées attendent une confirmation. Les lectures
+incrémentales réduisent les transferts. Les workers attendent la fin du tour sur SIGTERM.
+Le runtime publie les états des workflows sans exécuter de consignes du journal.
+
+Le bac à sable protège les identifiants de synchronisation. Le compagnon limite les
+dépôts aux fils connus, applique un quota global et vérifie les adresses des MCP
+distants. Le contrat des méthodes Swift dérive du cœur Rust.
+
+**Migration coordonnée requise** pour les anciens journaux, les clients, le certificat
+de passerelle et les workers. Suivre [la procédure](sync.md) avant tout redémarrage.
 
 ### 1.0.156
 

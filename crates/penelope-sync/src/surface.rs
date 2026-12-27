@@ -8,7 +8,9 @@ use std::io::Read;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
-    Poll,
+    Poll {
+        since: Option<u64>,
+    },
     Design {
         id: String,
         brief: String,
@@ -41,10 +43,9 @@ enum Action {
 fn allowed(s: &str) -> bool {
     s.starts_with("ui-") && valid(s)
 }
-pub async fn exchange(j: &mut Journal) -> Result<Value> {
-    let input = std::io::stdin().take(65537);
-    let mut operation = None;
-    match serde_json::from_reader(input)? {
+pub(super) fn request(raw: &[u8]) -> Result<Event> {
+    ensure!(raw.len() <= 65536, "demande trop grande");
+    match serde_json::from_slice(raw)? {
         Action::Design { id, brief, base } => {
             ensure!(
                 allowed(&id)
@@ -53,13 +54,12 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
                     && base.as_deref().is_none_or(allowed),
                 "demande de widget invalide"
             );
-            j.submit(Event::Ask {
+            Ok(Event::Ask {
                 session: super::widgets::STUDIO.into(),
                 id,
                 text: json!({"brief":brief,"base":base,"patch":base.is_some()}).to_string(),
                 model: None,
             })
-            .await?;
         }
         Action::Restore {
             id,
@@ -70,14 +70,12 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
                 allowed(&id) && allowed(&revision) && allowed(&target),
                 "révision invalide"
             );
-            operation = Some(id.clone());
-            j.submit(Event::Note {
+            Ok(Event::Note {
                 session: super::widgets::BOOK.into(),
                 id,
                 name: revision,
                 value: Some(format!("restore:{target}")),
             })
-            .await?;
         }
         Action::Publish {
             id,
@@ -85,16 +83,14 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
             remove,
         } => {
             ensure!(allowed(&id) && allowed(&revision), "révision invalide");
-            operation = Some(id.clone());
-            j.submit(Event::Note {
+            Ok(Event::Note {
                 session: super::widgets::BOOK.into(),
                 id,
                 name: revision.clone(),
                 value: (!remove).then_some(revision),
             })
-            .await?;
         }
-        Action::Poll => {}
+        Action::Poll { .. } => anyhow::bail!("lecture imbriquée"),
         Action::Ask {
             session,
             id,
@@ -105,19 +101,19 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
                 allowed(&session)
                     && session != super::widgets::STUDIO
                     && session != super::widgets::BOOK
+                    && session != "ui-runtime-v1"
                     && allowed(&id)
                     && !text.trim().is_empty()
                     && text.len() <= 32000,
                 "tour invalide"
             );
             ensure!(model.as_deref().is_none_or(valid_model), "modèle invalide");
-            j.submit(Event::Ask {
+            Ok(Event::Ask {
                 session,
                 id,
                 text,
                 model,
             })
-            .await?;
         }
         Action::Note {
             session,
@@ -129,6 +125,7 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
                 allowed(&session)
                     && session != super::widgets::STUDIO
                     && session != super::widgets::BOOK
+                    && session != "ui-runtime-v1"
                     && allowed(&id)
                     && !name.trim().is_empty()
                     && name.len() <= 128
@@ -141,14 +138,35 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
                     "secours invalide"
                 );
             }
-            j.submit(Event::Note {
+            Ok(Event::Note {
                 session,
                 id,
                 name,
                 value,
             })
-            .await?;
         }
+    }
+}
+
+pub async fn exchange(j: &mut Journal) -> Result<Value> {
+    let mut raw = vec![];
+    std::io::stdin().take(98305).read_to_end(&mut raw)?;
+    ensure!(raw.len() <= 98304, "requête trop grande");
+    let mut operation = None;
+    let mut since = None;
+    if let Ok(Action::Poll { since: cursor }) = serde_json::from_slice(&raw) {
+        since = cursor.filter(|&n| n > 0 && n <= j.state.seq);
+    } else {
+        let (event, proof) = if let Ok(proof) = serde_json::from_slice::<super::auth::Phone>(&raw) {
+            let event = proof.verify(j.state.phone.as_deref())?;
+            ensure!(super::auth::fresh(proof.at), "demande expirée");
+            (event, Some(proof))
+        } else {
+            ensure!(j.local(), "signature requise");
+            (request(&raw)?, None)
+        };
+        operation = Some(event.id().to_string());
+        j.submit_as(event, proof.as_ref()).await?;
     }
     j.refresh().await?;
     let mut turns = Vec::new();
@@ -160,7 +178,9 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
             ..
         }) = j.state.requests.get(id)
             && allowed(session)
+            && since.is_none_or(|n| j.state.changed.get(id).is_some_and(|seq| *seq > n))
             && session != super::widgets::STUDIO
+            && session != "ui-runtime-v1"
         {
             turns.push(json!({"id":id,"session":session,"question":text,"model":model,"result":super::reply::project(result(j,id))}));
             if turns.len() == 100 {
@@ -173,12 +193,29 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
         .state
         .notes
         .iter()
-        .filter(|((s, _), _)| allowed(s) && s != super::widgets::BOOK)
+        .filter(|((s, name), _)| {
+            allowed(s) && s != super::widgets::BOOK && (s != "ui-runtime-v1" || name == "snapshot")
+        })
         .map(|((s, k), v)| json!({"session":s,"name":k,"value":v}))
         .collect::<Vec<_>>();
+    // Un delta vide ne signifie pas que la file a été vidée.
+    let queue = j
+        .state
+        .pending
+        .iter()
+        .find_map(|id| match j.state.requests.get(id) {
+            Some(Event::Ask { session, .. }) if allowed(session) => Some(
+                if j.state.active.is_some() && j.state.pending.front() == Some(id) {
+                    "started"
+                } else {
+                    "pending"
+                },
+            ),
+            _ => None,
+        });
     let presence = super::presence::probe(j).await;
     Ok(
-        json!({"widgets":j.state.widgets.view(&j.state),"widget_error":operation.and_then(|op|j.state.widgets.errors.get(&op)),"presence":presence,"routing":1,"seq":j.state.seq,"turns":turns,"notes":notes}),
+        json!({"widgets":j.state.widgets.view(&j.state),"widget_error":operation.and_then(|op|j.state.widgets.errors.get(&op)),"presence":presence,"routing":1,"queue":queue,"seq":j.state.seq,"turns":turns,"notes":notes}),
     )
 }
 
@@ -198,5 +235,16 @@ fn model_is_an_identifier() {
     assert!(valid_model("anthropic/claude-sonnet-4.5"));
     for bad in ["", "x", "https://example.org/m", "a/b c", "a/b/c", "x/"] {
         assert!(!valid_model(bad));
+    }
+}
+
+#[test]
+fn runtime_is_not_a_user_session() {
+    for action in [
+        json!({"op":"note","session":"ui-runtime-v1","id":"ui-test","name":"snapshot","value":"{}"}),
+        json!({"op":"note","session":"ui-runtime-v1","id":"ui-test","name":"cmd-test","value":"{}"}),
+        json!({"op":"ask","session":"ui-runtime-v1","id":"ui-test","text":"test"}),
+    ] {
+        assert!(request(&serde_json::to_vec(&action).unwrap()).is_err());
     }
 }

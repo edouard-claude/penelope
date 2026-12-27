@@ -7,6 +7,39 @@
 use crate::{PlatformError, Result};
 use std::path::{Path, PathBuf};
 
+/// L'identité de synchronisation reste privée, même avec une ancienne liste explicite.
+pub const SYNC_PRIVATE: [&str; 2] = [
+    "~/Library/Application Support/PenelopeSync",
+    "~/.penelope-sync-ca",
+];
+
+pub fn is_sync_private(path: &Path) -> bool {
+    SYNC_PRIVATE.iter().any(|p| path.ends_with(&p[2..]))
+}
+
+/// Joint aux refus configurés les répertoires d’identité, y compris pour d’anciens fichiers TOML.
+pub fn denied_paths(paths: &[String]) -> impl Iterator<Item = &str> {
+    paths.iter().map(String::as_str).chain(
+        SYNC_PRIVATE
+            .into_iter()
+            .filter(|s| !paths.iter().any(|d| d == s)),
+    )
+}
+
+#[test]
+fn sync_is_protected_even_with_a_custom_deny_list() {
+    for paths in [
+        vec![],
+        vec!["/custom".into()],
+        vec![SYNC_PRIVATE[0].to_owned()],
+    ] {
+        for path in SYNC_PRIVATE {
+            assert_eq!(denied_paths(&paths).filter(|s| *s == path).count(), 1);
+            assert!(is_sync_private(&Path::new("/home/test").join(&path[2..])));
+        }
+    }
+}
+
 /// Répertoire logique.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dir {

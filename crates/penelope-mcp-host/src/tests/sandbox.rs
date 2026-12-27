@@ -313,12 +313,17 @@ async fn a_server_keeps_its_own_directories_readable() {
     let cfg = ServerConfig {
         name: "notes".into(),
         command: "/bin/sh".into(),
-        roots: vec!["{data}/partage/projet".into()],
+        roots: vec![
+            "{data}/partage/projet".into(),
+            penelope_platform::dirs::SYNC_PRIVATE[0].into(),
+        ],
         ..Default::default()
     };
     let p = stdio_profile(&s, &cfg).unwrap();
     let data = s.platform.dirs.data();
-    assert_eq!(p.deny_read, vec![data.join("secrets.enc")]);
+    let mut expected = vec![data.join("secrets.enc")];
+    expected.extend(penelope_platform::dirs::SYNC_PRIVATE.map(|d| s.platform.dirs.expand(d)));
+    assert_eq!(p.deny_read, expected);
 }
 
 /// #270 : les valeurs de `env` développent `{data}`, `{config}`, `{state}`, `{logs}` et

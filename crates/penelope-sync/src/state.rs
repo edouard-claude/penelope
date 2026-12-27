@@ -53,6 +53,10 @@ pub enum Event {
         id: String,
         fence: u64,
     },
+    Expired {
+        id: String,
+        fence: u64,
+    },
     End {
         id: String,
         fence: u64,
@@ -68,6 +72,7 @@ impl Event {
             | Self::Note { id, .. }
             | Self::Start { id, .. }
             | Self::Renew { id, .. }
+            | Self::Expired { id, .. }
             | Self::End { id, .. } => id,
         }
     }
@@ -81,6 +86,11 @@ pub struct Claim {
 }
 #[derive(Default)]
 pub struct State {
+    pub expired: std::collections::HashSet<String>,
+    pub phone: Option<String>,
+    pub submitted: HashMap<String, (u64, Option<String>)>,
+    pub changed: HashMap<String, u64>,
+    pub mac_checkpoint: HashMap<String, usize>,
     pub widgets: super::widgets::Book,
     pub seq: u64,
     pub order: Vec<String>,
@@ -106,6 +116,9 @@ impl State {
                     ..
                 } = &event
                 {
+                    if session == super::auth::DEVICE && name == "phone" {
+                        self.phone = value.clone();
+                    }
                     if session == super::widgets::BOOK {
                         self.widgets.change(&id, name, value.as_deref());
                     }
@@ -123,6 +136,7 @@ impl State {
                     }
                     self.pending.push_back(id.clone())
                 }
+                self.changed.insert(id.clone(), seq);
                 self.order.push(id.clone());
                 self.requests.insert(id, event);
             }
@@ -131,6 +145,7 @@ impl State {
                     self.active.is_none() && self.pending.front() == Some(&id),
                     "prise hors ordre"
                 );
+                self.changed.insert(id.clone(), seq);
                 self.active = Some(Claim {
                     host,
                     fence: seq,
@@ -140,6 +155,19 @@ impl State {
             Event::Renew { fence, .. } => {
                 ensure!(self.owns(&id, fence), "bail périmé");
                 self.active.as_mut().context("bail absent")?.seen = Instant::now();
+            }
+            Event::Expired { fence, .. } => {
+                ensure!(self.owns(&id, fence), "expiration périmée");
+                self.expired.insert(id.clone());
+                return self.apply(
+                    seq,
+                    Event::End {
+                        id,
+                        fence,
+                        answer: None,
+                        metrics: None,
+                    },
+                );
             }
             Event::End {
                 fence,
@@ -159,8 +187,14 @@ impl State {
                         .entry(session.clone())
                         .or_default()
                         .push((text.clone(), response.clone()));
+                    if claim.host == Host::Mac {
+                        self.mac_checkpoint
+                            .insert(session.clone(), self.history[session].len());
+                    }
                 }
                 self.widgets.finish(&id, answer.as_deref());
+                self.changed.insert(id.clone(), seq);
+                self.submitted.remove(&id);
                 self.pending.pop_front();
                 self.answers.insert(id, (claim.host, answer));
             }
@@ -172,7 +206,11 @@ impl State {
         self.pending.front().is_some_and(|k| k == id)
             && self.active.as_ref().is_some_and(|c| c.fence == fence)
     }
+    #[cfg(test)]
     pub fn messages(&self, id: &str) -> Result<Vec<ChatMessage>> {
+        self.messages_for(id, false)
+    }
+    pub fn messages_for(&self, id: &str, desktop: bool) -> Result<Vec<ChatMessage>> {
         let Some(Event::Ask { session, text, .. }) = self.requests.get(id) else {
             anyhow::bail!("tour absent")
         };
@@ -198,6 +236,11 @@ impl State {
             }
         }
         if let Some(turns) = self.history.get(session) {
+            let turns = if desktop {
+                &turns[self.mac_checkpoint.get(session).copied().unwrap_or(0)..]
+            } else {
+                turns.as_slice()
+            };
             let mut start = turns.len();
             for (q, a) in turns.iter().rev().take(32) {
                 let Some(left) = budget.checked_sub(q.len() + a.len()) else {
@@ -226,6 +269,40 @@ mod tests {
             text: "Bonjour".into(),
             model: None,
         }
+    }
+
+    #[test]
+    fn expired_request_is_visible_once_and_cannot_be_claimed_again() {
+        let mut s = State::default();
+        s.apply(1, ask("a")).unwrap();
+        let start = || Event::Start {
+            id: "a".into(),
+            host: Host::Mac,
+        };
+        s.apply(2, start()).unwrap();
+        assert!(
+            s.apply(
+                3,
+                Event::Expired {
+                    id: "a".into(),
+                    fence: 1
+                }
+            )
+            .is_err()
+        );
+        assert!(s.expired.is_empty());
+        s.apply(
+            3,
+            Event::Expired {
+                id: "a".into(),
+                fence: 2,
+            },
+        )
+        .unwrap();
+        assert!(s.expired.contains("a"));
+        assert_eq!(s.changed["a"], 3);
+        assert!(s.history.is_empty() && s.pending.is_empty() && s.active.is_none());
+        assert!(s.apply(4, start()).is_err());
     }
 
     #[test]

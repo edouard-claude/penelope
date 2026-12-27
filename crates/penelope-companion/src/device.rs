@@ -2,32 +2,87 @@
 //! connexion. Les champs envoyés par le téléphone ne fixent jamais ces droits.
 use serde_json::Value;
 
+/// Une seule table pour les droits sur le Mac et les demandes biométriques d’iOS.
+macro_rules! methods {
+    ($($variant:ident => ($name:literal,$grant:literal,$reason:literal)),+ $(,)?)=>{
+        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
+        pub enum Method { $($variant),+ }
+        impl Method {
+            pub const ALL:&[Self]=&[$(Self::$variant),+];
+            pub fn parse(method:&str)->Option<Self>{
+                match method { $($name=>Some(Self::$variant),)+ _=>None }
+            }
+            pub fn wire(self)->&'static str { match self { $(Self::$variant=>$name),+ } }
+            pub fn grant(self)->&'static str { match self { $(Self::$variant=>$grant),+ } }
+            pub fn biometric_reason(self)->&'static str { match self { $(Self::$variant=>$reason),+ } }
+            pub fn needs_biometry(self)->bool { !self.biometric_reason().is_empty() }
+        }
+    }
+}
+methods! {
+    Approvals => ("ui.approvals","decisions","Consulter les demandes de ce fil sur le Mac"),
+    Decide => ("ui.decide","decisions","Confirmer cette décision sur le Mac"),
+    Deposit => ("ui.deposit","deposits","Joindre ce fichier sur ton Mac"),
+    Lookup => ("ui.mcp.lookup","mcp","Analyser cette adresse MCP depuis le Mac"),
+    AddUrl => ("ui.mcp.url","mcp","Ajouter ce serveur MCP HTTPS au Mac"),
+    Read => ("ui.read","reads","Consulter Pénélope sur le Mac"),
+    Command => ("ui.command","settings",""),
+    Inspect => ("ui.mcp.inspect","settings",""),
+    Connect => ("ui.mcp.connect","settings",""),
+    McpList => ("mcp.list","settings",""),
+    McpAdd => ("mcp.add","settings",""),
+    McpShow => ("mcp.show","settings",""),
+    McpEdit => ("mcp.edit","settings",""),
+    McpRm => ("mcp.rm","settings",""),
+    McpTest => ("mcp.test","settings",""),
+    McpAuth => ("mcp.auth","settings",""),
+    McpEnable => ("mcp.enable","settings",""),
+    McpDisable => ("mcp.disable","settings",""),
+    McpRestart => ("mcp.restart","settings",""),
+    SecretBackend => ("secret.backend","settings",""),
+    SecretList => ("secret.list","settings",""),
+    SecretSet => ("secret.set","settings",""),
+    SecretRm => ("secret.rm","settings",""),
+    ConfigGet => ("config.get","settings",""),
+    ConfigSet => ("config.set","settings",""),
+    ConfigReload => ("config.reload","settings",""),
+    ModelList => ("model.list","settings",""),
+    ModelSet => ("model.set","settings",""),
+    SkillList => ("skill.list","settings",""),
+    SkillReload => ("skill.reload","settings",""),
+    HooksList => ("hooks.list","settings",""),
+    HooksEdit => ("hooks.edit","settings",""),
+    VaultCheck => ("vault.check","settings",""),
+    Usage => ("usage","settings",""),
+    Status => ("status","settings",""),
+}
 pub fn permitted(envelope: &Value) -> bool {
     let g = &envelope["grants"];
     let p = &envelope["packet"];
     let args = &p["params"];
-    let Some(method) = p["method"].as_str() else {
+    let Some(method) = p["method"].as_str().and_then(Method::parse) else {
         return false;
     };
     if !args.is_object() {
         return false;
     }
     match method {
-        "ui.approvals" | "ui.decide" => g["decisions"] == true,
-        "ui.deposit" => g["deposits"] == true,
-        "ui.mcp.lookup" | "ui.mcp.url" => g["mcp"] == true,
-        "ui.read" => (g["reads"] == true || g["settings"] == true) && readable(args),
-        "ui.command" if matches!(args["name"].as_str(), Some("approvals" | "approval_decide")) => {
+        Method::Read => (g[method.grant()] == true || g["settings"] == true) && readable(args),
+        Method::Command
+            if matches!(args["name"].as_str(), Some("approvals" | "approval_decide")) =>
+        {
             false
         }
-        "ui.command" | "ui.mcp.inspect" | "ui.mcp.connect" | "mcp.list" | "mcp.add"
-        | "mcp.show" | "mcp.edit" | "mcp.rm" | "mcp.test" | "mcp.auth" | "mcp.enable"
-        | "mcp.disable" | "mcp.restart" | "secret.backend" | "secret.list" | "secret.set"
-        | "secret.rm" | "config.get" | "config.set" | "config.reload" | "model.list"
-        | "model.set" | "skill.list" | "skill.reload" | "hooks.list" | "hooks.edit"
-        | "vault.check" | "usage" | "status" => g["settings"] == true,
-        _ => false,
+        _ => g[method.grant()] == true,
     }
+}
+#[test]
+fn unique_method_contract() {
+    for &m in Method::ALL {
+        assert_eq!(Method::parse(m.wire()), Some(m));
+        assert_eq!(m.needs_biometry(), m.grant() != "settings");
+    }
+    assert!(Method::parse("ui.unknown").is_none());
 }
 fn readable(v: &Value) -> bool {
     let arg = v["input"].as_str().unwrap_or_default();

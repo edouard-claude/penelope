@@ -217,11 +217,7 @@ pub fn step_done_key(run_id: &str) -> String {
 
 /// Chemins dont la lecture est refusée aux commandes sous bac à sable (issue #68).
 pub fn denied_reads(s: &Services) -> Vec<PathBuf> {
-    s.config
-        .config()
-        .sandbox
-        .deny_read
-        .iter()
+    penelope_platform::dirs::denied_paths(&s.config.config().sandbox.deny_read)
         .map(|d| s.platform.dirs.expand(d))
         .collect()
 }

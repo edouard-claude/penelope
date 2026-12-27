@@ -363,3 +363,12 @@ async fn loopback_publishes_notifications() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn limited_connector_rechecks_the_saved_address() {
+    assert!(
+        HttpTransport::public("https://127.0.0.1/mcp".into())
+            .await
+            .is_err()
+    );
+}

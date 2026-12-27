@@ -31,6 +31,30 @@ pub(super) fn local(method: &str, params: Value) -> Reply {
     if method == "ui.command" {
         return super::dispatch::run(params);
     }
+    daemon(method, params).map_err(Failure::message)
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Failure {
+    DeclarationRejected,
+    Other(&'static str),
+}
+impl Failure {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::DeclarationRejected => {
+                "Déclaration refusée. Vérifie le nom, les champs et leur type."
+            }
+            Self::Other(message) => message,
+        }
+    }
+}
+pub(super) fn daemon(method: &str, params: Value) -> Result<Value, Failure> {
+    let reply = exchange(method, params).map_err(Failure::Other)?;
+    decode(method, reply)
+}
+
+fn exchange(method: &str, params: Value) -> Reply {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("Dossier personnel introuvable")?);
     let state = std::env::var_os("PENELOPE_HOME")
         .map(PathBuf::from)
@@ -72,26 +96,33 @@ pub(super) fn local(method: &str, params: Value) -> Reply {
         .take(8 * 1024 * 1024)
         .read_until(b'\n', &mut line)
         .map_err(|_| unknown)?;
-    let mut reply: Value = serde_json::from_slice(&line).map_err(|_| unknown)?;
+    let reply: Value = serde_json::from_slice(&line).map_err(|_| unknown)?;
     if reply["id"] != 1 || reply["jsonrpc"] != "2.0" {
         return Err(unknown);
     }
+    Ok(reply)
+}
+
+fn decode(method: &str, mut reply: Value) -> Result<Value, Failure> {
     // Les erreurs brutes peuvent reprendre une valeur saisie.
     if reply.get("result").is_none() {
+        if !reply["error"]["code"].is_number() || !reply["error"]["message"].is_string() {
+            return Err(Failure::Other(super::phone::UNKNOWN));
+        }
         if reply["error"]["message"]
             .as_str()
             .is_some_and(|s| s.contains(&format!("{} est obligatoire", super::forms::OWNER)))
         {
-            return Err(penelope_commands::MISSING_OWNER);
+            return Err(Failure::Other(penelope_commands::MISSING_OWNER));
         }
-        return Err(match method {
+        return Err(Failure::Other(match method {
             "secret.set" => "Écriture refusée. Vérifie le nom et l’accès au trousseau.",
             "mcp.add" | "mcp.edit" => {
-                "Déclaration refusée. Vérifie le nom, les champs et leur type."
+                return Err(Failure::DeclarationRejected);
             }
             "config.set" => "Paramètre refusé. Vérifie le chemin, la valeur et son type.",
             _ => "Action refusée par le moteur local.",
-        });
+        }));
     }
     Ok(reply["result"].take())
 }
@@ -259,32 +290,7 @@ fn disposable_settings() {
 }
 
 fn allowed(method: &str) -> bool {
-    super::READS.contains(&method)
-        || matches!(
-            method,
-            "ui.command"
-                | "secret.backend"
-                | "secret.set"
-                | "secret.rm"
-                | "ui.mcp.lookup"
-                | "ui.mcp.url"
-                | "ui.mcp.inspect"
-                | "ui.mcp.connect"
-                | "mcp.show"
-                | "mcp.test"
-                | "mcp.add"
-                | "mcp.edit"
-                | "mcp.enable"
-                | "mcp.disable"
-                | "mcp.restart"
-                | "mcp.rm"
-                | "mcp.auth"
-                | "config.reload"
-                | "config.set"
-                | "hooks.edit"
-                | "model.set"
-                | "skill.reload"
-        )
+    crate::device::Method::parse(method).is_some()
 }
 // Les champs masqués restent sur le Mac. Les références du trousseau sont
 // réinjectées localement lors d’une modification partielle des en-têtes.
@@ -444,6 +450,7 @@ fn phone_request(mut packet: Value) -> Value {
     if packet["method"] == "ui.deposit" {
         return match super::deposit::run(&packet["params"]) {
             Ok(v) => json!({"result":v}),
+            Err(super::dispatch::NO_SESSION) => json!({"error":"noSession"}),
             Err(_) => json!({"error":"deposit"}),
         };
     }
@@ -612,4 +619,17 @@ fn phone_approvals_require_a_bound_thread() {
         phone_request(json!({"method":"ui.approvals","params":{"thread":"../config"}}))["error"],
         "noSession"
     );
+}
+
+#[test]
+fn only_a_confirmed_daemon_rejection_allows_credential_cleanup() {
+    assert_eq!(
+        decode("mcp.add", json!({})),
+        Err(Failure::Other(super::phone::UNKNOWN))
+    );
+    assert_eq!(
+        decode("mcp.add", json!({"error":{"code":-1,"message":"refus"}})),
+        Err(Failure::DeclarationRejected)
+    );
+    assert!(decode("mcp.add", json!({"result":{}})).is_ok());
 }

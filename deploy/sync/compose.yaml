@@ -17,6 +17,7 @@ services:
     logging: &logging
       options: {max-size: "5m", max-file: "2"}
   standby:
+    stop_grace_period: 210s
     image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
     network_mode: service:journal
     depends_on: [journal]

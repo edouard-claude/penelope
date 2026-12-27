@@ -21,22 +21,33 @@ impl Drop for Process {
 fn client(dir: &Path, node: &str, url: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_penelope-sync"));
     let id = match node {
-        "vps" | "init" | "unknown" => node,
+        "vps" | "init" | "unknown" | "gateway" => node,
         _ => "mac",
     };
-    cmd.env("PENELOPE_NATS_DEVICE", id)
-        .env("PENELOPE_NATS_CA", dir.join("servers.crt"))
-        .env("PENELOPE_NATS_CERT", dir.join(format!("{id}.crt")))
-        .env("PENELOPE_NATS_KEY", dir.join(format!("{id}.key")))
-        .env(
-            "PENELOPE_SYNC_KEY",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        )
-        .env("PENELOPE_NATS_URL", url)
-        .env("PENELOPE_SYNC_DB", dir.join(node))
-        .env("PENELOPE_GRACE_MS", "1400")
-        .env("PENELOPE_SYNC_MODEL", node)
-        .env_remove("OPENROUTER_API_KEY");
+    if id == "mac" {
+        cmd.env("PENELOPE_MAC_SIGNING_KEY", dir.join("mac.pk8"));
+    } else {
+        cmd.env_remove("PENELOPE_MAC_SIGNING_KEY");
+    }
+    cmd.env(
+        "PENELOPE_MAC_PUBLIC",
+        std::fs::read_to_string(dir.join("mac.pub")).unwrap().trim(),
+    )
+    .env_remove("PENELOPE_SYNC_LEGACY_THROUGH")
+    .env_remove("PENELOPE_COMPANION")
+    .env("PENELOPE_NATS_DEVICE", id)
+    .env("PENELOPE_NATS_CA", dir.join("servers.crt"))
+    .env("PENELOPE_NATS_CERT", dir.join(format!("{id}.crt")))
+    .env("PENELOPE_NATS_KEY", dir.join(format!("{id}.key")))
+    .env(
+        "PENELOPE_SYNC_KEY",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    .env("PENELOPE_NATS_URL", url)
+    .env("PENELOPE_SYNC_DB", dir.join(node))
+    .env("PENELOPE_GRACE_MS", "1400")
+    .env("PENELOPE_SYNC_MODEL", node)
+    .env_remove("OPENROUTER_API_KEY");
     cmd
 }
 fn run(c: &mut Command) -> Value {
@@ -102,24 +113,7 @@ fn api(log: Arc<Mutex<Vec<Value>>>) -> String {
 fn mac_vps_mac_once() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let url = format!("tls://127.0.0.1:{port}");
-    assert!(
-        Command::new("sh")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../deploy/sync/test-server.sh"
-            ))
-            .arg(port.to_string())
-            .current_dir(d)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let url = prepare(d);
     let start = || {
         Process(
             Command::new("nats-server")
@@ -146,7 +140,22 @@ fn mac_vps_mac_once() {
     };
     thread::sleep(Duration::from_millis(500));
     run(cmd("init").arg("init"));
+    assert_eq!(run(cmd("gateway").arg("status"))["rejected"], 0);
     for bad in [
+        cmd("gateway")
+            .args(["send", "--session", "test", "--id", "unsigned", "message"])
+            .output(),
+        cmd("vps")
+            .args([
+                "note",
+                "--session",
+                "ui-runtime-v1",
+                "--id",
+                "note",
+                "cmd-write",
+                "test",
+            ])
+            .output(),
         cmd("unknown").arg("status").output(),
         cmd("mac")
             .env("PENELOPE_NATS_CA", d.join("clients.crt"))
@@ -235,40 +244,41 @@ fn mac_vps_mac_once() {
     assert_eq!(ask("after")["host"], "vps");
     assert_eq!(log.lock().unwrap().len(), 6);
     // Le choix ne modifie jamais la priorité du Mac et ne s’applique qu’au VPS.
-    let send_selected = |id: &str| {
-        let mut child = cmd("ui")
-            .arg("surface")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let body =
-            json!({"op":"ask","session":"ui-main","id":id,"text":"test","model":"demo/selected"});
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.to_string().as_bytes())
-            .unwrap();
-        assert!(child.wait().unwrap().success());
-        for _ in 0..80 {
-            let result = run(cmd("ui").args(["result", id]));
-            if result["state"] == "answered" {
-                assert!(result["metrics"]["duration_ms"].is_u64());
-                assert_eq!(result["metrics"]["tokens"]["input"], 17);
-                assert_eq!(result["metrics"]["tokens"]["output"], 4);
-                return result;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        panic!("tour sans réponse")
-    };
-    assert_eq!(send_selected("ui-vps")["text"], "réponse-demo/selected");
-    let mac = worker("mac");
-    assert_eq!(send_selected("ui-mac")["text"], "réponse-mac");
-    assert_eq!(send_selected("ui-vps")["host"], "vps");
+    let mac = selected(cmd, worker);
     assert_eq!(log.lock().unwrap().len(), 8);
-    drop((mac, vps, server));
+    drop((mac, vps));
+    // Une entrée tronquée dans le flux de test ne doit pas empêcher la relecture.
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let client = async_nats::ConnectOptions::new()
+            .require_tls(true)
+            .tls_first()
+            .custom_inbox_prefix("_INBOX.mac")
+            .add_root_certificates(d.join("servers.crt"))
+            .add_client_certificate(d.join("mac.crt"), d.join("mac.key"))
+            .connect(url.clone())
+            .await
+            .unwrap();
+        let js = async_nats::jetstream::new(client);
+        js.publish("penelope.sync.v1", "trunc".into())
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+    });
+    assert_eq!(run(cmd("caller").arg("status"))["rejected"], 1);
+    assert_eq!(
+        run(cmd("caller").args([
+            "note",
+            "--session",
+            "test",
+            "--id",
+            "after-trunc",
+            "test",
+            "ok"
+        ]))["state"],
+        "saved"
+    );
+    drop(server);
     let _server = start();
     thread::sleep(Duration::from_millis(500));
     assert_eq!(
@@ -290,6 +300,11 @@ fn mac_vps_mac_once() {
             .status
             .success()
     );
+    assert_eq!(run(cmd("fresh").arg("status"))["rejected"], 1);
+    assert_eq!(
+        run(cmd("fresh").args(["history", "test"]))["notes"]["test"],
+        "ok"
+    );
     assert!(!String::from_utf8_lossy(&std::fs::read(d.join("fresh")).unwrap()).contains("papyrus"));
 }
 
@@ -299,6 +314,12 @@ fn exercise_companion(d: &Path, url: &str, endpoint: &str) {
     use std::os::unix::fs::PermissionsExt;
     let home = d.join("companion");
     std::fs::create_dir(&home).unwrap();
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let device = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let device = Ed25519KeyPair::from_pkcs8(device.as_ref()).unwrap();
+    let key = B64.encode(device.public_key().as_ref());
+    std::fs::write(home.join("phone.pub"), &key).unwrap();
     std::fs::create_dir_all(d.join("Penelope/state")).unwrap();
     let _socket =
         std::os::unix::net::UnixListener::bind(d.join("Penelope/state/rpc.sock")).unwrap();
@@ -321,6 +342,10 @@ fn exercise_companion(d: &Path, url: &str, endpoint: &str) {
             assert_eq!(req["auth"], "test");
             assert_eq!(req["method"], "chat.stream");
             assert_eq!(req["params"]["session"], "s_test");
+            assert!(
+                !req.to_string().contains("Réponse locale"),
+                "historique Mac dupliqué"
+            );
             writeln!(sock,"{}",json!({"jsonrpc":"2.0","method":"event","params":{"type":"tool_call","name":"mcp__private","args":{"secret":"hidden"}}})).unwrap();
             if seen == 0 {
                 tx.send(()).unwrap();
@@ -355,12 +380,16 @@ esac
             .unwrap(),
     );
     let surface = |action: Value| {
-        let mut child = cmd("ui")
-            .arg("surface")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = cmd(if action["op"] == "signed" {
+            "gateway"
+        } else {
+            "ui"
+        })
+        .arg("surface")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
         child
             .stdin
             .take()
@@ -380,6 +409,21 @@ esac
     assert_eq!(surface(note)["notes"][0]["name"], "mémo");
     for id in ["ui-first", "ui-next"] {
         let ask = json!({"op":"ask","session":"ui-main","id":id,"text":"bonjour"});
+        let ask = if id == "ui-next" {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let payload = B64.encode(ask.to_string());
+            let signature = B64.encode(
+                device
+                    .sign(format!("penelope.sync.v1\n{at}\n{payload}").as_bytes())
+                    .as_ref(),
+            );
+            json!({"op":"signed","payload":payload,"at":at,"signature":signature,"key":key})
+        } else {
+            ask
+        };
         surface(ask.clone());
         if id == "ui-first" {
             rx.recv_timeout(Duration::from_secs(12)).unwrap();
@@ -412,10 +456,15 @@ esac
             .len(),
         2
     );
+    let cursor = surface(json!({"op":"poll"}))["seq"].clone();
+    assert_eq!(
+        surface(json!({"op":"poll","since":cursor}))["turns"],
+        json!([])
+    );
     daemon.join().unwrap();
     assert!(
         Command::new("kill")
-            .arg("-INT")
+            .arg("-TERM")
             .arg(local.0.id().to_string())
             .status()
             .unwrap()
@@ -429,4 +478,70 @@ esac
         thread::sleep(Duration::from_millis(100));
     }
     panic!("arrêt du worker expiré");
+}
+
+fn prepare(d: &Path) -> String {
+    let identity = Command::new(env!("CARGO_BIN_EXE_penelope-sync"))
+        .arg("identity")
+        .arg(d.join("mac.pk8"))
+        .output()
+        .unwrap();
+    assert!(identity.status.success());
+    std::fs::write(d.join("mac.pub"), identity.stdout).unwrap();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("tls://127.0.0.1:{port}");
+    assert!(
+        Command::new("sh")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../deploy/sync/test-server.sh"
+            ))
+            .arg(port.to_string())
+            .current_dir(d)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    url
+}
+fn selected(cmd: impl Fn(&str) -> Command, worker: impl Fn(&str) -> Process) -> Process {
+    let send_selected = |id: &str| {
+        let mut child = cmd("ui")
+            .arg("surface")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let body =
+            json!({"op":"ask","session":"ui-main","id":id,"text":"test","model":"demo/selected"});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.to_string().as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        for _ in 0..80 {
+            let result = run(cmd("ui").args(["result", id]));
+            if result["state"] == "answered" {
+                assert!(result["metrics"]["duration_ms"].is_u64());
+                assert_eq!(result["metrics"]["tokens"]["input"], 17);
+                assert_eq!(result["metrics"]["tokens"]["output"], 4);
+                return result;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        panic!("tour sans réponse")
+    };
+    assert_eq!(send_selected("ui-vps")["text"], "réponse-demo/selected");
+    let mac = worker("mac");
+    assert_eq!(send_selected("ui-mac")["text"], "réponse-mac");
+    assert_eq!(send_selected("ui-vps")["host"], "vps");
+
+    mac
 }

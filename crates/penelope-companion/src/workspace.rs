@@ -8,6 +8,8 @@ pub struct Thread {
 }
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Post {
+    #[serde(default)]
+    pub expired: bool,
     #[serde(skip)]
     pub active: bool,
     #[serde(default)]

@@ -271,6 +271,9 @@ async fn daemon(cli: &Cli) -> CliResult<()> {
         }
         Boot::Normal => {}
     }
+    penelope_observe::redact::register_sync_secrets(
+        &dirs.expand(penelope_platform::dirs::SYNC_PRIVATE[0]),
+    );
     let d = penelope_daemon::runtime::Daemon::new(
         cli.home.clone(),
         Some(penelope_gateway_telegram::cards),

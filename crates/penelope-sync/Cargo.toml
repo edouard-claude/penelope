@@ -7,6 +7,8 @@ license.workspace = true
 [lints]
 workspace = true
 [dependencies]
+# Signatures Ed25519 via la bibliothèque déjà utilisée par rustls.
+ring.workspace = true
 # Politique commune de lecture par appareil appairé.
 penelope-companion.workspace = true
 # Client officiel JetStream, TLS et écritures conditionnelles.

@@ -4,7 +4,7 @@ set -eu
 umask 077
 src=$(dirname "$0")
 sh "$src/pki.sh" ca
-for name in server mac vps init unknown; do
+for name in server mac vps gateway init unknown; do
     sh "$src/pki.sh" request "$name"
     sh "$src/pki.sh" sign "$name" test.invalid
 done

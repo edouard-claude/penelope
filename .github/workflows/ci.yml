@@ -82,6 +82,13 @@ jobs:
       - name: Tests
         run: cargo test --workspace --no-fail-fast
 
+      - name: Bascule Mac et VPS avec JetStream et certificats temporaires
+        run: |
+          go install github.com/nats-io/nats-server/v2@v2.14.0
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          cargo test --locked -p penelope-sync --test failover -- --ignored
+          (cd deploy/sync && python3 -B -m unittest test_runtime test_renew)
+
       # Le cliquet du gel (#209) : budget.toml ne remonte jamais sans le trailer
       # « Dérogation-budget: #N ». En push, la base est le commit d'avant
       # (`github.event.before`, à zéro au premier push d'une branche : le script n'a rien à

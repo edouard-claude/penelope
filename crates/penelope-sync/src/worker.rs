@@ -169,7 +169,8 @@ async fn run_claim(
         tokio::select! {
             result=&mut call=>break match result{
                 Ok(Ok(text))=>Some(text),
-                _=>{eprintln!("Inférence interrompue ou refusée, tour {fence} non rejoué"); None}
+                Err(_)=>{eprintln!("Sync : délai dépassé au tour {fence}");None},
+                Ok(Err(e))=>{let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
             },
             _=tick.tick()=>{
                 // Une perte du lien n'autorise pas de seconde inférence. La
@@ -206,11 +207,26 @@ async fn run_claim(
     Ok(())
 }
 
+async fn shutdown() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {result=tokio::signal::ctrl_c()=>result,_=term.recv()=>Ok(())}
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
+
 pub async fn serve(host: Host) -> Result<()> {
     let engine = Engine::new(host)?;
     let mut j = Journal::open(false).await?;
     // À la demande d’arrêt, finir la prise et publier son résultat avant de quitter.
-    let shutdown = tokio::spawn(tokio::signal::ctrl_c());
+    ensure!(
+        j.local() == (host == Host::Mac),
+        "identité incompatible avec le rôle"
+    );
+    let shutdown = tokio::spawn(shutdown());
     let pulse = super::presence::Pulse::start(&j, host, engine.probe.clone()).await?;
     let mut waiting = None;
     let grace = Duration::from_millis(
@@ -229,6 +245,9 @@ pub async fn serve(host: Host) -> Result<()> {
         if shutdown.is_finished() {
             shutdown.await??;
             return Ok(());
+        }
+        if host == Host::Mac {
+            j.sync_phone().await?;
         }
         let Some(id) = j.state.pending.front().cloned() else {
             waiting = None;
@@ -259,11 +278,15 @@ pub async fn serve(host: Host) -> Result<()> {
                 continue;
             }
         }
-        if !engine.available().await || (host == Host::Mac && !super::desktop::ready()) {
+        if j.authorized(&id)
+            && (!engine.available().await || (host == Host::Mac && !super::desktop::ready()))
+        {
             sleep(POLL).await;
             continue;
         }
-        let messages = j.state.messages(&id)?;
+        let messages = j
+            .state
+            .messages_for(&id, host == Host::Mac && super::desktop::root().is_some())?;
         let fence = j.state.seq + 1;
         if j.append(&Event::Start {
             id: id.clone(),
@@ -274,7 +297,12 @@ pub async fn serve(host: Host) -> Result<()> {
             j.refresh().await?;
             if j.state.owns(&id, fence) {
                 pulse.mark(&j);
-                run_claim(&mut j, &engine, id, fence, messages, &pulse).await?;
+                if !j.authorized(&id) {
+                    eprintln!("Sync : demande expirée ou appareil révoqué, séquence {fence}");
+                    j.save(fence, &Event::Expired { id, fence })?;
+                } else {
+                    run_claim(&mut j, &engine, id, fence, messages, &pulse).await?;
+                }
             }
         }
     }

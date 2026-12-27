@@ -255,14 +255,26 @@ pub struct HttpTransport {
 
 impl HttpTransport {
     pub fn new(url: impl Into<String>) -> Result<Arc<HttpTransport>> {
-        let client = reqwest::Client::builder()
+        Self::with_client(url.into(), reqwest::Client::builder())
+    }
+
+    pub async fn public(url: String) -> Result<Arc<HttpTransport>> {
+        let target = reqwest::Url::parse(&url)
+            .map_err(|_| McpError::Transport(crate::public_http::INVALID.into()))?;
+        let builder = crate::public_http::pinned(&target)
+            .await
+            .map_err(|e| McpError::Transport(e.into()))?;
+        Self::with_client(url, builder)
+    }
+    fn with_client(url: String, builder: reqwest::ClientBuilder) -> Result<Arc<HttpTransport>> {
+        let client = builder
             .timeout(std::time::Duration::from_secs(300))
             .build()
             .map_err(|e| McpError::Transport(e.to_string()))?;
         let (tx, _) = broadcast::channel(256);
         Ok(Arc::new(HttpTransport {
             client,
-            url: url.into(),
+            url,
             headers: Mutex::new(HttpHeaders::default()),
             incoming_tx: tx,
             pending: Arc::new(Pending::default()),

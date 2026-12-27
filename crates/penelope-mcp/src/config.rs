@@ -21,6 +21,9 @@ pub struct ServerConfig {
 
     // --- http ---
     pub url: String,
+    /// Les serveurs ajoutés avec un droit limité restent sur des adresses publiques.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub public_only: bool,
     /// En-têtes personnalisés, placeholders `${SECRET:…}` acceptés.
     pub headers: BTreeMap<String, String>,
     pub client_id: String,
@@ -92,6 +95,7 @@ impl Default for ServerConfig {
             cwd: String::new(),
             env: BTreeMap::new(),
             url: String::new(),
+            public_only: false,
             headers: BTreeMap::new(),
             client_id: String::new(),
             client_secret: String::new(),
@@ -163,6 +167,11 @@ impl ServerConfig {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return Err(bad("le nom doit être en [A-Za-z0-9_-]"));
+        }
+        if self.public_only
+            && (self.effective_transport() != "http" || !self.url.starts_with("https://"))
+        {
+            return Err(bad("Le serveur limité exige le transport HTTP sur HTTPS"));
         }
         match self.effective_transport() {
             "stdio" => {
@@ -568,6 +577,19 @@ mod tests {
         assert_eq!(ok.len(), 1);
         assert_eq!(ok[0].name, "bon");
         assert_eq!(errors.len(), 2, "{errors:?}");
+    }
+
+    #[test]
+    fn public_only_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = ServerConfig::http("public", "https://mcp.example/mcp");
+        cfg.public_only = true;
+        write_server(dir.path(), &cfg).unwrap();
+        let (loaded, errors) = load_dir(dir.path());
+        assert!(errors.is_empty());
+        assert!(loaded[0].public_only);
+        cfg.url = "http://example.com/mcp".into();
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

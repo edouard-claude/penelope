@@ -43,7 +43,30 @@ pub async fn answer(
             ensure!(out.status.success(), "création refusée");
             let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
             let id = v["id"].as_str().context("session absente")?.to_owned();
-            tokio::fs::write(&file, &id).await?;
+            ensure!(
+                id.starts_with("s_") && super::valid(&id),
+                "session invalide"
+            );
+            let tmp = dir.join(format!(
+                ".bind-{:032x}",
+                u128::from_be_bytes(super::random()?)
+            ));
+            let mut out = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .await?;
+            use tokio::io::AsyncWriteExt;
+            let result = async {
+                out.write_all(id.as_bytes()).await?;
+                out.sync_all().await?;
+                tokio::fs::rename(&tmp, &file).await
+            }
+            .await;
+            if result.is_err() {
+                let _ = tokio::fs::remove_file(&tmp).await;
+            }
+            result?;
             id
         }
         Err(e) => return Err(e.into()),

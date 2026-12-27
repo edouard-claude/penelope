@@ -793,3 +793,64 @@ mod forbidden_tests;
 
 #[cfg(test)]
 mod tests;
+
+/// Déclare les valeurs locales avant le démarrage du daemon. Ne jamais exécuter
+/// le fichier d'environnement ni enregistrer son contenu dans un journal.
+pub fn register_sync_secrets(dir: &std::path::Path) {
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    for name in ["relay/admin", "relay/mobile", "worker.env"] {
+        let path = dir.join(name);
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+        {
+            continue;
+        }
+        let Ok(data) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        if name != "worker.env" {
+            register_secret(data.trim());
+            continue;
+        }
+        for line in data.lines() {
+            let line = line.trim().strip_prefix("export ").unwrap_or(line.trim());
+            if let Some((k, v)) = line.split_once('=')
+                && matches!(
+                    k.trim(),
+                    "PENELOPE_SYNC_KEY" | "OPENROUTER_API_KEY" | "PENELOPE_LOCAL_KEY"
+                )
+            {
+                let value = v
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches(['\'', '"']);
+                register_secret(value);
+            }
+        }
+    }
+}
+
+#[test]
+fn sync_secrets_are_registered_by_value() {
+    let dir = std::env::temp_dir().join(format!("pen-redact-sync-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(dir.join("relay")).unwrap();
+    let token = "abcd".repeat(16);
+    let value = "xyzu".repeat(11);
+    std::fs::write(dir.join("relay/mobile"), format!("{token}\n")).unwrap();
+    std::fs::write(
+        dir.join("worker.env"),
+        format!("export PENELOPE_SYNC_KEY='{value}' # test\n"),
+    )
+    .unwrap();
+    register_sync_secrets(&dir);
+    for s in [token, value] {
+        assert!(!redact(&s).contains(&s));
+        forget_secret(&s);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
