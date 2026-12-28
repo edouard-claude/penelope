@@ -1,6 +1,7 @@
 //! Formats de présentation acceptés dans le journal et dans les sauvegardes.
 use crate::artifacts;
 use serde_json::Value;
+pub mod display;
 pub mod gallery;
 pub const MAX_BLOCKS: usize = 5;
 pub const MAX_ITEMS: usize = 40;

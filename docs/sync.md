@@ -4,6 +4,8 @@ Le binaire `penelope-sync` et la commande `penelope sync` utilisent le même cra
 
 ## Usage
 
+Pour un tour du chat desktop ou iPhone traité par le daemon du Mac, le worker attend jusqu’à cinq minutes le premier signe de progression, puis trois minutes entre deux signes de progression, dans une limite totale de dix minutes. Un fragment de réponse ou de raisonnement non vide, un appel d’outil ou son résultat relance le délai d’inactivité. La présence du Mac et les renouvellements de bail ne le prolongent pas. À l’expiration, le worker ferme le flux, marque le résultat incertain et ne rejoue aucune action. Les autres chemins, dont le secours VPS, conservent leur limite de trois minutes.
+
 Sur le Mac configuré, utiliser le lanceur `penelope-sync`. Choisir un identifiant unique et stable par demande, y compris pour les notes. Le même identifiant avec le même contenu restitue le résultat précédent. Le même identifiant avec un autre contenu est refusé.
 
 ```sh
@@ -91,6 +93,14 @@ PENELOPE_SYNC_MODEL=default_model
 ```
 
 Pour un modèle MLX déjà téléchargé, installer mlx-lm dans l’environnement virtuel `mlx` du répertoire privé, puis lancer `python3 deploy/sync/agent.py mlx /chemin/absolu/du/snapshot`. On peut aussi réutiliser un serveur local compatible OpenAI en adaptant le modèle et son URL. Lancer ensuite `python3 deploy/sync/agent.py worker` et placer un lien vers `mac.sh` dans le PATH sous le nom `penelope-sync`. Les agents launchd du compte se nomment `app.penelope.sync.mlx` et `app.penelope.sync.worker`. Ils démarrent à l’ouverture de session.
+
+### Cache local MLX
+
+Le lanceur MLX réserve jusqu’à six entrées au cache de préfixes, avec un budget de 3 Go pour éviter que les tâches de fond évincent immédiatement le chat. Ce budget ne plafonne pas la mémoire totale du serveur. Utiliser une version de mlx-lm qui accepte les options `--prompt-cache-size` et `--prompt-cache-bytes`. Le premier tour après un redémarrage doit relire son historique. Les tours suivants peuvent réutiliser le début commun tant que le modèle, les outils et le contexte restent compatibles.
+
+Quand le moteur est libre, lancer `python3 deploy/sync/bench_mlx.py` sur le Mac. Ajouter `--long` pour un historique synthétique d’environ 25 000 tokens avec Qwen. Le test effectue trois appels MLX locaux sans écrire dans le journal. Il utilise le cache du serveur et peut donc en évincer des entrées.
+
+Pour mesurer la réutilisation, comparer les compteurs de tokens en entrée et en cache du même fil avant et après une revue de mémoire. Les tokens en cache sont déjà inclus dans les tokens en entrée. Mesurer séparément le délai du premier fragment et la durée totale.
 
 ## Tests
 

@@ -23,9 +23,12 @@ elif mode == "audio":
     args = [str(base / "audio/bin/mlx_audio.server"), "--host", "127.0.0.1",
             "--port", "18183", "--allowed-origins", "http://127.0.0.1:18183"]
 elif mode == "mlx":
+    # Le chat et la revue de mémoire produisent chacun des segments système,
+    # utilisateur et assistant. Avec deux entrées, la revue évince le fil actif.
     args = [str(base / "mlx/bin/mlx_lm.server"), "--host", "127.0.0.1",
             "--port", "18182", "--model", sys.argv[2], "--log-level", "ERROR",
-            "--chat-template-args", '{"enable_thinking":false}', "--prompt-cache-size", "2"]
+            "--chat-template-args", '{"enable_thinking":false}',
+            "--prompt-cache-size", "6", "--prompt-cache-bytes", "3GB"]
 else:
     raise SystemExit("agent inconnu")
 label = "app.penelope.sync." + mode

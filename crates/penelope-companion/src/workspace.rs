@@ -9,6 +9,8 @@ pub struct Thread {
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Post {
     #[serde(default)]
+    pub delivery: crate::chat_status::Delivery,
+    #[serde(default)]
     pub expired: bool,
     #[serde(skip)]
     pub active: bool,

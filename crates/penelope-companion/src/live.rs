@@ -9,6 +9,8 @@ pub fn id() -> String {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Link {
     #[serde(skip)]
+    pub chat_busy: bool,
+    #[serde(skip)]
     pub context_updates:
         std::collections::HashMap<String, (String, Option<crate::context::Sample>)>,
     #[serde(default)]
@@ -201,7 +203,9 @@ impl Workspace {
                 Some("expired") => {
                     "Demande expirée ou accès révoqué. Aucun envoi automatique. Vérifie le message avant de le renvoyer."
                 }
-                Some("uncertain") => "Réponse incertaine. Aucun renvoi automatique.",
+                Some("uncertain") => {
+                    "Tour interrompu sans réponse confirmée. Vérifie les actions avant de réessayer. Aucun renvoi automatique."
+                }
                 Some("started") => {
                     status = "En cours";
                     "En cours…"
@@ -249,6 +253,16 @@ impl Workspace {
                 };
                 if let Some(view) = widgets::presentation(&result["view"]) {
                     widget = Some(view);
+                } else if let Some((text, view)) = widgets::display::embedded(&answer, |key| {
+                    self.link.library["published"]
+                        .as_array()?
+                        .iter()
+                        .find(|item| item["key"] == key)
+                        .map(|item| &item["spec"])
+                }) && let Some(card) = widgets::presentation(&view)
+                {
+                    answer = text;
+                    widget = Some(card);
                 } else if matches!(artifact["kind"].as_str(), Some("workflow" | "widget")) {
                     match artifacts::decode(artifact, i) {
                         Some(artifacts::Draft::Flow(f)) => {
@@ -268,6 +282,7 @@ impl Workspace {
                     }
                 }
                 let post = Post {
+                    delivery: crate::chat_status::Delivery::from_state(result["state"].as_str()),
                     expired: result["state"] == "expired",
                     active: result["state"] == "started",
                     metrics: if result["state"] == "answered" {
@@ -290,6 +305,7 @@ impl Workspace {
                 }
             }
         }
+        self.link.chat_busy = matches!(v["queue"].as_str(), Some("started" | "pending"));
         self.link.status = if self.link.queue.is_empty() {
             match v["queue"].as_str() {
                 Some("started") => "En cours",

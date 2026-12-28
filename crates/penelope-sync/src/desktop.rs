@@ -19,6 +19,7 @@ pub async fn answer(
     local: &penelope_llm::OpenAiCompatProvider,
     model: &str,
     catalog: &str,
+    started: tokio::time::Instant,
     update: impl Fn(crate::activity::Phase),
 ) -> Result<Option<(String, Metrics)>> {
     let Some(dir) = root() else { return Ok(None) };
@@ -100,7 +101,7 @@ pub async fn answer(
         format_args!("{}\n{}", super::reply::GUIDE, catalog)
     );
     let start = std::time::Instant::now();
-    let output = crate::activity::chat(&dir, &id, &prompt, update).await?;
+    let output = crate::activity::chat(&dir, &id, &prompt, started, update).await?;
     let answer = super::reply::outcome(&output)?;
     ensure!(
         !answer.is_empty() && answer.len() <= 96000,
@@ -110,8 +111,10 @@ pub async fn answer(
     let turn = serde_json::from_slice::<serde_json::Value>(&output)?;
     // Le relevé est facultatif. Une erreur de mesure ne doit jamais effacer la réponse.
     let (tokens, context) = if let Some(key) = turn["turn"].as_str() {
-        let budget = std::time::Duration::from_millis(1500)
-            .min(std::time::Duration::from_secs(176).saturating_sub(start.elapsed()));
+        let budget = std::time::Duration::from_millis(1500).min(
+            crate::activity::LIMIT
+                .saturating_sub(started.elapsed() + std::time::Duration::from_secs(4)),
+        );
         tokio::join!(
             async {
                 tokio::time::timeout(budget, read_tokens(&cli, &id, key))

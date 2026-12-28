@@ -2,11 +2,18 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Duration;
 use std::{
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::Path,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::time::{Instant, timeout_at};
+
+// MLX peut reconstruire un long contexte avant le premier événement du flux.
+const FIRST_PROGRESS: Duration = Duration::from_secs(300);
+pub const IDLE: Duration = Duration::from_secs(180);
+pub const LIMIT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +55,7 @@ pub async fn chat(
     dir: &Path,
     session: &str,
     prompt: &str,
+    start: Instant,
     update: impl Fn(Phase),
 ) -> Result<Vec<u8>> {
     let state = dir.join("../Penelope/state");
@@ -78,14 +86,25 @@ pub async fn chat(
     bytes.push(b'\n');
     socket.write_all(&bytes).await?;
     update(Phase::Thinking);
+    read_reply(socket, start, update).await
+}
+
+async fn read_reply(
+    socket: impl AsyncReadExt + Unpin,
+    start: Instant,
+    update: impl Fn(Phase),
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
     let mut input = BufReader::new(socket);
+    let mut deadline = start + FIRST_PROGRESS;
     let mut last = Phase::Thinking;
     loop {
         bytes.clear();
-        (&mut input)
-            .take(2_097_152)
-            .read_until(b'\n', &mut bytes)
-            .await?;
+        timeout_at(
+            deadline,
+            (&mut input).take(2_097_152).read_until(b'\n', &mut bytes),
+        )
+        .await??;
         ensure!(bytes.last() == Some(&b'\n'), "flux incomplet");
         let packet: Value = serde_json::from_slice(&bytes)?;
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
@@ -95,10 +114,19 @@ pub async fn chat(
         }
         if packet["method"] == "event"
             && let Some(next) = phase(&packet["params"])
-            && last != next
         {
-            update(next);
-            last = next;
+            // Deux fragments consécutifs comptent même quand l’étiquette reste identique.
+            if !matches!(next, Phase::Writing | Phase::Thinking)
+                || packet["params"]["text"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                deadline = (Instant::now() + IDLE).min(start + LIMIT);
+            }
+            if last != next {
+                update(next);
+                last = next;
+            }
         }
     }
 }
@@ -125,6 +153,7 @@ async fn isolated_stream() {
         &dir.with_file_name("PenelopeSync"),
         &std::env::var("TEST_SESSION").unwrap(),
         "Réponds uniquement par le mot Bonjour, sans outil.",
+        Instant::now(),
         |p| phases.lock().unwrap().push(p),
     )
     .await
@@ -134,4 +163,60 @@ async fn isolated_stream() {
     eprintln!("{events:?}");
     assert!(events.contains(&Phase::Thinking));
     assert!(events.contains(&Phase::Writing));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn replay(events: &[(u64, &str)]) -> (u64, Result<Vec<u8>>) {
+        let start = Instant::now();
+        let (reader, mut writer) = tokio::io::duplex(4096);
+        let stream = read_reply(reader, start, |_| {});
+        let emit = async {
+            for &(seconds, kind) in events {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                let packet = match kind {
+                    "done" => json!({"jsonrpc":"2.0","id":1,"result":{"outcome":"answered"}}),
+                    "empty" => {
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":"delta","text":""}})
+                    }
+                    _ => {
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":kind,"text":"x"}})
+                    }
+                };
+                writer
+                    .write_all(format!("{packet}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            r = stream => (start.elapsed().as_secs(), r),
+            () = emit => unreachable!(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_extends_a_slow_turn_without_extending_silence() {
+        let (elapsed, reply) =
+            replay(&[(152, "tool_result"), (22, "tool_result"), (112, "done")]).await;
+        assert_eq!(elapsed, 286);
+        assert!(reply.is_ok());
+        let (elapsed, reply) = replay(&[(265, "delta"), (80, "done")]).await;
+        assert_eq!(elapsed, 345);
+        assert!(reply.is_ok());
+        for (expected, events) in [
+            (300, vec![(150, "heartbeat"), (105, "empty")]),
+            (200, vec![(20, "delta")]),
+            (450, vec![(270, "delta")]),
+            (330, vec![(150, "delta")]),
+            (600, vec![(110, "reasoning"); 6]),
+        ] {
+            let (elapsed, reply) = replay(&events).await;
+            assert_eq!(elapsed, expected);
+            assert!(reply.unwrap_err().is::<tokio::time::error::Elapsed>());
+        }
+    }
 }

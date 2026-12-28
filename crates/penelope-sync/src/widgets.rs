@@ -23,10 +23,7 @@ fn parse(s: &str) -> Option<Value> {
         .unwrap_or(s);
     serde_json::from_str(raw).ok()
 }
-fn short(v: &Value, max: usize) -> bool {
-    v.as_str()
-        .is_some_and(|s| !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control))
-}
+use penelope_companion::widgets::display::{embedded, render, short};
 fn signature(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "map" => "[{label,lat,lon,detail?}]",
@@ -37,40 +34,6 @@ fn signature(kind: &str) -> Option<&'static str> {
         "gauge" => "number 0..100",
         _ => return None,
     })
-}
-fn argument(kind: &str, v: &Value) -> bool {
-    match kind {
-        "metric" => v.is_number() || short(v, 120),
-        "text" => short(v, 1200),
-        "gauge" => v.as_f64().is_some_and(|x| (0.0..=100.0).contains(&x)),
-        "map" | "bars" | "list" => v.as_array().is_some_and(|rows| {
-            (1..=40).contains(&rows.len())
-                && rows.iter().all(|r| {
-                    short(&r["label"], 160)
-                        && (r["detail"].is_null() || short(&r["detail"], 400))
-                        && match kind {
-                            "map" => {
-                                r["lat"].as_f64().is_some_and(|x| x.abs() <= 85.0511)
-                                    && r["lon"].as_f64().is_some_and(|x| x.abs() <= 180.0)
-                            }
-                            "bars" => r["value"].is_number(),
-                            _ => true,
-                        }
-                })
-        }),
-        _ => false,
-    }
-}
-fn render(spec: &Value, args: &Value) -> Option<Value> {
-    let mut blocks = Vec::new();
-    for b in spec["blocks"].as_array()? {
-        let data = &args[b["key"].as_str()?];
-        if !argument(b["kind"].as_str()?, data) {
-            return None;
-        }
-        blocks.push(json!({"kind":b["kind"],"title":b["title"],"data":data}));
-    }
-    Some(json!({"name":spec["name"],"blocks":blocks}))
 }
 fn design(raw: &str) -> Option<Value> {
     let mut spec = parse(raw)?;
@@ -340,6 +303,11 @@ impl Book {
         Some(output)
     }
     fn resolve(&self, raw: &str) -> Option<String> {
+        if let Some((text, view)) =
+            embedded(raw, |key| self.published.get(key).map(|item| &item["spec"]))
+        {
+            return Some(json!({"kind":"presentation","text":text,"view":view}).to_string());
+        }
         let v = parse(raw)?;
         if matches!(v["kind"].as_str(), Some("text" | "presentation")) {
             return Some(

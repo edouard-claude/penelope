@@ -145,14 +145,29 @@ async fn run_claim(
         .clone();
     let design = super::widgets::is_design(&event);
     let catalog = j.state.widgets.guide();
-    let call = timeout(Duration::from_secs(180), async {
+    let start = tokio::time::Instant::now();
+    let streaming = !design
+        && engine.local.is_some()
+        && super::desktop::root().is_some()
+        && matches!(&event, Event::Ask {session, ..} if session.starts_with("ui-"));
+    let limit = if streaming {
+        super::activity::LIMIT
+    } else {
+        super::activity::IDLE
+    };
+    let call = tokio::time::timeout_at(start + limit, async {
         if !design
             && let Some(local) = &engine.local
-            && let Some(text) =
-                super::desktop::answer(&event, &messages, local, &engine.model, &catalog, |phase| {
-                    pulse.activity(fence, phase)
-                })
-                .await?
+            && let Some(text) = super::desktop::answer(
+                &event,
+                &messages,
+                local,
+                &engine.model,
+                &catalog,
+                start,
+                |phase| pulse.activity(fence, phase),
+            )
+            .await?
         {
             return Ok(text);
         }
@@ -170,6 +185,10 @@ async fn run_claim(
             result=&mut call=>break match result{
                 Ok(Ok(text))=>Some(text),
                 Err(_)=>{eprintln!("Sync : délai dépassé au tour {fence}");None},
+                Ok(Err(e)) if e.is::<tokio::time::error::Elapsed>()=>{
+                    eprintln!("Sync : flux sans progression au tour {fence}");
+                    None
+                },
                 Ok(Err(e))=>{let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
             },
             _=tick.tick()=>{

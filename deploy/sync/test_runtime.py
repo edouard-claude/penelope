@@ -1,4 +1,5 @@
 """Le projecteur ne doit jamais consommer de données du journal."""
+import tempfile
 import unittest
 from unittest.mock import patch
 import runtime
@@ -6,7 +7,7 @@ import runtime
 
 class Runtime(unittest.TestCase):
     def test_only_reads_engine_and_publishes_changed_snapshot(self):
-        with patch.object(runtime.subprocess, 'run') as run:
+        with patch.object(runtime, 'resumed_chats', return_value=[]), patch.object(runtime.subprocess, 'run') as run:
             run.return_value.stdout = '[]'
             previous = runtime.tick()
             self.assertEqual(runtime.tick(previous), previous)
@@ -25,3 +26,19 @@ class Runtime(unittest.TestCase):
                 runtime.tick()
             runtime.tick()
             self.assertEqual(publish.call_count, 2)
+
+    def test_only_leased_resumes_of_bound_chats_are_visible(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(runtime, "base", runtime.Path(folder) / "sync"):
+            runtime.base.mkdir()
+            db = runtime.base.parent / "Penelope/penelope.db"
+            db.parent.mkdir()
+            with runtime.contextlib.closing(runtime.sqlite3.connect(db)) as c:
+                c.execute("CREATE TABLE turn_queue(session_id,kind,state)")
+                c.execute("INSERT INTO turn_queue VALUES ('private','resume','leased')")
+                c.commit()
+                (runtime.base / "ui-main").write_text("private")
+                (runtime.base / "ui-runtime-v1").write_text("private")
+                self.assertEqual(runtime.resumed_chats(), ["ui-main"])
+                c.execute("UPDATE turn_queue SET state='done'")
+                c.commit()
+                self.assertEqual(runtime.resumed_chats(), [])

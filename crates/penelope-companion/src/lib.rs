@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod artifacts;
 pub mod attachments;
 pub mod catalog;
+pub mod chat_status;
 pub mod context;
 pub mod device;
 pub mod execution;

@@ -182,10 +182,12 @@ impl Client {
         self != Self::Phone || (presence["state"] == "mac" && presence["control"] == true)
     }
     pub fn access(self, presence: &Value, req: &Request) -> Access {
-        if self.controls(presence) {
-            Access::Command
-        } else if presence["state"] == "mac" && limited_read(&req.key, &req.input) {
+        // Le renouvellement du bail d’administration ne doit pas interrompre
+        // une lecture biométrique déjà en cours sur le canal de l’iPhone.
+        if self == Self::Phone && presence["state"] == "mac" && limited_read(&req.key, &req.input) {
             Access::Read
+        } else if self.controls(presence) {
+            Access::Command
         } else {
             Access::Blocked
         }
@@ -371,6 +373,19 @@ fn limited_authority_does_not_enable_mutations() {
     ] {
         let req = Request::new("ui-main".into(), name, arg);
         assert_eq!(Client::Phone.access(&local, &req), access);
+        let admin = json!({"state":"mac","control":true});
+        assert_eq!(
+            Client::Phone.access(&admin, &req),
+            if access == Access::Read {
+                Access::Read
+            } else {
+                Access::Command
+            }
+        );
+        assert_eq!(
+            Client::Phone.access(&json!({"state":"catchup"}), &req),
+            Access::Blocked
+        );
         assert_eq!(
             Client::Phone.access(&json!({"state":"vps","control":true}), &req),
             Access::Blocked

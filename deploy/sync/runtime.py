@@ -1,9 +1,11 @@
 """Projection en lecture seule du moteur. Aucune commande n’est lue depuis le journal."""
+import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import time
 import uuid
@@ -32,6 +34,23 @@ def schedules():
             and r["target"].get("workflowId","").startswith("ui-")]
 
 
+def resumed_chats():
+    # Une reprise après approbation n'a plus de claim dans JetStream.
+    # Ne projeter que les identifiants publics des fils déjà associés.
+    db = base.parent / "Penelope/penelope.db"
+    if not db.is_file():
+        return []
+    with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.3)) as conn:
+        active = {row[0] for row in conn.execute(
+            "SELECT session_id FROM turn_queue WHERE state='leased' AND kind='resume'")}
+    if not active:
+        return []
+    return sorted(path.name for path in base.glob("ui-*")
+                  if re.fullmatch(r"ui-(?:main|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", path.name)
+                  and not path.is_symlink() and path.is_file() and path.stat().st_size <= 128
+                  and path.read_text().strip() in active)[:8]
+
+
 def snapshot():
     def definition(wid):
         if not re.fullmatch("ui-[a-f0-9]{16}",wid):
@@ -49,7 +68,15 @@ def snapshot():
                          choices=step.get("choices",[])))
     rules = [dict(name=definition(r["target"]["workflowId"]).get("metadata",{}).get("name","Workflow")[:70],
                   id=r["id"],active=r.get("state")=="active",expr=r.get("spec",{}).get("expr","")) for r in schedules()]
-    return {"runs":rows[:6],"rules":rules[:6]}
+    state = {"runs":rows[:6],"rules":rules[:6]}
+    try:
+        resumed = resumed_chats()
+        if resumed:
+            state["resumed"] = resumed
+            state["observed"] = int(time.time()) // 60 * 60
+    except (OSError, sqlite3.Error, UnicodeError):
+        pass  # Ne pas bloquer les workflows si la base locale est indisponible.
+    return state
 
 
 def tick(previous=None):
