@@ -370,9 +370,18 @@ impl Sandbox for SeatbeltSandbox {
         // dossier temporaire, que les profils autorisent en écriture, pouvait être réécrit
         // par un processus déjà confiné avant que `sandbox-exec` ne le lise (issue #90).
         // Quelques Kio, loin d'`ARG_MAX` (1 Mio), sans shell entre les deux.
+        let mut rules = seatbelt_profile(profile);
+        // authd vérifie aussi le profil du pilote, même si le propriétaire a
+        // déjà activé Safari. Aucun droit pour un homonyme du PATH ou WebDriver HTTP.
+        if profile.kind == crate::sandbox::ProfileKind::McpStdio
+            && program == Path::new("/usr/bin/safaridriver")
+            && args == ["--mcp"]
+        {
+            rules.push_str("(allow authorization-right-obtain (right-name \"com.apple.safaridriver.allow\"))\n");
+        }
         let mut full = vec![
             "-p".to_string(),
-            seatbelt_profile(profile),
+            rules,
             program.to_string_lossy().to_string(),
         ];
         full.extend(args.iter().cloned());

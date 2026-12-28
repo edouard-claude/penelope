@@ -102,6 +102,31 @@ Une valeur de mauvaise forme est refusée en nommant la forme attendue. `penelop
 set` suit la même règle pour les listes de la configuration
 (`sandbox.allow_keychain_for mailbridge`).
 
+### Safari sur macOS
+
+Sur un Mac où `/usr/bin/safaridriver --help` indique `--mcp`, déclare Safari comme un serveur
+local dans `mcp.d/safari.toml`. Le nom du serveur est libre.
+
+```toml
+transport = "stdio"
+command = "/usr/bin/safaridriver"
+args = ["--mcp"]
+lazy_start = true
+max_concurrency = 1
+
+[tool_policy]
+navigate_to_url = "ask"
+page_interactions = "ask"
+evaluate_javascript = "ask_twice"
+get_network_request = "ask_twice"
+```
+
+Vérifie la connexion avec `penelope mcp test safari` puis examine les outils avec
+`penelope mcp show safari`. Cet exemple couvre quatre outils. Les autres suivent la
+politique du moteur. Le profil `mcp-stdio` autorise la demande du droit système
+`com.apple.safaridriver.allow` pour cette commande exacte. Le trousseau reste fermé.
+Pour arrêter le serveur sans effacer sa configuration, utilise `penelope mcp disable safari`.
+
 ## Bac à sable
 
 Un serveur stdio tourne sous le profil de sa déclaration (`sandbox_profile`, `mcp-stdio`

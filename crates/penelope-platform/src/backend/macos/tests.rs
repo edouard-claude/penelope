@@ -419,3 +419,24 @@ fn a_locked_keychain_is_a_typed_error() {
     let err = refused.set("essai", value).unwrap_err();
     assert!(matches!(err, PlatformError::Secret(_)), "{err:?}");
 }
+
+#[test]
+fn safari_authorization_is_scoped_to_the_system_mcp_driver() {
+    let mcp = Profile::mcp_stdio("/tmp/server", vec![]);
+    let other = Profile::workspace_write("/tmp/work");
+    let driver = "/usr/bin/safaridriver";
+    for (profile, program, args, expected) in [
+        (&mcp, driver, vec!["--mcp"], true),
+        (&mcp, driver, vec![], false),
+        (&mcp, driver, vec!["--mcp", "--enable"], false),
+        (&mcp, "/tmp/safaridriver", vec!["--mcp"], false),
+        (&other, driver, vec!["--mcp"], false),
+    ] {
+        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+        let wrapped = sandbox_wrapper(profile, Path::new(program), &args).unwrap();
+        let rules = &wrapped.args[1];
+        assert_eq!(rules.contains("com.apple.safaridriver.allow"), expected);
+        assert!(rules.contains("(deny mach-lookup (global-name \"com.apple.SecurityServer\"))"));
+        assert!(rules.starts_with(&seatbelt_profile(profile)));
+    }
+}
