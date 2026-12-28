@@ -12,6 +12,11 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.160
+
+La purge enregistre les fichiers à supprimer avec les événements et reprend les tâches interrompues.
+Les rapports indiquent le reliquat. Doctor distingue les trois délais et date les passes réussies.
+
 ### 1.0.159
 
 Une migration v2 reprend les lots de masquage incomplets sans écraser les messages modifiés.

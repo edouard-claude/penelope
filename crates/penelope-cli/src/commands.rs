@@ -163,7 +163,15 @@ pub async fn run(cli: Cli) -> CliResult<()> {
     let (method, params) = route(&cli.command)?;
     let value = call(&socket, method, params).await?;
 
+    print_response(&cli, value)
+}
+
+fn print_response(cli: &Cli, value: serde_json::Value) -> CliResult<()> {
     match &cli.command {
+        Command::Session(SessionCmd::Purge { .. }) if !cli.json => {
+            output::print(&value, false);
+            println!("{}", penelope_ops::purge::file_summary(&value));
+        }
         Command::Metrics if !cli.json => {
             print!("{}", value["text"].as_str().unwrap_or_default());
         }

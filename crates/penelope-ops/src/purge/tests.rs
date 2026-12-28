@@ -594,6 +594,14 @@ async fn retention_removes_what_is_past_its_age_only() {
 }
 
 #[test]
+fn media_paths_preserve_the_macos_root() {
+    let root = "/Users/test/Library/Application Support/Penelope/media";
+    let voice = format!("{root}/voice/01K.ogg");
+    let content = json!({"path":voice}).to_string();
+    assert_eq!(media_paths(&content, root), vec![voice]);
+}
+
+#[test]
 fn media_paths_are_read_out_of_a_message() {
     let root = "/data/media";
     let content = r#"[{"type":"text","text":"voici"},
@@ -834,4 +842,117 @@ async fn security_sql_exhausts_cursor_and_keeps_alerts() {
             && !c.detail.contains("ghp_"),
         "{c:?}"
     );
+}
+
+#[tokio::test]
+async fn retry_retention_after_failure() {
+    let (_dir, s, clock) = services().await;
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE mem_history RENAME TO offline")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(retention_tick(&s).await.is_err());
+    assert_eq!(s.kv_get("retention.last").await.unwrap(), None);
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE offline RENAME TO mem_history")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    clock.advance_hours(1);
+    retention_tick(&s).await.unwrap();
+    let success = s.kv_get("retention.last").await.unwrap().unwrap();
+    assert_eq!(success, s.clock.now_ms().to_string());
+    clock.advance_hours(23);
+    retention_tick(&s).await.unwrap();
+    assert_eq!(s.kv_get("retention.last").await.unwrap().unwrap(), success);
+    clock.advance_hours(1);
+    retention_tick(&s).await.unwrap();
+    assert_ne!(s.kv_get("retention.last").await.unwrap().unwrap(), success);
+}
+
+#[tokio::test]
+async fn retry_file_after_restart() {
+    let (dir, s, clock) = services().await;
+    let sid = chat(&s).await;
+    let other = chat(&s).await;
+    let root = s.platform.dirs.data().join("media/voice");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("one.ogg");
+    let shared = root.join("two.ogg");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(&shared, "data").unwrap();
+    for (id, file) in [
+        (&sid, &path),
+        (&sid, &shared),
+        (&other, &shared),
+        (&sid, &root.join("absent.ogg")),
+    ] {
+        s.context
+            .history
+            .append(
+                id,
+                &ChatMessage::user(format!("{} (vocal)", file.display())),
+                5,
+                0,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let report = session(&s, &sid, "test").await.unwrap();
+    assert_eq!(report["files_pending"], 1);
+    assert_eq!(report["files_absent"], 1);
+    assert!(!report.to_string().contains("one.ogg"));
+    drop(s);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"OggS").unwrap();
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock))
+        .await
+        .unwrap();
+    let report = session(&s, &sid, "reprise").await.unwrap();
+    assert_eq!(report["files_pending"], 0);
+    assert_eq!(report["files"], 1);
+    assert!(!path.exists() && shared.exists());
+}
+
+#[tokio::test]
+async fn interrupted_cleanup_revalidates_the_session() {
+    let (dir, s, clock) = services().await;
+    let sid = chat(&s).await;
+    let other = chat(&s).await;
+    let data = s.platform.dirs.data();
+    let mine = penelope_app::media::voice_out_dir(&data, &sid).join("ok.ogg");
+    let theirs = penelope_app::media::voice_out_dir(&data, &other).join("other.ogg");
+    for path in [&mine, &theirs] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"OggS").unwrap();
+    }
+    let paths = [&mine, &theirs].map(|p| {
+        p.strip_prefix(&data)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    });
+    s.store
+        .write(move |tx| {
+            for name in paths {
+                tx.execute("INSERT INTO purge_files VALUES(?1,?2)", params![sid, name])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(s);
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock))
+        .await
+        .unwrap();
+    retention_tick(&s).await.unwrap();
+    assert!(!mine.exists() && theirs.exists());
+    assert_eq!(files::drain(&s, None).await.unwrap().pending, 1);
 }

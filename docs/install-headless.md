@@ -4053,6 +4053,10 @@ leur début : … », avec leurs identifiants et titres), l'écran de `/purge` a
 terminal pour répondre (script, tube), elle refuse sans `--yes`. La méthode
 `session.purge_preview` rend cette lecture sans rien effacer.
 
+Le rapport distingue les fichiers supprimés, déjà absents et restant à supprimer.
+Le superviseur reprend les suppressions en attente toutes les cinq minutes. Les fichiers
+anciens sans référence nécessitent un inventaire séparé en lecture seule.
+
 La mémoire durable n'est pas touchée : elle vit dans le vault et s'édite avec ses propres
 outils (`penelope mem …`). Une entrée née d'une conversation purgée reste donc en mémoire
 si elle y a été promue.
@@ -4069,7 +4073,7 @@ Ce qui n'est ni la mémoire ni la chaîne d'audit finit par disparaître, une pa
 
 `0` désactive la rétention correspondante. Le payload d'un update Telegram est de toute
 façon vidé dès qu'il est traité : seul son identifiant sert encore, pour ne pas traiter
-deux fois le même message. `penelope doctor` donne la date de la dernière passe et ce que
+deux fois le même message. `penelope doctor` indique les trois délais, les passes incomplètes, la date du dernier succès et ce que
 gardent encore les tables d'effets, d'envois, de demandes, de tâches MCP, d'étapes et de
 prompts système : ce sont elles qui grossissent avec l'activité, et elles partent dans la
 sauvegarde. Un prompt système suit la ligne d'`usage` qui le cite : tant qu'une

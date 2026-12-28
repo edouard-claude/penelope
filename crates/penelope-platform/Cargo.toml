@@ -22,6 +22,10 @@ argon2.workspace = true
 chacha20poly1305.workspace = true
 libc.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Suppression relative à un descripteur de dossier, sans suivre les liens.
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "net", "io-util"] }

@@ -70,6 +70,15 @@ impl TelegramGateway {
                     .await?;
                 Done::quiet("🔁 Redémarrage demandé")
             }
+            "session.purge" => {
+                let report = rpc.call(m::SESSION_PURGE, p.clone()).await?;
+                let text = penelope_ops::purge::file_summary(&report);
+                Done {
+                    toast: text.clone(),
+                    note: Some(text),
+                    redraw: false,
+                }
+            }
             "session.close" => {
                 let id = str_of("session");
                 let v =
