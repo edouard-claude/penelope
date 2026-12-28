@@ -16,6 +16,9 @@ on:
       - .github/workflows/signature.yml
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: signature-${{ github.ref }}
   cancel-in-progress: true
@@ -26,6 +29,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Vérifier
         run: scripts/check-codesign.sh

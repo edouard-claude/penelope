@@ -1,5 +1,6 @@
 """Rejoue les étapes Git sans jeton, signature ni publication."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -32,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, TAG=tag, GITHUB_REF=ref, EXPECTED=expected,
                        GITHUB_SERVER_URL=tmp, GITHUB_REPOSITORY=".", GITHUB_OUTPUT=str(output),
                        GH_TOKEN="test", GITHUB_SHA=a if ref.startswith("refs/tags/") else b)
-            result = subprocess.run(["bash", "-c", resolve], cwd=run, env=env)
+            result = subprocess.run(["bash", "-c", resolve], cwd=run, env=env, capture_output=True)
             assert (result.returncode == 0) == success
             if success:
                 assert output.read_text().strip() == "sha=" + a
@@ -42,3 +43,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check("v1.0.158", expected=b, success=False)
     check("v1.0.158", "refs/tags/v0.17.50", success=False)
     check("v1.0.159", success=False)
+
+# Droits par défaut et immuabilité des actions, y compris les autres workflows.
+for path in Path(".github/workflows").glob("*.yml"):
+    body = path.read_text()
+    assert "\npermissions:\n  contents: read\n" in body
+    for action in re.findall(r"uses: (actions/\S+)", body):
+        assert re.fullmatch(r"actions/[\w-]+@[\da-f]{40}", action), action
+assert workflow.count("contents: write") == 1
+assert "contents: write" in workflow.split("\n  publier:")[1]
+assert ci.count("contents: write") == 1 and "actions: write" in ci.split("\n  livraison:")[1]

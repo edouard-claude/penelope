@@ -12,6 +12,11 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.162
+
+Les workflows épinglent les actions GitHub par commit. Seuls les jobs de livraison et de
+publication demandent des droits en écriture. Dependabot propose les mises à jour.
+
 ### 1.0.161
 
 Une sauvegarde s’arrête avant l’envoi et la rotation si le magasin ne peut pas lister les secrets.
