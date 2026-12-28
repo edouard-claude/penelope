@@ -85,7 +85,8 @@ jobs:
       - name: Bascule Mac et VPS avec JetStream et certificats temporaires
         run: |
           go install github.com/nats-io/nats-server/v2@v2.14.0
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gopath=$(go env GOPATH)
+          export PATH="$gopath/bin:$PATH"
           cargo test --locked -p penelope-sync --test failover -- --ignored
           (cd deploy/sync && python3 -B -m unittest test_runtime test_renew)
 
@@ -176,7 +177,10 @@ jobs:
 
       # Avis de sécurité, licences autorisées, dépendances interdites, provenance.
       - name: Vérifier
-        run: cargo deny check
+        run: |
+          cargo deny --locked check
+          cargo deny --locked --all-features check advisories
+          python3 scripts/test-release.py
 
   # Le tag et la release se posent tout seuls (issue #147). Trois lots fusionnés le 20/09
   # sont restés une heure sans release parce que personne n'avait taggé, puis deux sessions
@@ -232,4 +236,4 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          gh workflow run release.yml -f tag="$TAG" --ref main
+          gh workflow run release.yml -f tag="$TAG" -f expected="$GITHUB_SHA" --ref "$TAG"

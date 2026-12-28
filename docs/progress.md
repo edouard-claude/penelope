@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 27 décembre 2026.
+Dernière mise à jour : 28 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,11 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.158
+
+La publication vérifie le commit du tag dans chaque job et joint sa référence aux sommes signées.
+Le contrôle RustSec couvre aussi le compagnon avec host. Le verrou passe à rustix 1.1.7.
 
 ### 1.0.157
 

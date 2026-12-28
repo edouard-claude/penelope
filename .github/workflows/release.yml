@@ -13,6 +13,10 @@ on:
         description: "Tag à publier (par exemple v0.1.0)"
         required: true
         type: string
+      expected:
+        description: "Commit attendu par la CI"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -22,7 +26,32 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  source:
+    name: Résoudre le tag
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Résoudre le commit, y compris pour un tag annoté
+        id: resolve
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          EXPECTED: ${{ inputs.expected }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          git init -q
+          git fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$TAG"
+          sha=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF" = "refs/tags/$TAG"
+            test "$GITHUB_SHA" = "$sha"
+          fi
+          test -z "$EXPECTED" || test "$EXPECTED" = "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   verification:
+    needs: source
     name: Vérifier avant de publier
     runs-on: macos-15
     timeout-minutes: 45
@@ -49,6 +78,16 @@ jobs:
             *) echo "${VERSION} : pas une release 1.x" ;;
           esac
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Vérifier le commit extrait
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "$SOURCE_SHA" > SOURCE_COMMIT
       - name: Chaîne d'outils
         run: |
           rustup toolchain install
@@ -82,12 +121,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rapport-memoire
-          path: banc-memoire.md
+          path: |
+            banc-memoire.md
+            SOURCE_COMMIT
           if-no-files-found: error
 
   construire:
     name: Construire (${{ matrix.target }})
-    needs: verification
+    needs: [source, verification]
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -96,6 +137,16 @@ jobs:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Vérifier le commit extrait
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "$SOURCE_SHA" > SOURCE_COMMIT
 
       # Les deux cibles macOS sont déclarées dans `rust-toolchain.toml`.
       - name: Chaîne d'outils
@@ -125,10 +176,13 @@ jobs:
         if: matrix.target == 'aarch64-apple-darwin'
         run: ./target/aarch64-apple-darwin/release/penelope --version
 
+      - run: cp SOURCE_COMMIT target/${{ matrix.target }}/release/
       - uses: actions/upload-artifact@v4
         with:
           name: penelope-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/penelope
+          path: |
+            target/${{ matrix.target }}/release/penelope
+            target/${{ matrix.target }}/release/SOURCE_COMMIT
           retention-days: 1
           if-no-files-found: error
 
@@ -137,12 +191,22 @@ jobs:
   # macOS : l'archive Linux manque, la release part sans elle.
   construire-linux:
     name: Construire (x86_64-unknown-linux-musl)
-    needs: verification
+    needs: [source, verification]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Vérifier le commit extrait
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "$SOURCE_SHA" > SOURCE_COMMIT
 
       - name: Chaîne d'outils
         run: |
@@ -169,21 +233,34 @@ jobs:
       - name: Vérifier que le binaire répond
         run: ./target/x86_64-unknown-linux-musl/release/penelope --version
 
+      - run: cp SOURCE_COMMIT target/x86_64-unknown-linux-musl/release/
       - uses: actions/upload-artifact@v4
         with:
           name: penelope-x86_64-unknown-linux-musl
-          path: target/x86_64-unknown-linux-musl/release/penelope
+          path: |
+            target/x86_64-unknown-linux-musl/release/penelope
+            target/x86_64-unknown-linux-musl/release/SOURCE_COMMIT
           retention-days: 1
           if-no-files-found: error
 
   publier:
     name: Publier la release
-    needs: [construire, construire-linux]
+    needs: [source, construire, construire-linux]
     if: ${{ !cancelled() && needs.construire.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Vérifier le commit extrait
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "$SOURCE_SHA" > SOURCE_COMMIT
 
       - uses: actions/download-artifact@v4
         with:
@@ -197,6 +274,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist universel
+          for dir in binaires/*; do cmp SOURCE_COMMIT "$dir/SOURCE_COMMIT"; done
+          cp SOURCE_COMMIT dist/
 
           # Binaire universel : une seule archive, Intel comme Apple Silicon.
           lipo -create -output universel/penelope \
@@ -225,7 +304,7 @@ jobs:
           cp binaires/rapport-memoire/banc-memoire.md dist/banc-memoire.md
 
           cd dist
-          shasum -a 256 ./*.tar.gz > SHA256SUMS
+          shasum -a 256 ./*.tar.gz ./SOURCE_COMMIT > SHA256SUMS
           cat SHA256SUMS
 
       # Signature de SHA256SUMS (`penelope upgrade` la vérifie). Clé créée sans mot de
@@ -318,11 +397,13 @@ jobs:
           case "$VERSION" in
             v0.*|*-*) prerelease=true ;;
           esac
+          git fetch --quiet --no-tags --depth=1 origin "refs/tags/$VERSION"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$(cat SOURCE_COMMIT)"
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release edit "$VERSION" --title "Pénélope $VERSION" --notes-file notes.md \
               --prerelease="$prerelease"
           else
-            gh release create "$VERSION" --title "Pénélope $VERSION" --notes-file notes.md \
+            gh release create "$VERSION" --verify-tag --title "Pénélope $VERSION" --notes-file notes.md \
               --prerelease="$prerelease"
           fi
           gh release upload "$VERSION" dist/* --clobber
