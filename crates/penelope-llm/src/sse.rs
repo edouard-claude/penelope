@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct SseDecoder {
     buffer: String,
+    // Un seul préremplissage par requête, même si MLX répète son dernier compteur.
+    prefill: Option<(u64, u64)>,
     /// Début d'un caractère multi-octets coupé par le transport (trois octets au plus).
     partial: Vec<u8>,
 }
@@ -26,6 +28,25 @@ pub struct SseDecoder {
 impl SseDecoder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn processed(&self) -> u64 {
+        self.prefill.map_or(0, |(n, _)| n)
+    }
+
+    fn observe_prefill(&mut self, raw: &str) {
+        let Some((n, total)) = raw
+            .strip_prefix(": keepalive ")
+            .and_then(|s| s.split_once('/'))
+        else {
+            return;
+        };
+        let (Ok(n), Ok(total)) = (n.parse::<u64>(), total.parse::<u64>()) else {
+            return;
+        };
+        if n > self.processed() && n <= total && self.prefill.is_none_or(|(_, t)| t == total) {
+            self.prefill = Some((n, total));
+        }
     }
 
     /// Ajoute des octets et renvoie les charges utiles `data:` complètes.
@@ -71,6 +92,7 @@ impl SseDecoder {
         while let Some(end) = find_event_end(&self.buffer) {
             let raw: String = self.buffer[..end.0].to_string();
             self.buffer.drain(..end.1);
+            self.observe_prefill(&raw);
             let mut data = String::new();
             for line in raw.lines() {
                 let line = line.trim_end_matches('\r');

@@ -49,13 +49,18 @@ async fn replay(sse: &str, tools: Vec<ToolDef>) -> (ChatResponse, Vec<String>) {
         .await
         .unwrap();
     let deltas = std::sync::Mutex::new(Vec::new());
+    let prefill = std::sync::atomic::AtomicBool::new(false);
     let r = collect_stream_observed(rx, model, p.name(), &catalog, &|c| {
+        if matches!(c, StreamChunk::Prefill) {
+            prefill.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let StreamChunk::Delta { text } = c {
             deltas.lock().unwrap().push(text.clone());
         }
     })
     .await
     .unwrap();
+    assert!(prefill.load(std::sync::atomic::Ordering::Relaxed));
     (r, deltas.into_inner().unwrap())
 }
 

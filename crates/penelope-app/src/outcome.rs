@@ -69,6 +69,8 @@ impl TurnOutcome {
 /// Ce que le tour montre pendant qu'il se déroule.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TurnEvent {
+    /// Le traitement du contexte avance, sans texte produit.
+    Prefill,
     /// Fragment de réponse en cours d'écriture.
     Delta(String),
     /// Fragment de raisonnement (affiché seulement si l'interface le demande).

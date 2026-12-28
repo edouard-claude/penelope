@@ -137,7 +137,12 @@ pub(crate) async fn stream_from_response(
                     return;
                 }
             };
-            for payload in decoder.push(&chunk) {
+            let previous = decoder.processed();
+            let payloads = decoder.push(&chunk);
+            if decoder.processed() > previous && tx.send(StreamChunk::Prefill).await.is_err() {
+                return;
+            }
+            for payload in payloads {
                 for out in acc.push_payload(&payload) {
                     if matches!(out, StreamChunk::Done { .. }) {
                         finished = true;
@@ -200,6 +205,7 @@ pub async fn collect_stream_observed(
     while let Some(c) = rx.recv().await {
         observe(&c);
         match c {
+            StreamChunk::Prefill => {}
             StreamChunk::Started { id: i, model: m } => {
                 id = i;
                 if !m.is_empty() {

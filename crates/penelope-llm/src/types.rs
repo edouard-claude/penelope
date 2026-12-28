@@ -334,6 +334,8 @@ pub struct Transcription {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamChunk {
+    /// Le traitement du contexte avance, sans texte produit.
+    Prefill,
     /// Les en-têtes sont arrivés : l'appel est réputé parti (§4.3 `response_started`).
     Started {
         id: String,

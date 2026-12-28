@@ -181,6 +181,7 @@ impl AgentLoop {
             let shown = std::sync::atomic::AtomicBool::new(false);
             let partial = Partial::default();
             let observe = |chunk: &StreamChunk| match chunk {
+                StreamChunk::Prefill => sink.emit(TurnEvent::Prefill),
                 StreamChunk::Delta { text } => {
                     if !text.is_empty() {
                         shown.store(true, std::sync::atomic::Ordering::SeqCst);

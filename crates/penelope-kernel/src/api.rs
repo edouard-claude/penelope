@@ -417,6 +417,10 @@ pub mod method {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEvent {
+    /// Le traitement du contexte avance, sans texte produit.
+    Prefill {
+        session_id: String,
+    },
     Delta {
         session_id: String,
         text: String,

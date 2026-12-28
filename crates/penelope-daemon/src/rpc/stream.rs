@@ -162,6 +162,7 @@ fn to_stream_event(ev: &penelope_app::bus::BusEvent) -> Option<StreamEvent> {
     use penelope_agent::TurnEvent as T;
     let session_id = ev.session_id.clone();
     Some(match &ev.kind {
+        BusKind::Event(T::Prefill) => StreamEvent::Prefill { session_id },
         BusKind::Event(T::Delta(text)) => StreamEvent::Delta {
             session_id,
             text: text.clone(),

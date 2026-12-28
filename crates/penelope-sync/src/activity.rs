@@ -35,6 +35,7 @@ pub enum Phase {
 fn phase(event: &Value) -> Option<Phase> {
     use Phase::*;
     Some(match event["type"].as_str()? {
+        "prefill" => Context,
         "delta" => Writing,
         "reasoning" => Thinking,
         "tool_result" => Review,
@@ -121,7 +122,13 @@ async fn read_reply(
                     .as_str()
                     .is_some_and(|s| !s.is_empty())
             {
-                deadline = (Instant::now() + IDLE).min(start + LIMIT);
+                let renewed = (Instant::now() + IDLE).min(start + LIMIT);
+                // Un premier bloc rapide ne doit pas raccourcir le délai initial.
+                deadline = if next == Phase::Context {
+                    deadline.max(renewed)
+                } else {
+                    renewed
+                };
             }
             if last != next {
                 update(next);
@@ -207,7 +214,13 @@ mod tests {
         let (elapsed, reply) = replay(&[(265, "delta"), (80, "done")]).await;
         assert_eq!(elapsed, 345);
         assert!(reply.is_ok());
+        let (elapsed, reply) = replay(&[(240, "prefill"), (100, "delta"), (20, "done")]).await;
+        assert_eq!(elapsed, 360);
+        assert!(reply.is_ok());
         for (expected, events) in [
+            (300, vec![(15, "prefill")]),
+            (450, vec![(270, "prefill")]),
+            (600, vec![(110, "prefill"); 6]),
             (300, vec![(150, "heartbeat"), (105, "empty")]),
             (200, vec![(20, "delta")]),
             (450, vec![(270, "delta")]),

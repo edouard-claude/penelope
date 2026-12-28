@@ -515,3 +515,20 @@ fn a_finish_reason_without_done_is_a_clean_end() {
     );
     assert_eq!(acc.text, "Bonjour");
 }
+
+#[test]
+fn only_monotonic_mlx_prefill_counts() {
+    let mut d = SseDecoder::new();
+    assert!(d.push(b": keepalive 12/").is_empty());
+    assert_eq!(d.processed(), 0);
+    assert!(d.push(b"50\r\n\r\n").is_empty());
+    for bad in ["", "12/50", "9/50", "51/50", "35/90", "30/50 extra", "20/0"] {
+        assert!(
+            d.push(format!(": keepalive {bad}\n\n").as_bytes())
+                .is_empty()
+        );
+        assert_eq!(d.processed(), 12);
+    }
+    assert_eq!(d.push(b": keepalive 50/50\n\ndata: ok\n\n"), ["ok"]);
+    assert_eq!(d.processed(), 50);
+}

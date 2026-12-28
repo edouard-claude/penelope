@@ -266,3 +266,75 @@ async fn a_stream_client_that_leaves_cancels_its_turn() {
     assert_eq!(p.call_count(), calls, "plus d'appel au fournisseur");
     d.handle.shutdown();
 }
+
+/// Du commentaire SSE de MLX à la socket du worker, sans fragment de texte parasite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mlx_prefill_reaches_the_chat_socket() {
+    use penelope_llm::{Catalog, OpenAiCompatProvider};
+    use tokio::io::AsyncReadExt;
+    let (_dir, d, _) = start().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    d.set_provider_override(Arc::new(
+        OpenAiCompatProvider::new(base, "", Catalog::new()).unwrap(),
+    ));
+    let server = tokio::spawn(async move {
+        let mut replies = [r#"{"complexity":"low"}"#, "Bonjour"].into_iter();
+        while replies.len() > 0 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut length = 0;
+            let mut embedding = false;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                embedding |= line.starts_with("POST /embeddings ");
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse::<usize>().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).await.unwrap();
+            if embedding {
+                socket
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                continue;
+            }
+            let text = replies.next().unwrap();
+            let data =
+                json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}]});
+            let body = format!(": keepalive 42/50\n\ndata: {data}\n\ndata: [DONE]\n\n");
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let lines = exchange(
+        &d,
+        RpcRequest::new(
+            7,
+            method::CHAT_STREAM,
+            json!({"text":"bonjour, fais le point"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        lines.last().unwrap()["result"]["text"],
+        "Bonjour",
+        "{lines:?}"
+    );
+    let progress = lines
+        .iter()
+        .find(|l| l["params"]["type"] == "prefill")
+        .unwrap();
+    assert!(progress["params"]["text"].is_null());
+    assert_eq!(
+        progress["params"]["session_id"],
+        lines.last().unwrap()["result"]["session"]
+    );
+    server.await.unwrap();
+}
