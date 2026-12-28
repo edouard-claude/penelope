@@ -248,7 +248,7 @@ impl BuildJob {
 
         // Les valeurs des secrets, sous leur seconde couche ; le manifeste n'en porte que
         // les noms, et ceux qui n'ont pas pu être lus (à ressaisir).
-        let dump = secrets::dump(self.platform.secrets.as_ref());
+        let dump = secrets::dump(self.platform.secrets.as_ref(), passphrase)?;
         scratch::write_private(
             &root.join(secrets::FILE),
             secrets::seal(&dump.values, passphrase)?,

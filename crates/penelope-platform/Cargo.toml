@@ -26,6 +26,10 @@ libc.workspace = true
 # Suppression relative à un descripteur de dossier, sans suivre les liens.
 rustix.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Index du Trousseau remplacé atomiquement depuis un fichier privé voisin.
+tempfile.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "net", "io-util"] }

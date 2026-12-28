@@ -12,6 +12,11 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.161
+
+Une sauvegarde s’arrête avant l’envoi et la rotation si le magasin ne peut pas lister les secrets.
+Les valeurs illisibles restent à ressaisir. Sur Mac, l’index est verrouillé et remplacé atomiquement.
+
 ### 1.0.160
 
 La purge enregistre les fichiers à supprimer avec les événements et reprend les tâches interrompues.
