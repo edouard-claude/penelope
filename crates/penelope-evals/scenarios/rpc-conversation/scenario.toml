@@ -1,6 +1,6 @@
 name = "rpc-conversation"
 description = """La conversation par la socket locale, comme `penelope chat` et `penelope tail` :
-un message en flux (`chat.stream`, chaque fragment puis l'issue), un message joué pendant
+un message en flux (`chat.stream`, préparation du contexte, fragments puis issue), un message joué pendant
 qu'un `tail` écoute (les types d'événements vus), un troisième échange ; la session est
 compactée (`session.compact`, le résumeur scripté), bifurquée (`session.fork`), puis
 remontée d'un tour (`session.rewind`) ; l'export, ce que le modèle avait sous les yeux au

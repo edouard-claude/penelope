@@ -406,6 +406,8 @@ impl Step {
 #[serde(rename_all = "snake_case")]
 pub enum ScriptLine {
     Text(String),
+    /// Préparation du contexte avant le premier fragment de réponse.
+    PrefilledText(String),
     ToolCalls {
         #[serde(default)]
         text: String,
@@ -445,6 +447,7 @@ impl ScriptLine {
     pub fn to_scripted(&self) -> Scripted {
         match self.clone() {
             ScriptLine::Text(t) => Scripted::Text(t),
+            ScriptLine::PrefilledText(t) => Scripted::PrefilledText(t),
             ScriptLine::ToolCalls { text, calls } => Scripted::ToolCalls(text, calls),
             ScriptLine::Error { kind, message } => Scripted::Error(error_kind(&kind), message),
             ScriptLine::ContextOverflow => Scripted::ContextOverflow,

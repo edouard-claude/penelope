@@ -14,6 +14,8 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone)]
 pub enum Scripted {
     Text(String),
+    /// Préparation du contexte avant le premier fragment de réponse.
+    PrefilledText(String),
     /// Texte puis appels d'outils.
     ToolCalls(String, Vec<ToolCall>),
     Error(LlmErrorKind, String),
@@ -301,8 +303,11 @@ impl Provider for MockProvider {
                     model,
                 })
                 .await;
+            if matches!(scripted, Scripted::PrefilledText(_)) {
+                let _ = tx.send(StreamChunk::Prefill).await;
+            }
             let finish = match scripted {
-                Scripted::Text(t) => {
+                Scripted::Text(t) | Scripted::PrefilledText(t) => {
                     // Découpé en fragments, comme un vrai flux.
                     for part in split_into_chunks(&t, 8) {
                         if cancel.is_cancelled() {
