@@ -12,6 +12,11 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.159
+
+Une migration v2 reprend les lots de masquage incomplets sans écraser les messages modifiés.
+Doctor parcourt les deux tables et signale les lectures partielles des journaux et de la base.
+
 ### 1.0.158
 
 La publication vérifie le commit du tag dans chaque job et joint sa référence aux sommes signées.

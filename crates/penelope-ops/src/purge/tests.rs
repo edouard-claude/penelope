@@ -740,3 +740,98 @@ async fn explicit_purge_removes_only_the_target_sessions_replay_cache() {
         Some("rappel")
     );
 }
+
+#[tokio::test]
+async fn security_outbox_resumes_only_failed_batches() {
+    let (dir, s, clock) = services().await;
+    let now = s.clock.now_rfc3339();
+    s.store.write(move |tx|{
+        for i in 0..201 {
+            tx.execute("INSERT INTO tg_outbox(id,chat_id,method,payload,created_at) VALUES(?1,1,'sendMessage',?2,?3)",
+                       params![format!("test_{i:03}"),"7b22616363657373".repeat(200),now])?;
+        }
+        tx.execute_batch("CREATE TRIGGER pause BEFORE UPDATE ON tg_outbox WHEN OLD.id='test_150'
+        BEGIN SELECT RAISE(ABORT,'contenu sensible'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    s.kv_set("outbox.reredacted.v1", "3").await.unwrap();
+    let err = reredact_outbox(&s).await.unwrap_err();
+    assert!(!err.to_string().contains("sensible"));
+    assert!(s.kv_get("outbox.reredacted.v2").await.unwrap().is_none());
+    s.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER pause")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(s);
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 0);
+    clock.advance_secs(301);
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 100);
+    let left: i64 = s
+        .store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM tg_outbox WHERE length(payload)>=3200",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn security_logs_read_errors() {
+    let (_dir, s, _) = services().await;
+    let logs = s.platform.dirs.logs();
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("test.log");
+    std::fs::write(&file, [255, 10]).unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(&logs).unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::write(logs, b"").unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+}
+
+#[tokio::test]
+async fn security_sql_exhausts_cursor_and_keeps_alerts() {
+    let (_dir, s, _) = services().await;
+    let now = s.clock.now_rfc3339();
+    s.store
+        .write(move |tx| {
+            tx.execute("ALTER TABLE tg_outbox RENAME TO offline", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!crate::doctor::stored_secret_check(&s).await.ok);
+    s.store.write(move |tx|{
+        tx.execute_batch("DROP TABLE approval_requests; CREATE TABLE approval_requests(id TEXT,payload TEXT,created_at TEXT)")?;
+        for i in 0..5001 {
+            tx.execute("INSERT INTO approval_requests VALUES(?1,?2,?3)",params![format!("a{i:04}"),if i==5000 {"ghp_0123456789abcdef0123456789abcdef0123"} else {"ok"},now])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let c = crate::doctor::stored_secret_check(&s).await;
+    assert!(
+        !c.ok
+            && c.detail.contains("a5000")
+            && c.detail.contains("partiel")
+            && !c.detail.contains("ghp_"),
+        "{c:?}"
+    );
+}

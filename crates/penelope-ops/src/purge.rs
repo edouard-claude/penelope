@@ -676,7 +676,17 @@ fn remove_older(root: &std::path::Path, before: std::time::SystemTime) -> usize 
     removed
 }
 
-/// Une passe de rétention par jour, appelée par le superviseur.
+// La v1 pouvait être renseignée malgré des lots en échec, même avec un total positif.
+pub(crate) const REDACTION_DONE: &str = "outbox.reredacted.v2";
+const RETRY_MS: i64 = 300_000;
+
+async fn recent_attempt(s: &Services, key: &str, interval: i64) -> anyhow::Result<bool> {
+    Ok(s.kv_get(key)
+        .await?
+        .and_then(|t| t.parse::<i64>().ok())
+        .is_some_and(|t| (0..interval).contains(&s.clock.now_ms().saturating_sub(t))))
+}
+
 /// Repasse le rédacteur sur les messages déjà en file (issue #148).
 ///
 /// Le 20/09, cinq lignes de `tg_outbox` ont gardé un `Grant` Codex en hexadécimal :
@@ -684,10 +694,11 @@ fn remove_older(root: &std::path::Path, before: std::time::SystemTime) -> usize 
 /// vingt-dix jours. Les règles ont changé ; les lignes déjà écrites, non. Une passe, une
 /// fois, les réécrit avec les règles du jour.
 pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
-    const FLAG: &str = "outbox.reredacted.v1";
-    if s.kv_get(FLAG).await?.is_some() {
+    const ATTEMPT: &str = "outbox.reredact.attempt";
+    if s.kv_get(REDACTION_DONE).await?.is_some() || recent_attempt(s, ATTEMPT, RETRY_MS).await? {
         return Ok(0);
     }
+    s.kv_set(ATTEMPT, &s.clock.now_ms().to_string()).await?;
     // La rédaction se fait **hors** transaction, et hors du thread écrivain (issue
     // #153) : elle traversait toute la file dans une seule écriture, et le premier texte
     // qui la faisait boucler emportait le processus au démarrage. Ici, une lecture, un
@@ -695,33 +706,37 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
     let rows: Vec<(String, String)> = s
         .store
         .read(|c| {
-            let mut st = c.prepare("SELECT id, payload FROM tg_outbox")?;
+            let mut st = c.prepare("SELECT id, payload FROM tg_outbox ORDER BY id")?;
             let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(r.collect::<Result<Vec<_>, _>>()?)
         })
         .await?;
-    let changed: Vec<(String, String)> = rows
+    let changed: Vec<_> = rows
         .into_iter()
         .filter_map(|(id, payload)| {
             let red = penelope_observe::redact(&payload);
-            (red != payload).then_some((id, red))
+            (red != payload).then_some((id, red, payload))
         })
         .collect();
     let mut fixed = 0usize;
+    let mut failed = 0;
     // Par paquets : une transaction par centaine de lignes, pour qu'un redémarrage au
     // milieu ne perde que le paquet en cours. La passe est idempotente — rédiger une
     // ligne déjà rédigée ne la change plus.
     for lot in changed.chunks(100) {
-        let lot: Vec<(String, String)> = lot.to_vec();
+        let lot = lot.to_vec();
         let n = lot.len();
         match s
             .store
             .write(move |tx| {
-                for (id, red) in &lot {
-                    tx.execute(
-                        "UPDATE tg_outbox SET payload = ?2 WHERE id = ?1",
-                        params![id, red],
-                    )?;
+                for (id, red, old) in &lot {
+                    if tx.execute(
+                        "UPDATE tg_outbox SET payload = ?2 WHERE id = ?1 AND payload = ?3",
+                        params![id, red, old],
+                    )? != 1
+                    {
+                        return Err(penelope_store::StoreError::other("file modifiée"));
+                    }
                 }
                 Ok(())
             })
@@ -730,10 +745,14 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
             Ok(()) => fixed += n,
             // Un paquet qui échoue est dit, il n'arrête pas la passe : le drapeau n'est
             // posé qu'à la fin, la prochaine reprendra ce qui reste.
-            Err(e) => tracing::error!(erreur = %e, lignes = n, "paquet non réécrit"),
+            Err(_) => failed += 1,
         }
     }
-    s.kv_set(FLAG, &fixed.to_string()).await?;
+    anyhow::ensure!(
+        failed == 0,
+        "masquage incomplet, {failed} lot(s) à reprendre, {fixed} ligne(s) traitée(s)"
+    );
+    s.kv_set(REDACTION_DONE, &fixed.to_string()).await?;
     if fixed > 0 {
         tracing::warn!(
             lignes = fixed,
