@@ -6,14 +6,21 @@
 [![Version](https://img.shields.io/github/v/release/edouard-claude/penelope?label=version)](https://github.com/edouard-claude/penelope/releases/latest)
 
 **Une assistante personnelle qui travaille sur ton Mac et que tu pilotes depuis ton téléphone.**
-Tu lui parles sur Telegram, au micro du Mac ou dans un terminal. Elle peut retrouver
+Tu lui parles depuis [Pénélope UI sur Mac et iPhone](https://github.com/edouard-claude/penelope-ui), sur Telegram, au micro du Mac ou dans un terminal. Elle peut retrouver
 une décision, surveiller un travail en cours et te demander ton accord quand une étape l’exige.
 
 [Installer sur macOS](docs/install-headless.md) · [Utiliser Telegram](docs/telegram.md) · [Documentation](docs/README.md) · [Comparer avec OpenClaw et Hermes](docs/comparaison.md)
 
 ## Utiliser Pénélope sur Mac et iPhone
 
-L’[interface Rust et Dioxus](https://github.com/edouard-claude/penelope-ui) partage les conversations, les demandes d’approbation et l’éditeur de workflows. Pour joindre le Mac hors du réseau local, installe le [relais WebRTC](https://github.com/edouard-claude/penelope-relay). La [synchronisation avec JetStream](docs/sync.md) permet de reprendre les fils partagés sur le VPS quand le Mac est hors ligne.
+Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et l’éditeur de workflows. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
+
+| Tu veux… | Composants à installer |
+| --- | --- |
+| Parler au Mac ou valider une action depuis l’iPhone | [Pénélope Relay](https://github.com/edouard-claude/penelope-relay) met les appareils en relation. WebRTC utilise une liaison directe ou passe par TURN. Le Mac doit être éveillé. |
+| Retrouver les mêmes fils sur les deux appareils | [Pénélope Sync](crates/penelope-sync) réplique les fils et notes partagés depuis [NATS JetStream sur le VPS](docs/sync.md#installation-du-vps). L’iPhone accède au journal par la [passerelle HTTPS](https://github.com/edouard-claude/penelope-relay/blob/main/docs/passerelle.md). |
+
+**Quand le Mac dort**, le [secours facultatif](docs/sync.md#comportement-à-la-coupure) peut envoyer le message, l’historique récent et les notes partagées à OpenRouter. Au retour, le Mac rattrape le journal avant de reprendre la main.
 
 ## Une journée avec Pénélope
 
