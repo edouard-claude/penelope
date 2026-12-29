@@ -22,19 +22,20 @@ pub const STREAM_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// Tourne chaque `*.log` de `dir` qui dépasse `max_bytes`, et rend ceux qui l'ont été.
 /// Les `.jsonl` du daemon et les générations `.log.1` ne sont pas concernés ; un lien
 /// symbolique n'est pas suivi.
-pub fn bound_stream_logs(dir: &Path, max_bytes: u64) -> Vec<PathBuf> {
+pub fn bound_stream_logs(dir: &Path, max_bytes: u64) -> std::io::Result<Vec<PathBuf>> {
     let mut rotated = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return rotated;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rotated),
+        Err(e) => return Err(e),
     };
-    for e in entries.flatten() {
+    for e in entries {
+        let e = e?;
         let path = e.path();
         if path.extension().and_then(|x| x.to_str()) != Some("log") {
             continue;
         }
-        let Ok(meta) = e.metadata() else {
-            continue;
-        };
+        let meta = e.metadata()?;
         if !meta.is_file() || meta.len() <= max_bytes {
             continue;
         }
@@ -47,15 +48,11 @@ pub fn bound_stream_logs(dir: &Path, max_bytes: u64) -> Vec<PathBuf> {
                 );
                 rotated.push(path);
             }
-            Err(err) => tracing::warn!(
-                fichier = %path.display(),
-                error = %err,
-                "journal de flux non tourné"
-            ),
+            Err(err) => return Err(err),
         }
     }
     rotated.sort();
-    rotated
+    Ok(rotated)
 }
 
 /// Copie vers `<nom>.1` (privé comme l'original, #26), puis vide l'original en place.
@@ -96,7 +93,10 @@ mod tests {
         std::fs::write(dir.path().join("petit.out.log"), "peu").unwrap();
         std::fs::write(dir.path().join("penelope-2026-11-11.jsonl"), [b'j'; 4096]).unwrap();
 
-        assert_eq!(bound_stream_logs(dir.path(), 1024), vec![log.clone()]);
+        assert_eq!(
+            bound_stream_logs(dir.path(), 1024).unwrap(),
+            vec![log.clone()]
+        );
         let kept = dir.path().join("inference.err.log.1");
         assert_eq!(std::fs::read(&kept).unwrap(), vec![b'a'; 4096]);
         assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
@@ -117,11 +117,14 @@ mod tests {
         );
         assert!(!dir.path().join("petit.out.log.1").exists());
         assert!(!dir.path().join("penelope-2026-11-11.jsonl.1").exists());
-        assert!(bound_stream_logs(dir.path(), 1024).is_empty());
+        assert!(bound_stream_logs(dir.path(), 1024).unwrap().is_empty());
 
         // La rotation suivante remplace la génération gardée : une seule, jamais deux.
         service.write_all(&[b'b'; 2048]).unwrap();
-        assert_eq!(bound_stream_logs(dir.path(), 1024), vec![log.clone()]);
+        assert_eq!(
+            bound_stream_logs(dir.path(), 1024).unwrap(),
+            vec![log.clone()]
+        );
         assert_eq!(std::fs::read(&kept).unwrap().len(), 6 + 2048);
         assert!(!dir.path().join("inference.err.log.2").exists());
         assert!(!dir.path().join("inference.err.log.1.1").exists());
@@ -130,13 +133,17 @@ mod tests {
     #[test]
     fn a_missing_directory_or_a_symlink_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(bound_stream_logs(&dir.path().join("absent"), 1).is_empty());
+        assert!(
+            bound_stream_logs(&dir.path().join("absent"), 1)
+                .unwrap()
+                .is_empty()
+        );
         #[cfg(unix)]
         {
             let target = dir.path().join("ailleurs.txt");
             std::fs::write(&target, [b'x'; 64]).unwrap();
             std::os::unix::fs::symlink(&target, dir.path().join("lien.log")).unwrap();
-            assert!(bound_stream_logs(dir.path(), 1).is_empty());
+            assert!(bound_stream_logs(dir.path(), 1).unwrap().is_empty());
             assert_eq!(std::fs::metadata(&target).unwrap().len(), 64);
         }
     }

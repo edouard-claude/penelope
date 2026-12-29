@@ -340,6 +340,32 @@ pub fn write_text_lf(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reste ancré dans le dossier ouvert, même si un parent est remplacé par un lien.
+#[cfg(unix)]
+pub fn unlink_beneath(root: &std::path::Path, relative: &std::path::Path) -> std::io::Result<()> {
+    use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+    use std::path::Component;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut dir = open(root, flags, Mode::empty())?;
+    let mut parts = relative.components();
+    let Some(Component::Normal(file)) = parts.next_back() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        };
+        dir = openat(&dir, name, flags, Mode::empty())?;
+    }
+    unlinkat(&dir, file, AtFlags::empty())?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn unlink_beneath(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,4 +464,16 @@ mod tests {
         let d = resolve_directories(Some(PathBuf::from("/explicite"))).unwrap();
         assert_eq!(d.data(), PathBuf::from("/explicite/data"));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn cleanup_refuses_parent_links() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("keep");
+    std::fs::write(&file, "test").unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), root.path().join("link")).unwrap();
+    assert!(unlink_beneath(root.path(), std::path::Path::new("link/keep")).is_err());
+    assert!(file.exists());
 }

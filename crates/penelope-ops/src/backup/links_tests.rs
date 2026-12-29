@@ -59,8 +59,20 @@ async fn symbolic_links_are_never_followed() {
     );
     let out = tempfile::tempdir().unwrap();
     penelope_platform::process::extract_tar_gz_bytes(&plain, out.path()).unwrap();
-    let text = String::from_utf8_lossy(&plain).to_string();
-    assert!(!text.contains("secret de la machine"));
+    let mut positive = false;
+    for entry in ignore::WalkBuilder::new(out.path())
+        .standard_filters(false)
+        .build()
+    {
+        let entry = entry.unwrap();
+        if entry.file_type().is_some_and(|t| t.is_file()) {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let contains = |s: &str| bytes.windows(s.len()).any(|w| w == s.as_bytes());
+            positive |= contains("à garder");
+            assert!(!contains("secret de la machine"));
+        }
+    }
+    assert!(positive);
 }
 
 /// #341 : plus de plafond de taille ; la collecte à blanc compte sans rien écrire, et un

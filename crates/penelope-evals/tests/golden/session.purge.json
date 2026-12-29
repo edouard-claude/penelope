@@ -10,6 +10,8 @@
       "reason": "string",
       "events": "integer",
       "files": "integer",
+      "files_absent": "integer",
+      "files_pending": "integer",
       "tables": {
         "messages": "integer",
         "lcm_nodes": "integer",

@@ -630,6 +630,14 @@ async fn retention_removes_what_is_past_its_age_only() {
 }
 
 #[test]
+fn media_paths_preserve_the_macos_root() {
+    let root = "/Users/test/Library/Application Support/Penelope/media";
+    let voice = format!("{root}/voice/01K.ogg");
+    let content = json!({"path":voice}).to_string();
+    assert_eq!(media_paths(&content, root), vec![voice]);
+}
+
+#[test]
 fn media_paths_are_read_out_of_a_message() {
     let root = "/data/media";
     let content = r#"[{"type":"text","text":"voici"},
@@ -775,4 +783,239 @@ async fn explicit_purge_removes_only_the_target_sessions_replay_cache() {
         s.kv_get(&keys[1].1).await.unwrap().as_deref(),
         Some("rappel")
     );
+}
+
+#[tokio::test]
+async fn security_outbox_resumes_only_failed_batches() {
+    let (dir, s, clock) = services().await;
+    let now = s.clock.now_rfc3339();
+    s.store.write(move |tx|{
+        for i in 0..201 {
+            tx.execute("INSERT INTO tg_outbox(id,chat_id,method,payload,created_at) VALUES(?1,1,'sendMessage',?2,?3)",
+                       params![format!("test_{i:03}"),"7b22616363657373".repeat(200),now])?;
+        }
+        tx.execute_batch("CREATE TRIGGER pause BEFORE UPDATE ON tg_outbox WHEN OLD.id='test_150'
+        BEGIN SELECT RAISE(ABORT,'contenu sensible'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    s.kv_set("outbox.reredacted.v1", "3").await.unwrap();
+    let err = reredact_outbox(&s).await.unwrap_err();
+    assert!(!err.to_string().contains("sensible"));
+    assert!(s.kv_get("outbox.reredacted.v2").await.unwrap().is_none());
+    s.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER pause")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(s);
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 0);
+    clock.advance_secs(301);
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 100);
+    let left: i64 = s
+        .store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM tg_outbox WHERE length(payload)>=3200",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(reredact_outbox(&s).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn security_logs_read_errors() {
+    let (_dir, s, _) = services().await;
+    let logs = s.platform.dirs.logs();
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("test.log");
+    std::fs::write(&file, [255, 10]).unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(&logs).unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+    std::fs::write(logs, b"").unwrap();
+    assert!(!crate::doctor::logs_secret_check(&s).ok);
+}
+
+#[tokio::test]
+async fn security_sql_exhausts_cursor_and_keeps_alerts() {
+    let (_dir, s, _) = services().await;
+    let now = s.clock.now_rfc3339();
+    s.store
+        .write(move |tx| {
+            tx.execute("ALTER TABLE tg_outbox RENAME TO offline", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!crate::doctor::stored_secret_check(&s).await.ok);
+    s.store.write(move |tx|{
+        tx.execute_batch("DROP TABLE approval_requests; CREATE TABLE approval_requests(id TEXT,payload TEXT,created_at TEXT)")?;
+        for i in 0..5001 {
+            tx.execute("INSERT INTO approval_requests VALUES(?1,?2,?3)",params![format!("a{i:04}"),if i==5000 {"ghp_0123456789abcdef0123456789abcdef0123"} else {"ok"},now])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let c = crate::doctor::stored_secret_check(&s).await;
+    assert!(
+        !c.ok
+            && c.detail.contains("a5000")
+            && c.detail.contains("partiel")
+            && !c.detail.contains("ghp_"),
+        "{c:?}"
+    );
+}
+
+#[tokio::test]
+async fn retry_retention_after_failure() {
+    let (_dir, s, clock) = services().await;
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE mem_history RENAME TO offline")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(retention_tick(&s).await.is_err());
+    assert_eq!(s.kv_get("retention.last").await.unwrap(), None);
+    s.store
+        .write(|tx| {
+            tx.execute_batch("ALTER TABLE offline RENAME TO mem_history")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    clock.advance_hours(1);
+    retention_tick(&s).await.unwrap();
+    let success = s.kv_get("retention.last").await.unwrap().unwrap();
+    assert_eq!(success, s.clock.now_ms().to_string());
+    clock.advance_hours(23);
+    retention_tick(&s).await.unwrap();
+    assert_eq!(s.kv_get("retention.last").await.unwrap().unwrap(), success);
+    clock.advance_hours(1);
+    retention_tick(&s).await.unwrap();
+    assert_ne!(s.kv_get("retention.last").await.unwrap().unwrap(), success);
+}
+
+#[tokio::test]
+async fn retry_file_after_restart() {
+    let (dir, s, clock) = services().await;
+    let sid = chat(&s).await;
+    let other = chat(&s).await;
+    let root = s.platform.dirs.data().join("media/voice");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("one.ogg");
+    let shared = root.join("two.ogg");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(&shared, "data").unwrap();
+    for (id, file) in [
+        (&sid, &path),
+        (&sid, &shared),
+        (&other, &shared),
+        (&sid, &root.join("absent.ogg")),
+    ] {
+        s.context
+            .history
+            .append(
+                id,
+                &ChatMessage::user(format!("{} (vocal)", file.display())),
+                5,
+                0,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let report = session(&s, &sid, "test").await.unwrap();
+    assert_eq!(report["files_pending"], 1);
+    assert_eq!(report["files_absent"], 1);
+    assert!(!report.to_string().contains("one.ogg"));
+    drop(s);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"OggS").unwrap();
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock))
+        .await
+        .unwrap();
+    let report = session(&s, &sid, "reprise").await.unwrap();
+    assert_eq!(report["files_pending"], 0);
+    assert_eq!(report["files"], 1);
+    assert!(!path.exists() && shared.exists());
+}
+
+#[tokio::test]
+async fn interrupted_cleanup_revalidates_the_session() {
+    let (dir, s, clock) = services().await;
+    let sid = chat(&s).await;
+    let other = chat(&s).await;
+    let data = s.platform.dirs.data();
+    let mine = penelope_app::media::voice_out_dir(&data, &sid).join("ok.ogg");
+    let theirs = penelope_app::media::voice_out_dir(&data, &other).join("other.ogg");
+    for path in [&mine, &theirs] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"OggS").unwrap();
+    }
+    let paths = [&mine, &theirs].map(|p| {
+        p.strip_prefix(&data)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    });
+    s.store
+        .write(move |tx| {
+            for name in paths {
+                tx.execute("INSERT INTO purge_files VALUES(?1,?2)", params![sid, name])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(s);
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(clock))
+        .await
+        .unwrap();
+    retention_tick(&s).await.unwrap();
+    assert!(!mine.exists() && theirs.exists());
+    assert_eq!(files::drain(&s, None).await.unwrap().pending, 1);
+}
+
+/// Les images produites par Pénélope sont citées dans la conversation comme les photos
+/// reçues : la purge les efface aussi, et garde celles d'une autre session.
+#[tokio::test]
+async fn a_purge_removes_generated_images() {
+    let (_dir, s, _) = services().await;
+    let (sid, other) = (chat(&s).await, chat(&s).await);
+    let root = s.platform.dirs.data().join("media/generated");
+    std::fs::create_dir_all(&root).unwrap();
+    let (mine, theirs) = (root.join("a.png"), root.join("b.png"));
+    for (id, path) in [(&sid, &mine), (&other, &theirs)] {
+        std::fs::write(path, b"png").unwrap();
+        let content = json!({"files": [path]}).to_string();
+        let message = ChatMessage::user(content);
+        s.context
+            .history
+            .append(id, &message, 5, 0, false, None)
+            .await
+            .unwrap();
+    }
+    let report = session(&s, &sid, "test").await.unwrap();
+    assert_eq!(
+        (&report["files"], &report["files_pending"]),
+        (&json!(1), &json!(0))
+    );
+    assert!(!mine.exists() && theirs.exists());
 }

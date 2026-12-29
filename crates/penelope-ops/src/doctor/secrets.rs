@@ -357,98 +357,173 @@ pub async fn stored_secret_check(s: &Services) -> DoctorCheck {
     let since = penelope_kernel::time::millis(s.clock.now_ms() - 30 * 86_400_000)
         .unwrap_or_default()
         .iso_millis();
-    let rows: Vec<(String, String, String)> = s
-        .store
-        .read(move |c| {
-            let mut out = Vec::new();
-            for (table, sql) in [
-                (
-                    "approval_requests",
-                    "SELECT id, payload FROM approval_requests WHERE created_at >= ?1 LIMIT 5000",
-                ),
-                (
-                    "tg_outbox",
-                    "SELECT id, payload FROM tg_outbox WHERE created_at >= ?1 LIMIT 5000",
-                ),
-            ] {
-                let mut st = c.prepare(sql)?;
-                let rows = st.query_map([&since], |r| {
-                    Ok((
-                        table.to_string(),
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                    ))
-                })?;
-                for r in rows {
-                    out.push(r?);
-                }
+    // Un curseur SQLite par table, jusqu'à épuisement, sans charger les payloads en bloc.
+    let mut count = 0;
+    let mut shown = Vec::new();
+    let mut errors = 0;
+    let mut progress = false;
+    for table in ["approval_requests", "tg_outbox"] {
+        let since = since.clone();
+        let scan = s
+            .store
+            .read(move |c| {
+                let mut st = c.prepare(&format!(
+                    "SELECT id,payload FROM {table} WHERE created_at>=?1 ORDER BY id"
+                ))?;
+                let mut rows = st.query([since])?;
+                let mut seen = false;
+                let mut found = 0;
+                let mut examples = Vec::new();
+                let complete = loop {
+                    match rows.next() {
+                        Ok(Some(r)) => {
+                            let (Ok(id), Ok(body)) = (r.get::<_, String>(0), r.get::<_, String>(1))
+                            else {
+                                break false;
+                            };
+                            seen = true;
+                            if let Some(k) = penelope_observe::redact::stored_secret_kind(&body) {
+                                found += 1;
+                                if examples.len() < 5 {
+                                    examples.push(format!(
+                                        "{table} {} ({k})",
+                                        penelope_observe::redact(&id)
+                                    ));
+                                }
+                            }
+                        }
+                        Ok(None) => break true,
+                        Err(_) => break false,
+                    }
+                };
+                Ok((seen || complete, complete, found, examples))
+            })
+            .await;
+        match scan {
+            Ok((read, complete, n, examples)) => {
+                progress |= read;
+                errors += usize::from(!complete);
+                count += n;
+                shown.extend(examples.into_iter().take(5 - shown.len()));
             }
-            Ok(out)
-        })
-        .await
-        .unwrap_or_default();
-    let mut found: Vec<String> = Vec::new();
-    for (table, id, payload) in rows {
-        if let Some(k) = penelope_observe::redact::stored_secret_kind(&payload) {
-            found.push(format!("{table} {id} ({k})"));
+            Err(_) => errors += 1,
         }
     }
-    if found.is_empty() {
+    if count == 0 && errors == 0 {
         return DoctorCheck::ok(ID, LABEL, "30 derniers jours vérifiés");
     }
-    let shown: Vec<String> = found.iter().take(5).cloned().collect();
-    DoctorCheck::fail(
-        ID,
-        LABEL,
-        format!(
-            "{} ligne(s) en clair : {}{}. Considérer ces secrets comme exposés (ils sont \
-             aussi dans l'historique Telegram et les sauvegardes)",
-            found.len(),
-            shown.join(" ; "),
-            if found.len() > 5 { " ; …" } else { "" }
-        ),
-        Some(
-            "renouveler ou révoquer les secrets exposés, puis supprimer les messages \
-             correspondants dans la conversation Telegram ; les lignes de la file sont \
-             réécrites par le rédacteur au prochain passage d'entretien (#148)"
-                .into(),
-        ),
-    )
+    let mut detail = Vec::new();
+    if count > 0 {
+        let more = if count > 5 { " ; …" } else { "" };
+        detail.push(format!(
+            "{count} ligne(s) en clair : {}{more}",
+            shown.join(" ; ")
+        ));
+        detail.push(match s.kv_get(crate::purge::REDACTION_DONE).await {
+            Ok(Some(_)) => "rattrapage local déjà effectué".into(),
+            Ok(None) => "rattrapage local non terminé".into(),
+            Err(_) => "état du rattrapage inconnu".into(),
+        });
+    }
+    if errors > 0 {
+        detail.push(incomplete(progress, errors));
+    }
+    DoctorCheck::fail(ID,LABEL,detail.join(". "),Some(if count>0 {
+        "révoquer les secrets exposés et vérifier les messages livrés et sauvegardes séparément"
+    } else {"vérifier la base et relancer le contrôle"}.into()))
+}
+
+fn incomplete(progress: bool, errors: usize) -> String {
+    let state = if progress {
+        "contrôle partiel"
+    } else {
+        "échec de lecture"
+    };
+    format!("{state}, {errors} source(s) non vérifiée(s) intégralement")
+}
+
+fn scan_log(path: &std::path::Path, kinds: &mut Vec<&'static str>) -> std::io::Result<bool> {
+    use std::io::{BufRead, Read};
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut reader = std::io::BufReader::new(file.take(LIMIT));
+    let mut bytes = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        bytes += n as u64;
+        if let Some(k) = penelope_observe::leaked_secret_kind(&line)
+            && !kinds.contains(&k)
+        {
+            kinds.push(k);
+        }
+    }
+    Ok(bytes == size && reader.get_ref().get_ref().metadata()?.len() == size)
 }
 
 /// Secret en clair dans un journal existant (issue #26) : purger le fichier et révoquer.
 pub fn logs_secret_check(s: &Services) -> DoctorCheck {
-    use std::io::BufRead;
     const ID: &str = "logs_secrets";
     const LABEL: &str = "Aucun secret dans les journaux";
     let dir = s.platform.dirs.logs();
     let mut leaks: Vec<String> = Vec::new();
-    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let path = e.path();
-        let name = e.file_name().to_string_lossy().to_string();
+
+    let mut errors = 0;
+    let mut complete = 0;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => {
+            return DoctorCheck::fail(
+                ID,
+                LABEL,
+                incomplete(false, 1),
+                Some("vérifier le dossier des journaux".into()),
+            );
+        }
+    };
+    for entry in entries {
+        let Ok(e) = entry else {
+            errors += 1;
+            continue;
+        };
+        let name = e.file_name().to_string_lossy().into_owned();
         if !(name.ends_with(".log") || name.ends_with(".jsonl")) {
             continue;
         }
-        let Ok(file) = std::fs::File::open(&path) else {
-            continue;
-        };
-        let mut kinds: Vec<&str> = Vec::new();
-        for line in std::io::BufReader::new(std::io::Read::take(file, 64 * 1024 * 1024))
-            .lines()
-            .map_while(Result::ok)
+        let mut kinds = Vec::new();
+        if e.file_type().is_ok_and(|t| t.is_file())
+            && matches!(scan_log(&e.path(), &mut kinds), Ok(true))
         {
-            if let Some(k) = penelope_observe::leaked_secret_kind(&line)
-                && !kinds.contains(&k)
-            {
-                kinds.push(k);
-            }
+            complete += 1;
+        } else {
+            errors += 1;
         }
         if !kinds.is_empty() {
-            leaks.push(format!("{} ({})", path.display(), kinds.join(", ")));
+            leaks.push(format!(
+                "{} ({})",
+                penelope_observe::redact(&name),
+                kinds.join(", ")
+            ));
         }
+    }
+    if errors > 0 && leaks.is_empty() {
+        return DoctorCheck::fail(
+            ID,
+            LABEL,
+            incomplete(complete > 0, errors),
+            Some("vérifier les accès, l'encodage et la limite de 64 Mio par journal".into()),
+        );
     }
     if leaks.is_empty() {
         return DoctorCheck::ok(ID, LABEL, format!("{} vérifié", dir.display()));
+    }
+    if errors > 0 {
+        leaks.push(incomplete(true, errors));
     }
     let telegram = leaks
         .iter()
