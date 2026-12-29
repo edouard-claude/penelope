@@ -198,15 +198,15 @@ impl McpSupervisor {
     }
 
     /// Dernières lignes de stderr : du processus vivant, sinon celles gardées au dernier
-    /// échec.
+    /// échec. Pendant une négociation, qui tient le verrou, les gardées aussi : un serveur
+    /// muet ne doit pas bloquer sa propre fiche (#549).
     pub async fn logs(&self, name: &str, n: usize) -> Result<Vec<String>, String> {
         let slot = self.slot(name).await.ok_or_else(|| unknown(name))?;
         let transport = slot
             .live
-            .lock()
-            .await
-            .as_ref()
-            .map(|l| l.client.transport());
+            .try_lock()
+            .ok()
+            .and_then(|live| live.as_ref().map(|l| l.client.transport()));
         Ok(match transport {
             Some(t) => t.logs(n).await,
             None => slot.info(|i| {

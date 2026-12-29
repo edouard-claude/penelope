@@ -225,7 +225,13 @@ pub(super) fn present_status(server: &mut Value) {
         return;
     };
     fields.remove("last_error");
+    // Sans outil découvert, aucun appel ne peut relancer le serveur (#549). La liste
+    // compte les outils dans `tools`, la fiche dans `tool_count`.
+    let unknown_tools = ["tools", "tool_count"].iter().any(|k| server[*k] == 0);
     let state = match server["state"].as_str() {
+        Some("on_demand") if unknown_tools => {
+            "Aucun outil découvert, corrige puis choisis Redémarrer"
+        }
         Some("on_demand") => "Reprise à la demande",
         Some("retry_scheduled") => "Reprise programmée",
         Some("failed") => "Échec définitif",
@@ -260,4 +266,29 @@ fn the_atelier_displays_only_exit_code_and_category() {
     );
     assert_eq!(rows[3]["state"], "ready");
     assert!(!list.to_string().contains("secret"));
+}
+
+#[test]
+fn a_server_without_tools_asks_for_a_manual_restart() {
+    let label = |mut server: Value| {
+        present_status(&mut server);
+        assert_eq!(server["status_code"], "on_demand");
+        string(&server["state"])
+    };
+    let error =
+        "transport : le serveur s'est arrêté : sorti avec le code 1 après 32 ms, accès refusé";
+    assert_eq!(
+        label(json!({"state":"on_demand","transport":"stdio","tools":0,"last_error":error})),
+        "Aucun outil découvert, corrige puis choisis Redémarrer · code 1, accès refusé"
+    );
+    // La fiche porte le même compte sous un autre nom.
+    assert_eq!(
+        label(json!({"state":"on_demand","tool_count":0})),
+        "Aucun outil découvert, corrige puis choisis Redémarrer"
+    );
+    for known in [json!({"tools":2}), json!({"tool_count":2}), json!({})] {
+        let mut server = known;
+        server["state"] = json!("on_demand");
+        assert_eq!(label(server), "Reprise à la demande");
+    }
 }

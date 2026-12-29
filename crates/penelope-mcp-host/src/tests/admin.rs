@@ -445,6 +445,15 @@ async fn connecting_is_observable_only_during_an_attempt() {
     })
     .await
     .unwrap();
+    // La fiche complète répond aussi, avec les lignes gardées du dernier échec (#549).
+    let slot = sup.slot("lent").await.unwrap();
+    slot.info(|i| i.last_logs = vec!["ligne gardée".into()]);
+    let detail = tokio::time::timeout(Duration::from_secs(1), sup.show("lent"))
+        .await
+        .expect("la fiche attend la fin de la négociation")
+        .unwrap();
+    assert_eq!(detail["status"]["state"], "connecting");
+    assert_eq!(detail["logs"], json!(["ligne gardée"]));
     job.abort();
     let _ = job.await;
     assert_eq!(status(&sup, "lent").await.state, ServerState::Configured);
