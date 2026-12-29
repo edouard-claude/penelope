@@ -218,6 +218,9 @@ pub struct Bus {
     waiters: Mutex<HashMap<String, Vec<oneshot::Sender<TurnOutcome>>>>,
     recent: Mutex<VecDeque<(String, TurnOutcome)>>,
     active: Mutex<HashMap<String, ActiveTurn>>,
+    /// Tours abandonnés avant d'être actifs : réclamés par un runner, pas encore inscrits.
+    /// `begin` les démarre annulés. Toujours pris après `active`, borné comme `recent`.
+    abandoned: Mutex<VecDeque<String>>,
     /// Ingestions de documents en cours, par session (issue #155). Elles vivent hors d'un
     /// tour — le document arrive, le résumé part au modèle en tâche détachée — donc
     /// `cancel_session` ne les voyait pas : `/stop tout` promettait de les mettre en pause
@@ -241,6 +244,7 @@ impl Bus {
             waiters: Mutex::new(HashMap::new()),
             recent: Mutex::new(VecDeque::new()),
             active: Mutex::new(HashMap::new()),
+            abandoned: Mutex::new(VecDeque::new()),
             ingests: Mutex::new(HashMap::new()),
             next_ingest: std::sync::atomic::AtomicU64::new(1),
             enqueued: Notify::new(),
@@ -276,6 +280,7 @@ impl Bus {
 
     /// Publie l'issue d'un tour et réveille ceux qui l'attendent.
     pub fn finish(&self, turn_id: &str, session_id: &str, origin: &Origin, outcome: TurnOutcome) {
+        self.forget_abandoned(turn_id);
         {
             let mut recent = lock(&self.recent);
             recent.push_back((turn_id.to_string(), outcome.clone()));
@@ -313,7 +318,13 @@ impl Bus {
             cancel: CancelToken::new(),
             draft_id: draft_id_for(turn_id),
         };
-        lock(&self.active).insert(session_id.to_string(), active.clone());
+        {
+            let mut turns = lock(&self.active);
+            if self.forget_abandoned(turn_id) {
+                active.cancel.cancel();
+            }
+            turns.insert(session_id.to_string(), active.clone());
+        }
         self.publish(BusEvent {
             turn_id: turn_id.to_string(),
             session_id: session_id.to_string(),
@@ -402,6 +413,31 @@ impl Bus {
             }
             _ => false,
         }
+    }
+
+    /// Annule un tour que plus personne n'attend, même s'il n'est pas encore actif : entre sa
+    /// réclamation et son inscription, `cancel_turn` ne le voit pas et la file non plus.
+    /// Vrai s'il tournait déjà.
+    pub fn abandon_turn(&self, session_id: &str, turn_id: &str) -> bool {
+        let turns = lock(&self.active);
+        if let Some(a) = turns.get(session_id).filter(|a| a.turn_id == turn_id) {
+            a.cancel.cancel();
+            return true;
+        }
+        let mut abandoned = lock(&self.abandoned);
+        abandoned.push_back(turn_id.to_string());
+        while abandoned.len() > RECENT_OUTCOMES {
+            abandoned.pop_front();
+        }
+        false
+    }
+
+    /// Retire un tour des abandonnés. Vrai s'il y était.
+    fn forget_abandoned(&self, turn_id: &str) -> bool {
+        let mut abandoned = lock(&self.abandoned);
+        let before = abandoned.len();
+        abandoned.retain(|id| id != turn_id);
+        abandoned.len() != before
     }
 
     /// Retrouve la session d'un brouillon arrêté par le bouton « stop » de Telegram.

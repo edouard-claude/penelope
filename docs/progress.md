@@ -14,7 +14,7 @@ La charte et les spécifications sont dans `design/v1/`.
 
 ### 1.0.159
 
-Cinq corrections de sécurité, livrées ensemble.
+Cinq corrections de sécurité, livrées ensemble, et une annulation qui se perdait.
 
 **Publication.** Chaque job vérifie le commit du tag et joint sa référence aux
 sommes signées. Les actions GitHub sont épinglées par commit, et seuls les jobs de
@@ -34,6 +34,10 @@ réussie, et une passe en échec est retentée au bout de cinq minutes.
 **Sauvegarde.** Elle s’arrête avant l’envoi et la rotation si la liste des secrets
 est illisible : une archive incomplète ne remplace plus les anciennes. Sur Mac,
 la liste est verrouillée et remplacée d’un seul coup.
+
+**Annulation.** Fermer la CLI juste après l’envoi arrête toujours le tour. Si le
+client partait entre la réclamation du tour et son démarrage, l’annulation se
+perdait et le tour continuait sans lecteur.
 
 ### 1.0.158
 
