@@ -10,9 +10,9 @@ use super::*;
 use penelope_agent::{CallScope, ToolExecutor, VerdictLayer};
 use penelope_hitl::PolicyRule;
 use penelope_kernel::risk::PolicyWindow;
-use penelope_workflow::access::{ANY_TOOL, Access, DELIVERY};
+use penelope_workflow::access::{ANY_TOOL, Access, DEFAULT_TOOLS, DELIVERY};
 
-/// Longueur d'une opération affichée.
+/// Longueur d'une opération sur une carte ; la RPC et la CLI la donnent entière.
 const OPERATION_CHARS: usize = 160;
 
 /// Étape dont le modèle choisit librement les outils.
@@ -33,35 +33,70 @@ pub struct Declared {
 }
 
 impl Declared {
-    fn line(&self) -> String {
+    fn head(&self) -> String {
+        let network = if self.network { " · réseau" } else { "" };
         format!(
-            "- `{}` · {}{}{} · {}",
-            self.step,
-            self.tool,
-            if self.operation.is_empty() {
-                String::new()
-            } else {
-                format!(" `{}`", self.operation.replace('`', "'"))
-            },
-            if self.network { " · réseau" } else { "" },
-            self.state
+            "- `{}` · {}{network} · {}",
+            self.step, self.tool, self.state
         )
+    }
+
+    /// Sur une ligne, l'opération coupée si besoin et disant de combien.
+    fn line(&self) -> String {
+        if self.operation.is_empty() {
+            return self.head();
+        }
+        let flat = self.operation.replace('\n', " ⏎ ").replace('`', "'");
+        let hidden = flat.chars().count().saturating_sub(OPERATION_CHARS);
+        let shown: String = flat.chars().take(OPERATION_CHARS).collect();
+        match hidden {
+            0 => format!("{}\n  `{shown}`", self.head()),
+            n => format!(
+                "{}\n  `{shown}` … [{n} caractères non affichés]",
+                self.head()
+            ),
+        }
+    }
+
+    fn cut(&self) -> bool {
+        self.operation.replace('\n', " ⏎ ").chars().count() > OPERATION_CHARS
+    }
+
+    fn whole(&self) -> String {
+        let operation = self.operation.replace("```", "ʼʼʼ");
+        format!("{}\n```\n{operation}\n```", self.head())
     }
 }
 
-/// L'inventaire en texte, `max` lignes d'accès nommés au plus. Les étapes sans outil nommé
-/// tiennent en une ligne ; vide quand le workflow n'a qu'elles, donc rien à annoncer.
-pub fn inventory_text(items: &[Declared], max: usize) -> String {
+/// L'inventaire pour une carte : un texte borné, et l'inventaire entier dès que ce texte en
+/// cache une partie. Le propriétaire ne valide jamais une opération qu'il ne peut pas lire.
+#[derive(Debug, Default, PartialEq)]
+pub struct Summary {
+    pub text: String,
+    pub whole: Option<String>,
+}
+
+/// Résume l'inventaire en `max` caractères environ. Les étapes sans outil nommé tiennent en
+/// une ligne ; vide quand le workflow n'a qu'elles, donc rien à annoncer.
+pub fn inventory_summary(items: &[Declared], max: usize) -> Summary {
     let (open, named): (Vec<_>, Vec<_>) = items.iter().partition(|d| d.tool == OPEN);
     if named.is_empty() {
-        return String::new();
+        return Summary::default();
     }
-    let mut lines: Vec<String> = named.iter().take(max).map(|d| d.line()).collect();
-    if named.len() > max {
-        lines.push(format!(
-            "- … et {} autre(s) : `penelope wf show`",
-            named.len() - max
-        ));
+    let mut lines: Vec<String> = Vec::new();
+    let mut size = 0;
+    for d in &named {
+        let line = d.line();
+        size += line.chars().count();
+        if size > max && !lines.is_empty() {
+            break;
+        }
+        lines.push(line);
+    }
+    let left = named.len() - lines.len();
+    let hidden = left > 0 || named.iter().any(|d| d.cut());
+    if left > 0 {
+        lines.push(format!("- … et {left} autre(s) accès non affiché(s)"));
     }
     if !open.is_empty() {
         lines.push(format!(
@@ -69,7 +104,13 @@ pub fn inventory_text(items: &[Declared], max: usize) -> String {
             open.len()
         ));
     }
-    lines.join("\n")
+    Summary {
+        text: lines.join("\n"),
+        whole: hidden.then(|| {
+            let all: Vec<String> = items.iter().map(Declared::whole).collect();
+            all.join("\n\n")
+        }),
+    }
 }
 
 /// Un run qui vient de partir, avec l'inventaire de ses accès (`access`).
@@ -104,7 +145,7 @@ pub async fn inventory(d: &Context, wf: &Workflow) -> anyhow::Result<Vec<Declare
     while let Some((prefix, autonomous, mut access)) = todo.pop_front() {
         access.step = format!("{prefix}{}", access.step);
         let Some(id) = &access.workflow else {
-            out.push(declared(d, &access, &rules, autonomous).await?);
+            out.extend(declared(d, &access, &rules, autonomous).await?);
             continue;
         };
         let child = s.workflows.get(id);
@@ -136,90 +177,95 @@ async fn declared(
     a: &Access,
     rules: &[PolicyRule],
     autonomous: bool,
-) -> anyhow::Result<Declared> {
-    let about: Vec<&PolicyRule> = rules
-        .iter()
-        .filter(|r| {
-            r.tool.as_deref().is_none_or(|t| t == a.tool)
-                && (r.server.is_none() || r.server == penelope_agent::server_of(&a.tool))
-        })
-        .collect();
-    let state = match a.tool.as_str() {
-        ANY_TOOL => "outils choisis pendant le run, règles à chaque appel".to_string(),
-        DELIVERY => "contrôles propres à la livraison".to_string(),
-        _ => state(d, a, &about, autonomous).await?,
-    };
-    Ok(Declared {
+) -> anyhow::Result<Vec<Declared>> {
+    let row = |tool: &str, state: &str| Declared {
         step: a.step.clone(),
-        tool: match a.tool.as_str() {
-            ANY_TOOL => OPEN.into(),
-            DELIVERY => "livraison".into(),
-            t => t.to_string(),
-        },
+        tool: tool.to_string(),
         operation: operation(&a.args),
-        network: a.network(),
-        state,
-        rules: match a.tool.as_str() {
-            ANY_TOOL | DELIVERY => Vec::new(),
-            _ => about.iter().map(|r| describe(r)).collect(),
-        },
-    })
-}
-
-fn describe(r: &PolicyRule) -> String {
-    let on = r
-        .arg_match
-        .as_ref()
-        .map(|p| format!(", {}", penelope_hitl::policy::describe_pattern(p)))
-        .unwrap_or_default();
-    penelope_observe::redact(&format!("{} : {}{on}", r.id, r.decision.as_str()))
-}
-
-/// Les arguments en une ligne courte, secrets masqués.
-fn operation(args: &Value) -> String {
-    let args = penelope_observe::redact_json(args);
-    let text = match (&args, args["command"].as_str()) {
-        (_, Some(command)) => match args["cwd"].as_str() {
-            Some(cwd) => format!("{command} (dans {cwd})"),
-            None => command.to_string(),
-        },
-        (Value::Object(o), _) if !o.is_empty() => args.to_string(),
-        _ => String::new(),
+        network: a.tool == DELIVERY,
+        state: state.to_string(),
+        rules: Vec::new(),
     };
-    let text = penelope_observe::redact(&text.split_whitespace().collect::<Vec<_>>().join(" "));
-    match text.chars().count() > OPERATION_CHARS {
-        true => format!(
-            "{}…",
-            text.chars().take(OPERATION_CHARS).collect::<String>()
-        ),
-        false => text,
+    match a.tool.as_str() {
+        ANY_TOOL => Ok(vec![row(
+            OPEN,
+            "outils choisis pendant le run, règles à chaque appel",
+        )]),
+        DELIVERY => Ok(vec![row("livraison", "contrôles propres à la livraison")]),
+        // Les outils du type de sous-agent, groupés par état : une ligne par outil noierait
+        // les accès écrits.
+        DEFAULT_TOOLS => {
+            let kind = a.args["agent"].as_str().unwrap_or_default();
+            let mut out: Vec<Declared> = Vec::new();
+            for tool in step_agent::default_tools(&d.services, kind) {
+                let offered = Access {
+                    tool,
+                    args: json!({}),
+                    ..a.clone()
+                };
+                let one = call(d, &offered, rules, autonomous).await?;
+                match out.iter_mut().find(|g| g.state == one.state) {
+                    Some(group) => {
+                        group.operation.push_str(&format!(", {}", one.tool));
+                        group.rules.extend(one.rules);
+                    }
+                    None => out.push(Declared {
+                        tool: "outils du sous-agent".into(),
+                        operation: one.tool,
+                        ..one
+                    }),
+                }
+            }
+            for group in &mut out {
+                group.rules.sort();
+                group.rules.dedup();
+            }
+            Ok(out)
+        }
+        _ => Ok(vec![call(d, a, rules, autonomous).await?]),
     }
 }
 
-async fn state(
+/// Un appel nommé, lu comme le lira la politique : l'outil et les arguments que vise un
+/// `tool_call`, pas l'enveloppe.
+async fn call(
     d: &Context,
     a: &Access,
-    about: &[&PolicyRule],
+    rules: &[PolicyRule],
     autonomous: bool,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<Declared> {
     let workspaces = penelope_executor::executor::default_workspaces(&d.services);
     // Aucune session ni aucun run : seules les règles permanentes répondent.
     let exec = release::executor(d, "", None, workspaces);
     let info = exec.describe_call(&a.tool, &a.args).await;
+    let args = penelope_agent::effective_arguments(&a.tool, &a.args);
+    let tool = info.effective_name.clone();
+    let server = penelope_agent::server_of(&tool);
+    let about: Vec<&PolicyRule> = rules
+        .iter()
+        .filter(|r| {
+            r.tool.as_deref().is_none_or(|t| t == tool)
+                && (r.server.is_none() || r.server == server)
+        })
+        .collect();
     let scope = CallScope {
         session: "",
         run: None,
     };
-    let v = scope.preview(&d.agent, &exec, &info, &a.args).await?;
+    let v = scope.preview(&d.agent, &exec, &info, &args).await?;
+    let declared_network = penelope_agent::wants_network(&tool, &args);
+    let open_network = tool == "shell_exec" && d.services.config.config().sandbox.shell_network;
     // Le mode « tout sauf le destructif » ne vaut pas dans un run autonome.
     let session_only = v.layer == VerdictLayer::SessionMode && autonomous;
     let planned = a.planned
         && v.decision == PolicyDecision::Ask
         && v.layer == VerdictLayer::Default
-        && !(d.services.config.config().sandbox.shell_network && !a.network());
+        && (declared_network || !open_network);
+    // L'outil visé, ou ce qui en décide, n'est connu qu'à l'appel.
     let by_args = about.iter().any(|r| r.arg_match.is_some())
-        || matches!(a.tool.as_str(), "shell_exec" | "config_set");
-    let text = match (&v.layer, v.decision) {
+        || matches!(tool.as_str(), "shell_exec" | "config_set" | "tool_call")
+        || tool.contains("{{");
+    let state = match (&v.layer, v.decision) {
         _ if planned => "couvert par la validation du workflow".to_string(),
         (VerdictLayer::Rule { id }, PolicyDecision::Auto) if !a.dynamic => {
             format!("autorisé par la règle {id}")
@@ -233,5 +279,35 @@ async fn state(
         (_, PolicyDecision::AskTwice) => "demandera deux fois".into(),
         _ => "demandera ton accord".into(),
     };
-    Ok(text)
+    Ok(Declared {
+        step: a.step.clone(),
+        tool: penelope_observe::redact(&tool),
+        operation: operation(&args),
+        network: declared_network || open_network,
+        state,
+        rules: about.iter().map(|r| describe(r)).collect(),
+    })
+}
+
+fn describe(r: &PolicyRule) -> String {
+    let on = r
+        .arg_match
+        .as_ref()
+        .map(|p| format!(", {}", penelope_hitl::policy::describe_pattern(p)))
+        .unwrap_or_default();
+    penelope_observe::redact(&format!("{} : {}{on}", r.id, r.decision.as_str()))
+}
+
+/// L'opération entière, retours à la ligne compris, secrets masqués.
+fn operation(args: &Value) -> String {
+    let args = penelope_observe::redact_json(args);
+    let text = match (&args, args["command"].as_str()) {
+        (_, Some(command)) => match args["cwd"].as_str() {
+            Some(cwd) => format!("{command} (dans {cwd})"),
+            None => command.to_string(),
+        },
+        (Value::Object(o), _) if !o.is_empty() => args.to_string(),
+        _ => String::new(),
+    };
+    penelope_observe::redact(&text)
 }

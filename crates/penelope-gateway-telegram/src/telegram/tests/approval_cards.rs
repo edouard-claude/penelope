@@ -163,7 +163,7 @@ async fn a_launch_card_lists_the_declared_access() {
         "id": "a", "type": "shell", "network": true,
         "command": "make TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
     }));
-    let text = g.access_text(Some(&shell)).await;
+    let text = g.access_text(OWNER, None, Some(&shell)).await.unwrap();
     assert!(
         text.contains("Accès prévus") && text.contains("make"),
         "{text}"
@@ -173,8 +173,21 @@ async fn a_launch_card_lists_the_declared_access() {
         "{text}"
     );
     assert!(!text.contains("ghp_"), "{text}");
+    assert!(t.calls_to(tg::SEND_DOCUMENT).await.is_empty());
+
+    // Une commande coupée le dit, et part entière en pièce jointe avant la carte.
+    let long = one_step(json!({
+        "id": "a", "type": "shell",
+        "command": format!("{}rm -rf cible", "echo rien; ".repeat(60))
+    }));
+    let text = g.access_text(OWNER, None, Some(&long)).await.unwrap();
+    assert!(!text.contains("rm -rf cible"), "{text}");
+    assert!(text.contains("caractères non affichés"), "{text}");
+    assert!(text.contains("pièce jointe"), "{text}");
+    assert_eq!(t.calls_to(tg::SEND_DOCUMENT).await.len(), 1);
+
     let agent = one_step(json!({"id": "a", "type": "agent", "prompt": "va"}));
-    assert_eq!(g.access_text(Some(&agent)).await, "");
+    assert_eq!(g.access_text(OWNER, None, Some(&agent)).await.unwrap(), "");
 
     let a = approval(
         &g,

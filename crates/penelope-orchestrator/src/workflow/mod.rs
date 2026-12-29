@@ -236,7 +236,7 @@ pub(crate) mod vigilance;
 mod watch;
 pub mod worktree;
 
-pub use access::{Declared, inventory, inventory_text, started};
+pub use access::{Declared, inventory, inventory_summary, started};
 pub use budget::{budget_view, effective_budget, raise_budget, runs_listing};
 use budget::{limit_reason, limits_now};
 pub use context::Context;

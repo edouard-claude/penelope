@@ -126,7 +126,9 @@ Telegram du workflow, la carte de lancement et la carte du plan listent les comm
 appels d’outils, le réseau et les sous-workflows déclarés, avec ce que la politique en dit
 aujourd’hui : automatique, autorisé par telle règle, couvert par la validation du workflow,
 à demander, refusé, ou selon les arguments. La liste est indicative : elle n’accorde rien,
-ne rend pas les gabarits, masque les secrets, et chaque appel est réévalué. Une étape dont
+ne rend pas les gabarits, masque les secrets, et chaque appel est réévalué. Un `tool_call`
+y figure sous l’outil qu’il vise. La RPC et la CLI donnent chaque opération entière ; une
+carte Telegram qui en coupe une le dit et joint la liste complète. Une étape dont
 le modèle choisit les outils ne peut rien annoncer de plus précis ; un plan qui n’a que de
 telles étapes n’affiche pas de liste.
 

@@ -358,6 +358,16 @@ fn sub_agent_system(kind: &str) -> String {
     )
 }
 
+/// Les outils d'un sous-agent de ce type quand l'étape n'en nomme aucun.
+pub(super) fn default_tools(s: &Services, kind: &str) -> Vec<String> {
+    let declared = (!BUILTIN_KINDS.contains(&kind))
+        .then(|| penelope_app::helpers::declared_agent(s, kind))
+        .flatten()
+        .map(|a| a.tools)
+        .unwrap_or_default();
+    sub_agent_tools(kind, &declared).1
+}
+
 /// Outils d'un sous-agent : la liste de l'étape, sinon les outils natifs en lecture. Une
 /// liste qui nomme `tool_search`, `tool_describe` ou `tool_call` ouvre les serveurs MCP.
 fn sub_agent_tools(kind: &str, step_tools: &[String]) -> (Vec<penelope_llm::ToolDef>, Vec<String>) {

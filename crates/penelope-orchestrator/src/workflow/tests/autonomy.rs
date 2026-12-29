@@ -4,6 +4,7 @@
 use super::authorization::{decide, only_card, outcomes, rule};
 use super::delivery::restarted;
 use super::*;
+use crate::workflow::step_agent::default_tools;
 use penelope_hitl::{ApprovalRequest, ApprovalState, Decision};
 use penelope_kernel::risk::RiskClass;
 
@@ -274,8 +275,10 @@ async fn the_inventory_shows_every_access_and_grants_none() {
     let id = rule(s, "fs_write", PolicyDecision::Auto).await;
     let after = inventory(&e.d, &wf).await.unwrap();
     assert_eq!(state(&after, write), format!("autorisé par la règle {id}"));
-    let text = inventory_text(&after, 2);
-    assert!(text.contains("make") && text.contains("autre(s)"), "{text}");
+    let short = inventory_summary(&after, 60);
+    assert!(short.text.contains("make") && short.text.contains("autre(s)"));
+    assert!(short.whole.unwrap().contains("make test"));
+    assert_eq!(inventory_summary(&after, 5_000).whole, None);
 
     // Rien n'a été compté ni accordé.
     let rules = s.policies.active_rules().await.unwrap();
@@ -289,4 +292,79 @@ async fn the_inventory_shows_every_access_and_grants_none() {
     assert_eq!(v["access"][0]["state"], "demandera ton accord", "{v}");
     assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
     assert!(!written(&run));
+}
+
+async fn one_step(e: &Env, step: Value) -> Vec<Declared> {
+    // Sans passer par le registre, qui refuse `tool_call` comme outil d'une étape.
+    let wf = Workflow::from_json(&wf("un", "etape", json!([step])).to_string()).unwrap();
+    inventory(&e.d, &wf).await.unwrap()
+}
+
+/// Un `tool_call` est montré comme il sera jugé : l'outil et les arguments visés, le
+/// réseau demandé et les règles de cet outil, jamais l'enveloppe.
+#[tokio::test]
+async fn the_inventory_reads_through_a_tool_call() {
+    let e = env().await;
+    let s = &e.d.services;
+    let id = rule(s, "fs_write", PolicyDecision::Deny).await;
+    let through = |name: &str, args: Value| {
+        json!({"id": "etape", "type": "tool", "tool": "tool_call",
+               "args": {"name": name, "args_json": args.to_string()},
+               "transitions": outcomes()})
+    };
+    let seen = one_step(
+        &e,
+        through("fs_write", json!({"path": "p", "content": "c"})),
+    )
+    .await;
+    assert_eq!(seen[0].tool, "fs_write");
+    assert_eq!(seen[0].state, "refusé");
+    assert!(seen[0].rules[0].starts_with(&id), "{seen:?}");
+    let shown: Value = serde_json::from_str(&seen[0].operation).unwrap();
+    assert_eq!(shown, json!({"path": "p", "content": "c"}));
+
+    let shell = json!({"command": "curl exemple.test", "network": true});
+    let seen = one_step(&e, through("shell_exec", shell)).await;
+    assert_eq!(seen[0].tool, "shell_exec");
+    assert!(seen[0].network, "{seen:?}");
+    assert_eq!(seen[0].operation, "curl exemple.test");
+    assert_eq!(seen[0].state, "demandera ton accord");
+}
+
+/// L'opération que couvre la validation du plan est donnée entière, lignes comprises ;
+/// seule la carte la coupe, en le disant et en joignant le tout.
+#[tokio::test]
+async fn a_long_command_is_never_silently_cut() {
+    let e = env().await;
+    let command = format!("{}\nrm -rf cible", "echo rien\n".repeat(60));
+    let step = json!({"id": "etape", "type": "shell", "command": command,
+                      "transitions": outcomes()});
+    let seen = one_step(&e, step).await;
+    assert_eq!(seen[0].operation, command);
+    let card = inventory_summary(&seen, 1_500);
+    assert!(!card.text.contains("rm -rf"), "{}", card.text);
+    assert!(card.text.contains("⏎"), "{}", card.text);
+    assert!(
+        card.text.contains("caractères non affichés"),
+        "{}",
+        card.text
+    );
+    assert!(card.whole.unwrap().contains(&command));
+}
+
+/// Le vérificateur d'un `verify` et un sous-agent sans liste montrent leurs outils réels.
+#[tokio::test]
+async fn the_inventory_shows_the_tools_of_a_verifier() {
+    let e = env().await;
+    let step = json!({"id": "etape", "type": "verify", "verifier": "verifier",
+                      "transitions": outcomes()});
+    let seen = one_step(&e, step).await;
+    let tools: Vec<&str> = seen.iter().flat_map(|d| d.operation.split(", ")).collect();
+    assert_eq!(tools.len(), default_tools(&e.d.services, "verifier").len());
+    assert!(tools.contains(&"fs_read") && !tools.contains(&"shell_exec"));
+    let step = json!({"id": "etape", "type": "sub_agent", "subAgentType": "test",
+                      "prompt": "teste", "transitions": outcomes()});
+    let seen = one_step(&e, step).await;
+    let shell = seen.iter().find(|d| d.operation.contains("shell_exec"));
+    assert_eq!(shell.unwrap().state, "selon les arguments", "{seen:?}");
 }

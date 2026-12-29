@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 /// Tous les outils ouverts à l'étape : aucun n'est nommé d'avance.
 pub const ANY_TOOL: &str = "*";
+/// Un sous-agent sans liste d'outils : ceux de son type (`args.agent`), en lecture à défaut.
+pub const DEFAULT_TOOLS: &str = "outils par défaut";
 /// Une livraison Git, qui a ses propres contrôles.
 pub const DELIVERY: &str = "delivery";
 
@@ -19,6 +21,7 @@ pub struct Access {
     /// L'étape, avec celle qui la contient (`tests/unitaires`).
     pub step: String,
     /// L'outil appelé, [`ANY_TOOL`] ou [`DELIVERY`] ; vide pour un sous-workflow.
+    /// `tool_call` y reste tel quel : c'est l'exécuteur qui sait ce qu'il vise.
     pub tool: String,
     /// Arguments écrits dans le workflow, gabarits compris.
     pub args: Value,
@@ -50,8 +53,20 @@ impl Access {
         }
     }
 
-    pub fn network(&self) -> bool {
-        self.args["network"] == json!(true) || self.tool == DELIVERY
+    /// Les outils d'un sous-agent de type `kind` : les siens, ou ceux de son type.
+    fn sub_agent(step: &str, kind: &str, tools: &[String]) -> Vec<Access> {
+        if tools.is_empty() {
+            return vec![Access {
+                dynamic: true,
+                ..Access::call(step, DEFAULT_TOOLS, json!({"agent": kind}))
+            }];
+        }
+        tools
+            .iter()
+            // Un sous-agent n'en lance pas d'autre (#367).
+            .filter(|t| t.as_str() != "sub_agent_spawn")
+            .map(|t| Access::offered(step, t))
+            .collect()
     }
 }
 
@@ -94,7 +109,10 @@ fn collect(step: &Step, parent: &str, os: &str, out: &mut Vec<Access>) {
             }
         }
         Ok(StepKind::Tool) => out.push(Access::call(&id, &step.tool, step.args.clone())),
-        Ok(StepKind::Agent | StepKind::SubAgent) => {
+        Ok(StepKind::SubAgent) => {
+            out.extend(Access::sub_agent(&id, &step.sub_agent_type, &step.tools));
+        }
+        Ok(StepKind::Agent) => {
             if step.tools.is_empty() {
                 out.push(Access::offered(&id, ANY_TOOL));
             }
@@ -127,6 +145,10 @@ fn collect(step: &Step, parent: &str, os: &str, out: &mut Vec<Access>) {
                         }
                     }
                 }
+            }
+            // Le vérificateur est un sous-agent, avec les outils de l'étape.
+            if !step.verifier.is_empty() {
+                out.extend(Access::sub_agent(&id, &step.verifier, &step.tools));
             }
         }
         Ok(StepKind::Mission) => {
@@ -161,7 +183,7 @@ mod tests {
     use super::*;
 
     /// Rien de ce qu'une étape contient n'échappe à la liste : enfants d'un `parallel`,
-    /// contrôles d'un `verify`, source d'une liste, sous-workflow, commande de mission.
+    /// contrôles et vérificateur d'un `verify`, sous-agent sans liste d'outils, source d'une liste, sous-workflow, commande de mission.
     #[test]
     fn every_nested_access_is_listed() {
         let wf = Workflow::from_json(
@@ -180,7 +202,11 @@ mod tests {
                      "items": {"tool": "mcp__suivi__lister", "args": {}}},
                     {"id": "d", "type": "mission", "prompt": "va", "command": "make check"},
                     {"id": "e", "type": "shell", "command": "echo {{params.x}}", "quote": false},
-                    {"id": "f", "type": "agent", "tools": ["fs_read"]}
+                    {"id": "f", "type": "agent", "tools": ["fs_read"]},
+                    {"id": "g", "type": "verify", "verifier": "verifier"},
+                    {"id": "h", "type": "verify", "verifier": "verifier",
+                     "tools": ["shell_exec", "sub_agent_spawn"]},
+                    {"id": "i", "type": "sub_agent", "subAgentType": "test"}
                 ]
             })
             .to_string(),
@@ -209,8 +235,12 @@ mod tests {
                 row("d", ANY_TOOL, true, false),
                 row("e", "shell_exec", true, false),
                 row("f", "fs_read", true, false),
+                row("g", DEFAULT_TOOLS, true, false),
+                row("h", "shell_exec", true, false),
+                row("i", DEFAULT_TOOLS, true, false),
             ]
         );
-        assert!(wf.access("macos")[0].network());
+        assert_eq!(wf.access("macos")[0].args["network"], true);
+        assert_eq!(wf.access("macos").last().unwrap().args["agent"], "test");
     }
 }
