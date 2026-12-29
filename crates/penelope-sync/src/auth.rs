@@ -291,6 +291,54 @@ mod tests {
         assert!(!fresh(now() + 60));
     }
     #[test]
+    fn replay_keeps_a_mac_timeout_and_does_not_queue_the_draft_again() {
+        use penelope_companion::chat_status::ChatTimeout;
+        let mac = identity();
+        for reason in [
+            ChatTimeout::FirstProgress,
+            ChatTimeout::Idle,
+            ChatTimeout::Limit,
+        ] {
+            let mut s = State::default();
+            let id = String::from("a");
+            s.apply(
+                1,
+                Event::Ask {
+                    id: id.clone(),
+                    session: "fil".into(),
+                    text: "brouillon".into(),
+                    model: None,
+                },
+            )
+            .unwrap();
+            let start = Event::Start {
+                id: id.clone(),
+                host: Host::Mac,
+            };
+            s.apply(2, start.clone()).unwrap();
+            let event = Event::End {
+                id: id.clone(),
+                fence: 2,
+                answer: None,
+                metrics: None,
+                timeout: Some(reason),
+            };
+            let unsigned = serde_json::to_vec(&Frame::Vps {
+                event: event.clone(),
+            })
+            .unwrap();
+            assert!(mac.read(&unsigned, "epoch", 3, &s).is_err());
+            let frame = mac.encode(&event, None, "epoch", 3).unwrap();
+            let restored = mac.read(&frame, "epoch", 3, &s).unwrap();
+            s.apply(3, restored.event).unwrap();
+            assert_eq!(s.timeouts[&id], reason);
+            assert!(matches!(&s.requests[&id], Event::Ask { text, .. } if text == "brouillon"));
+            assert!(s.pending.is_empty() && s.history.is_empty() && s.active.is_none());
+            assert!(s.apply(4, start).is_err());
+        }
+    }
+
+    #[test]
     fn mac_authenticates_the_sequence_and_origin() {
         let mac = identity();
         let event = Event::Start {

@@ -28,7 +28,11 @@ mlx_lm.server --model mlx-community/Qwen3.5-9B-4bit --port 8080 --max-tokens 409
 
 Renseigner le chemin du binaire précompilé. `PENELOPE_MLX_PORT` vaut 8080 par
 défaut. `PENELOPE_MLX_REVISION` est facultative et doit désigner la révision
-exacte du modèle lorsqu'elle est connue.
+exacte du modèle lorsqu'elle est connue. Comparer le nom du modèle à la réponse
+de `curl -fsS http://127.0.0.1:8080/v1/models` sur le port choisi. Certains
+serveurs MLX exigent l'identifiant exact du snapshot local après `local:`.
+Un identifiant court peut alors produire `request_error` sans premier jeton.
+Le relevé contient cet identifiant. Masquer le chemin personnel avant partage.
 
 ```bash
 export PENELOPE_LIVE_LOCAL_MODEL=local:mlx-community/Qwen3.5-9B-4bit
