@@ -80,7 +80,7 @@ impl NativeToolExecutor {
             Err(e) => e.to_string(),
         };
         // Un outil externe par nature est déjà noté.
-        if penelope_vault::turn_trust::is_external(tool, wants_network(tool, args), "")
+        if self.is_external(tool, args, "")
             || !penelope_vault::turn_trust::framed(&text)
             || self.observe_source(tool, args, &text).await.is_ok()
         {

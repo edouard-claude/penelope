@@ -522,26 +522,75 @@ async fn a_job_exposes_its_launcher_and_whoever_reads_its_result() {
     }
 }
 
-/// La sortie d'un run relue par son artefact garde les sources du run (#542).
+/// Un artefact garde l'exposition de sa session ou de son run ; sans origine connue, il est
+/// externe. Relu dans sa session propre, il n'expose personne (#542).
 #[tokio::test]
-async fn an_artifact_of_an_exposed_run_exposes_its_reader() {
+async fn an_artifact_carries_the_exposure_of_where_it_was_born() {
     let (_dir, x) = executor().await;
     let s = &x.services;
-    let put = |run: &'static str| {
-        s.context
-            .history
-            .put_artifact(None, Some(run), "text", None, PLANTED)
-    };
-    let (own, foreign) = (put("r1").await.unwrap(), put("r2").await.unwrap());
+    let mut others = Vec::new();
+    for _ in 0..2 {
+        let kind = penelope_kernel::session::SessionKind::Chat;
+        others.push(s.sessions.create(kind, None).await.unwrap().id.to_string());
+    }
+    let page = ChatMessage::tool_result("c1", "http_fetch", "page");
+    s.context
+        .history
+        .append(&others[1], &page, 12, 0, false, None)
+        .await
+        .unwrap();
     penelope_vault::turn_trust::mark_run(s, "r2", "http_fetch")
         .await
         .unwrap();
-    for (id, exposed) in [(own.id, false), (foreign.id, true)] {
+    for (session, run, exposed) in [
+        (Some("s1"), None, false),
+        (Some(others[0].as_str()), None, false),
+        (Some(others[1].as_str()), None, true),
+        (Some("disparue"), None, true),
+        (None, None, true),
+        (None, Some("r1"), false),
+        (None, Some("r2"), true),
+    ] {
+        let born = s
+            .context
+            .history
+            .put_artifact(session, run, "text", None, PLANTED)
+            .await
+            .unwrap();
         let read = x
-            .execute("artifact_read", &json!({"id": id}))
+            .execute("artifact_read", &json!({"id": born.id}))
             .await
             .unwrap();
         assert!(read.text.contains(PLANTED));
-        assert_eq!(penelope_vault::turn_trust::framed(&read.text), exposed);
+        let framed = penelope_vault::turn_trust::framed(&read.text);
+        assert_eq!(framed, exposed, "{session:?} {run:?}");
     }
+}
+
+/// Le réseau ouvert par `sandbox.shell_network` marque le run qui appelle `shell_exec`,
+/// jamais une conversation : ce serait exposer toute l'instance (#542, ADR 0027).
+#[tokio::test]
+async fn the_global_network_setting_exposes_a_run_but_not_a_chat() {
+    use penelope_vault::turn_trust::run_sources;
+    let (_dir, mut x) = executor().await;
+    let command = json!({"command": "echo bonjour"});
+    x.env.run_id = Some("r1".into());
+    x.execute("shell_exec", &command).await.unwrap();
+    assert!(run_sources(&x.services, "r1").await.unwrap().is_empty());
+    x.services
+        .config
+        .mutate("test", |cfg| {
+            cfg.sandbox.shell_network = true;
+            Ok(vec!["sandbox.shell_network".into()])
+        })
+        .unwrap();
+    x.env.run_id = None;
+    x.execute("shell_exec", &command).await.unwrap();
+    assert!(x.external_sources().is_empty());
+    x.env.run_id = Some("r1".into());
+    x.execute("shell_exec", &command).await.unwrap();
+    assert_eq!(
+        run_sources(&x.services, "r1").await.unwrap(),
+        ["shell_exec"]
+    );
 }

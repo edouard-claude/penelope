@@ -71,8 +71,9 @@ sous-agent exposé est encadré, ce qui expose le parent qui le lit.
 Dans un run, l'exposition est notée en base (`wf.external.<run>`) avant la sortie de
 l'étape. Elle vaut pour les étapes suivantes, pour les sous-workflows et pour le run
 parent. Une étape `shell` marque le run dès que le réseau lui est ouvert, par `network:
-true` ou par le réglage global `sandbox.shell_network`. Une étape `wait` sur une tâche MCP
-le marque aussi. Les sorties d'étapes ne sont pas modifiées. Les consignes que le moteur
+true` ou par le réglage global `sandbox.shell_network` ; `shell_exec` appelé dans un run,
+sous-agent compris, suit la même règle. Une étape `wait` sur une tâche MCP ou sur un
+événement le marque aussi. Les sorties d'étapes ne sont pas modifiées. Les consignes que le moteur
 écrit dans la session du run ne sont jamais prises pour la parole du propriétaire.
 
 L'exposition passe aussi entre un run et les conversations :
@@ -82,11 +83,14 @@ L'exposition passe aussi entre un run et les conversations :
   échouent, il n'existe pas ;
 - un run lancé par un webhook, un sondage ou un abonnement MCP, ou un événement interne
   naît marqué du nom de ce déclencheur ;
-- `workflow_start`, `workflow_status`, `workflow_control`, le refus qui cite l'état d'un
-  run et `artifact_read` sur l'artefact d'un run encadrent leur texte si le run est
+- `workflow_start`, `workflow_status`, `workflow_control` et le refus qui cite l'état d'un
+  run encadrent leur texte si le run est
   exposé. La marque est aussi dans la valeur structurée, celle que le ledger rejoue ;
 - une étape `mission` transmet les sources du run à la conversation de la mission, et
   celles de la mission au run.
+
+`artifact_read` encadre un artefact né dans une session ou un run exposé, quelle que soit
+la conversation qui le relit. Une origine inconnue ou illisible est tenue pour externe.
 
 Un job d'arrière-plan partage les sources de l'exécuteur qui l'a lancé. Son résultat, lu
 par `job_status`, `job_wait` ou `job_list` depuis n'importe quelle conversation, est
@@ -99,12 +103,13 @@ devient incertain dans le ledger, à trancher par le propriétaire. La marque es
 
 Limites connues :
 
-- `shell_exec` n'est externe que si l'appel demande `network: true`. L'ouverture globale
+- en conversation, `shell_exec` n'est externe que si l'appel demande `network: true`. L'ouverture globale
   `sandbox.shell_network` ne compte pas : elle exposerait toutes les conversations de
   l'instance et bloquerait les écritures demandées par le propriétaire ;
 - `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
   session qu'ils relisent ;
-- une étape `wait` sur un événement interne ne marque pas le run ;
+- une pièce jointe rangée en artefact n'est pas tenue pour externe quand sa conversation la
+  relit ;
 - une planification créée par une conversation exposée n'en garde pas les sources.
 
 ## Consolidation

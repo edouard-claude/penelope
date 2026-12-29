@@ -151,27 +151,65 @@ pub async fn shown_run_sources(s: &Services, run: &str) -> Vec<String> {
     })
 }
 
-/// Sources externes du run dont cet artefact garde une sortie ; vide pour tout autre.
-pub async fn artifact_sources(s: &Services, artifact: &str) -> anyhow::Result<Vec<String>> {
-    let id = artifact.to_string();
-    let runs: Vec<String> = s
+/// Sources externes de ce que garde un artefact : celles de son run et de la session où il
+/// est né. Une origine absente, disparue ou illisible vaut une exposition ; un artefact qui
+/// n'existe pas n'a rien à montrer. `reader` : la session qui le lit, toujours connue.
+pub async fn artifact_sources(s: &Services, artifact: &str, reader: &str) -> Vec<String> {
+    match artifact_origin(s, artifact, reader).await {
+        Ok(sources) => sources.into_iter().collect(),
+        Err(error) => {
+            tracing::warn!(%error, artifact, "garde de provenance : artefact d'origine illisible");
+            vec!["origine illisible".to_string()]
+        }
+    }
+}
+
+async fn artifact_origin(
+    s: &Services,
+    artifact: &str,
+    reader: &str,
+) -> anyhow::Result<BTreeSet<String>> {
+    let (id, reader) = (artifact.to_string(), reader.to_string());
+    // Session d'origine, si elle existe encore, et runs dont elle dépend ; `None` : pas
+    // d'artefact de ce nom.
+    type Born = Option<(Option<String>, Vec<String>)>;
+    let born: Born = s
         .store
         .read(move |c| {
+            let mut st = c.prepare(
+                "SELECT CASE WHEN session_id = ?2 OR session_id IN (SELECT id FROM sessions)
+                        THEN session_id END
+                 FROM artifacts WHERE id = ?1",
+            )?;
+            let mut rows = st.query([&id, &reader])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let session: Option<String> = row.get(0)?;
             let mut st = c.prepare(
                 "SELECT a.run_id FROM artifacts a WHERE a.id = ?1 AND a.run_id IS NOT NULL
                  UNION SELECT r.id FROM artifacts a JOIN sessions x ON x.id = a.session_id
                  JOIN workflow_runs r ON r.session_id IN (x.id, x.parent_id)
                  WHERE a.id = ?1",
             )?;
-            let rows = st.query_map([&id], |r| r.get(0))?;
-            Ok(rows.collect::<Result<Vec<String>, _>>()?)
+            let runs = st.query_map([&id], |r| r.get(0))?;
+            Ok(Some((session, runs.collect::<Result<_, _>>()?)))
         })
         .await?;
     let mut out = BTreeSet::new();
+    let Some((session, runs)) = born else {
+        return Ok(out);
+    };
+    if session.is_none() && runs.is_empty() {
+        out.insert("origine inconnue".to_string());
+    }
+    if let Some(session) = session {
+        out.extend(load(s, &session, false).await.external().iter().cloned());
+    }
     for run in runs {
         out.extend(run_sources(s, &run).await?);
     }
-    Ok(out.into_iter().collect())
+    Ok(out)
 }
 
 /// Sources externes d'un run, de ceux qui l'ont lancé et de leurs autres enfants : leurs

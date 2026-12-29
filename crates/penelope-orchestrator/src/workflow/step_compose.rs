@@ -139,6 +139,9 @@ pub(super) async fn wait_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
         let cursor = state["cursor"].as_i64().unwrap_or(0);
         for e in s.events.range(cursor, 500).await? {
             if e.kind == name {
+                // La charge utile peut citer un contenu tiers, comme les paramètres d'un
+                // déclencheur sur événement (#542).
+                penelope_vault::turn_trust::mark_run(s, &run.id, "event").await?;
                 return Ok(done(
                     StepResult::Fired,
                     json!({"event": e.kind, "payload": e.payload, "waited_ms": elapsed}),
