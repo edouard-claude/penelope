@@ -529,8 +529,9 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE processed <> 2 AND received_at < ?1 AND payload <> '{}'",
                     [c],
                 )?;
-                // Un run suspendu peut rester sans activité plus longtemps que la rétention.
-                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%'
+                // Un run suspendu peut rester sans activité plus longtemps que la rétention. Les
+                // marques de provenance restent avec la ligne du run : sa sortie se relit (#542).
+                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%' AND k NOT GLOB 'wf.external.*'
                     AND EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('done','failed','cancelled')
                     AND r.finished_at<?1 AND instr('.'||kv.k||'.','.'||r.id||'.')>0)
                     AND NOT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('running','paused','blocked')
