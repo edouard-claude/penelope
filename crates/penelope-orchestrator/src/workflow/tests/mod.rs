@@ -69,6 +69,7 @@ mod long_runs;
 mod mission_step;
 mod plan;
 mod prod;
+mod provenance;
 mod review;
 mod runs;
 mod shell_tool;

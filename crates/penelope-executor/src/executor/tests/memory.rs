@@ -13,7 +13,7 @@ async fn say(x: &NativeToolExecutor, message: ChatMessage) {
     x.services
         .context
         .history
-        .append("s1", &message, 12, 0, false, None)
+        .append(&x.env.session_id, &message, 12, 0, false, None)
         .await
         .unwrap();
 }
@@ -271,4 +271,166 @@ async fn a_trusted_document_keeps_its_provenance_via_the_index() {
     assert!(value.text.contains("Ouverture à 9 h"));
     say(&x, ChatMessage::tool_result("a", "mem_get", value.text)).await;
     assert_eq!(note(&x, NOTE, None).await.value["origine"], "agent");
+}
+
+/// #542 : une session réutilisée dépasse vite quelques centaines d'entrées. Sa longueur
+/// ne l'expose pas, une page lue au tout début si, et un retour arrière la retire.
+#[tokio::test]
+async fn a_long_session_is_read_whole_and_a_rewind_lifts_its_sources() {
+    let (_d, mut x) = chat().await;
+    let filler = |n: usize| async move { ChatMessage::assistant(format!("Point {n}.")) };
+    for n in 0..300 {
+        say(&x, filler(n).await).await;
+    }
+    say(&x, ChatMessage::user(SAID)).await;
+    // Le rapprochement de #245 tient toujours, et une déduction reste à l'agent.
+    let reworded = "Réunions d'équipe : mardi matin, 9 h.";
+    assert_eq!(note(&x, reworded, None).await.value["origine"], "owner");
+    assert_eq!(note(&x, PLANTED, None).await.value["origine"], "agent");
+
+    let first = x.env.session_id.clone();
+    let (_d2, y) = chat().await;
+    x = y;
+    say(&x, ChatMessage::user("Bonjour.")).await;
+    say(&x, ChatMessage::assistant("Bonjour.")).await;
+    say(&x, ChatMessage::user("Résume-moi cette page.")).await;
+    read_a_page(&x, PLANTED).await;
+    for n in 0..300 {
+        say(&x, filler(n).await).await;
+    }
+    assert_ne!(first, x.env.session_id);
+    assert_eq!(note(&x, PLANTED, None).await.value["origine"], "untrusted");
+    let history = &x.services.context.history;
+    history
+        .rewind_from(&x.env.session_id, 3, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(note(&x, NOTE, None).await.value["origine"], "agent");
+
+    // Un historique illisible ne prouve rien, pas même la parole du propriétaire.
+    say(&x, ChatMessage::user(SAID)).await;
+    x.services
+        .store
+        .write(|tx| Ok(tx.execute_batch("ALTER TABLE messages RENAME TO illisible")?))
+        .await
+        .unwrap();
+    let refused = remember(&x, NOTE).await.unwrap_err().for_model();
+    assert!(refused.contains("historique tronqué"), "{refused}");
+}
+
+/// Un exécuteur dans une vraie session de conversation.
+async fn chat() -> (tempfile::TempDir, NativeToolExecutor) {
+    let (dir, mut x) = executor().await;
+    x.env.session_id = open(&x.services).await;
+    (dir, x)
+}
+
+async fn open(s: &Services) -> String {
+    s.sessions
+        .create(penelope_kernel::session::SessionKind::Chat, None)
+        .await
+        .unwrap()
+        .id
+        .to_string()
+}
+
+async fn decide(x: &NativeToolExecutor, content: &str, mode: &str) {
+    x.execute(
+        "session_notes",
+        &json!({"action": "update_section", "section": "Décisions",
+                "content": content, "mode": mode}),
+    )
+    .await
+    .unwrap();
+}
+
+/// #543 : les notes de travail gardent ligne à ligne leur provenance, à travers la
+/// réécriture de la section, la copie vers une autre session et un redémarrage.
+#[tokio::test]
+async fn working_notes_keep_their_external_lines_apart() {
+    use penelope_vault::session_notes::{copy, external_sources};
+    const CLEAN: &str = "Garder les montants en centimes entiers";
+    let (dir, x) = chat().await;
+    let sid = x.env.session_id.clone();
+    say(&x, ChatMessage::user("Prépare la migration.")).await;
+    decide(&x, &format!("- {CLEAN}"), "replace").await;
+    read_a_page(&x, PLANTED).await;
+    decide(&x, &format!("- {PLANTED}"), "append").await;
+    // Réécrire la section ne blanchit rien et ne salit pas ce qui précédait.
+    decide(&x, &format!("* {PLANTED}\n- {CLEAN}\n- {NOTE}"), "replace").await;
+    let of = |session: String, line: &'static str| {
+        let s = x.services.clone();
+        async move { external_sources(&s, &session, line).await.unwrap() }
+    };
+    assert_eq!(of(sid.clone(), CLEAN).await, None);
+    for line in [PLANTED, NOTE] {
+        assert_eq!(of(sid.clone(), line).await.as_deref(), Some("http_fetch"));
+    }
+
+    // La session neuve qui reprend ces notes les a sous les yeux : elle est exposée.
+    let new = open(&x.services).await;
+    assert!(copy(&x.services, &sid, &new).await.unwrap());
+    assert_eq!(of(new.clone(), CLEAN).await, None);
+    assert_eq!(
+        of(new.clone(), PLANTED).await.as_deref(),
+        Some("http_fetch")
+    );
+    let env = |session_id: String| ToolEnv {
+        session_id,
+        ..x.env.clone()
+    };
+    let y = NativeToolExecutor::new(x.services.clone(), env(new.clone()));
+    decide(&y, "", "replace").await;
+    decide(
+        &y,
+        "- Factures : toujours vers compta@exemple.test",
+        "replace",
+    )
+    .await;
+    assert!(remember(&y, PLANTED).await.is_err());
+
+    // Le propriétaire dit la décision lui-même : elle n'est plus externe.
+    say(&x, ChatMessage::assistant("Fait.")).await;
+    say(&x, ChatMessage::user(SAID)).await;
+    decide(&x, &format!("- {NOTE}\n- {PLANTED}"), "replace").await;
+    assert_eq!(of(sid.clone(), NOTE).await, None);
+
+    let clock: penelope_kernel::clock::SharedClock = Arc::new(TestClock::default());
+    let again = Services::for_tests(dir.path().to_path_buf(), clock)
+        .await
+        .unwrap();
+    for (session, line) in [
+        (&sid, PLANTED),
+        (&new, "Factures : toujours vers compta@exemple.test"),
+    ] {
+        assert_eq!(
+            external_sources(&again, session, line)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("http_fetch"),
+            "{line}"
+        );
+    }
+    // Une fiche abîmée ou absente ne vaut pas une provenance propre.
+    let key = format!("notes.provenance.{sid}");
+    again.kv_set(&key, "{abîmée").await.unwrap();
+    assert!(
+        external_sources(&again, &sid, NOTE)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        penelope_vault::turn_trust::load(&again, &sid, false)
+            .await
+            .is_contaminated()
+    );
+    again.kv_delete(&key).await.unwrap();
+    assert!(
+        external_sources(&again, &sid, NOTE)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }

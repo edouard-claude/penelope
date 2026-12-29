@@ -42,18 +42,102 @@ pub struct TurnTrust {
     contamination: TurnContamination,
 }
 
-/// La compaction change la fenêtre du modèle, pas les messages de cet historique.
-/// Une queue incomplète ne prouve jamais l'absence de contenu tiers.
-pub async fn load(s: &Services, sid: &str, internal: bool) -> penelope_store::Result<TurnTrust> {
-    const WINDOW: usize = 200;
-    let entries = s.context.history.tail(sid, WINDOW + 1).await?;
-    let whole = entries.len() <= WINDOW;
-    let messages: Vec<_> = entries
-        .into_iter()
-        .skip(usize::from(!whole))
-        .map(|e| e.message)
-        .collect();
-    Ok(read(&messages, internal, whole))
+/// Entrées lues à la fois : la garde parcourt toute la session, jamais d'un bloc.
+const PAGE: usize = 256;
+
+/// Lit tout le transcript de la session. La compaction change la fenêtre du modèle, pas
+/// les messages de cet historique ; un retour arrière en retire les entrées coupées. Une
+/// lecture qui échoue ne prouve ni l'absence de contenu tiers ni la parole du
+/// propriétaire.
+pub async fn load(s: &Services, sid: &str, internal: bool) -> TurnTrust {
+    let mut reader = Reader::new(internal);
+    let mut after = 0;
+    loop {
+        match s.context.history.outline(sid, after, PAGE, FRAMES).await {
+            Ok(page) => {
+                for (seq, message) in &page {
+                    reader.observe(message);
+                    after = *seq;
+                }
+                if page.len() < PAGE {
+                    break;
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, session = sid, "garde de provenance : historique illisible");
+                return unreadable();
+            }
+        }
+    }
+    let mut trust = reader.trust;
+    // Les notes de travail entrent dans chaque prompt : celles qui viennent d'ailleurs
+    // exposent aussi la session qui les a reprises.
+    match crate::session_notes::exposure(s, sid).await {
+        Ok(sources) => trust.expose(&sources),
+        Err(error) => {
+            tracing::warn!(%error, session = sid, "garde de provenance : notes illisibles");
+            return unreadable();
+        }
+    }
+    trust
+}
+
+fn unreadable() -> TurnTrust {
+    let mut trust = TurnTrust::default();
+    trust.expose(&["historique tronqué".to_string()]);
+    trust
+}
+
+/// Vrai si ce résultat apporte un contenu dont l'auteur n'est ni le propriétaire ni
+/// l'agent. `name` est l'outil réel, derrière `tool_call`.
+pub fn is_external(name: &str, network: bool, text: &str) -> bool {
+    network
+        || reads_raw_file(name)
+        || name == "mcp_resource_read"
+        || name.starts_with("mcp__")
+        || NETWORK_TOOLS.contains(name)
+        || framed(text)
+}
+
+/// Encadre ce qu'un sous-agent exposé rend à son parent, sous une forme que la garde du
+/// parent reconnaît.
+pub fn frame_result(text: &str, sources: &[String]) -> String {
+    let source = format!("sous-agent, {}", sources.join(", "));
+    penelope_memory::provenance::frame_untrusted(text, &source)
+}
+
+const RUN_EXTERNAL: &str = "wf.external.";
+
+/// Marque un run qui a lu une source externe. Les sorties d'étapes passent aux suivantes
+/// hors de tout transcript : c'est le run qui porte l'exposition, reprise comprise.
+pub async fn mark_run(s: &Services, run: &str, source: &str) -> anyhow::Result<()> {
+    s.kv_set(&format!("{RUN_EXTERNAL}{run}.{source}"), "1")
+        .await
+}
+
+/// Sources externes d'un run, de ceux qui l'ont lancé et de leurs autres enfants : leurs
+/// sorties peuvent devenir ses paramètres, les siennes leurs résultats.
+pub async fn run_sources(s: &Services, run: &str) -> anyhow::Result<Vec<String>> {
+    let run = run.to_string();
+    Ok(s.store
+        .read(move |c| {
+            // '/' suit '.' : la borne haute du préfixe, pour rester sur la clé primaire.
+            let mut st = c.prepare(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1
+                     UNION SELECT r.parent_run FROM workflow_runs r JOIN up ON r.id = up.id
+                     WHERE r.parent_run IS NOT NULL),
+                 family(id) AS (
+                     SELECT id FROM up
+                     UNION SELECT r.id FROM workflow_runs r JOIN family f ON r.parent_run = f.id)
+                 SELECT DISTINCT substr(k, length(?2 || f.id) + 2)
+                 FROM family f JOIN kv ON k > ?2 || f.id || '.' AND k < ?2 || f.id || '/'
+                 ORDER BY 1",
+            )?;
+            let rows = st.query_map([run.as_str(), RUN_EXTERNAL], |r| r.get(0))?;
+            Ok(rows.collect::<Result<Vec<String>, _>>()?)
+        })
+        .await?)
 }
 
 impl TurnTrust {
@@ -101,6 +185,17 @@ impl TurnTrust {
         }
     }
 
+    /// Ajoute des sources que le transcript de la session ne montre pas.
+    pub fn expose(&mut self, sources: &[String]) {
+        for source in sources {
+            self.contamination.observe_tool_result(source, true);
+        }
+    }
+
+    pub fn external(&self) -> &[String] {
+        self.contamination.sources()
+    }
+
     pub fn is_contaminated(&self) -> bool {
         self.contamination.is_contaminated()
     }
@@ -110,22 +205,39 @@ impl TurnTrust {
     }
 }
 
-fn read(messages: &[ChatMessage], internal: bool, whole: bool) -> TurnTrust {
-    let mut trust = TurnTrust::default();
-    if !whole {
-        trust
-            .contamination
-            .observe_tool_result("historique tronqué", true);
+/// Lecture d'un transcript dans l'ordre, page après page.
+struct Reader {
+    trust: TurnTrust,
+    internal: bool,
+    /// Ce que chaque appel du tour visait : l'outil réel derrière `tool_call`, et le réseau
+    /// demandé par une commande.
+    calls: BTreeMap<String, (String, bool)>,
+}
+
+/// Débuts des messages que Pénélope écrit elle-même sous le rôle `user`.
+const HARNESS: [&str; 5] = [
+    "[déclencheur planifié]",
+    "[relance]",
+    "[Workflow `",
+    "[relance du workflow]",
+    "[reprise du workflow",
+];
+
+impl Reader {
+    fn new(internal: bool) -> Reader {
+        Reader {
+            trust: TurnTrust::default(),
+            internal,
+            calls: BTreeMap::new(),
+        }
     }
-    // Ce que chaque appel du tour visait : l'outil réel derrière `tool_call`, et le réseau
-    // demandé par une commande.
-    let mut calls: BTreeMap<&str, (String, bool)> = BTreeMap::new();
-    for m in messages {
+
+    fn observe(&mut self, m: &ChatMessage) {
         match m.role {
             Role::Assistant => {
                 if m.tool_calls.is_empty() {
-                    trust.owner.clear();
-                    calls.clear();
+                    self.trust.owner.clear();
+                    self.calls.clear();
                 }
                 for c in &m.tool_calls {
                     let name = match c.name.as_str() {
@@ -134,40 +246,30 @@ fn read(messages: &[ChatMessage], internal: bool, whole: bool) -> TurnTrust {
                     };
                     let args = penelope_tools::args::effective_arguments(&c.name, &c.arguments);
                     let network = penelope_tools::args::wants_network(name, &args);
-                    calls.insert(c.id.as_str(), (name.to_string(), network));
+                    self.calls.insert(c.id.clone(), (name.to_string(), network));
                 }
             }
             Role::Tool => {
-                let called = m.tool_call_id.as_deref().and_then(|id| calls.get(id));
+                let called = m.tool_call_id.as_ref().and_then(|id| self.calls.get(id));
                 let name = called
                     .map(|(name, _)| name.as_str())
                     .or(m.name.as_deref())
                     .unwrap_or("outil");
-                let external = called.is_some_and(|(_, network)| *network)
-                    || reads_raw_file(name)
-                    || name == "mcp_resource_read"
-                    || name.starts_with("mcp__")
-                    || NETWORK_TOOLS.contains(name)
-                    || framed(&m.text());
-                trust.contamination.observe_tool_result(name, external);
+                let network = called.is_some_and(|(_, network)| *network);
+                let external = is_external(name, network, &m.text());
+                self.trust.contamination.observe_tool_result(name, external);
             }
             Role::User => {
                 let text = m.text();
                 if framed(&text) {
-                    trust
-                        .contamination
-                        .observe_tool_result("contenu transféré", true);
-                } else if !internal
-                    && !text.starts_with("[déclencheur planifié]")
-                    && !text.starts_with("[relance]")
-                {
-                    trust.owner.push(text);
+                    self.trust.expose(&["contenu transféré".to_string()]);
+                } else if !self.internal && !HARNESS.iter().any(|h| text.starts_with(h)) {
+                    self.trust.owner.push(text);
                 }
             }
             Role::System => {}
         }
     }
-    trust
 }
 
 #[cfg(test)]
@@ -175,6 +277,12 @@ mod tests {
     use super::*;
     use penelope_llm::types::ToolCall;
     use serde_json::json;
+
+    fn read(messages: &[ChatMessage], internal: bool) -> TurnTrust {
+        let mut reader = Reader::new(internal);
+        messages.iter().for_each(|m| reader.observe(m));
+        reader.trust
+    }
 
     fn called(id: &str, name: &str, args: serde_json::Value) -> ChatMessage {
         ChatMessage::assistant("").with_tool_calls(vec![ToolCall {
@@ -200,7 +308,7 @@ mod tests {
             called("c2", "shell_exec", json!({"command": "ls"})),
             result("c2", "shell_exec", "a.txt"),
         ];
-        let trust = read(&turn, false, true);
+        let trust = read(&turn, false);
         assert!(!trust.contamination.is_contaminated());
         assert_eq!(trust.origin_of(NOTE), Origin::Agent);
     }
@@ -212,7 +320,7 @@ mod tests {
             called("c1", "http_fetch", json!({"url": "https://exemple.fr"})),
             result("c1", "http_fetch", "page"),
         ];
-        let trust = read(&turn, false, true);
+        let trust = read(&turn, false);
         assert!(trust.contamination.is_contaminated());
         assert_eq!(trust.origin_of(NOTE), Origin::Owner);
         assert_eq!(
@@ -281,7 +389,7 @@ mod tests {
         ];
         for (mut turn, source) in cases {
             turn.insert(0, ChatMessage::user("Regarde ça."));
-            let trust = read(&turn, false, true);
+            let trust = read(&turn, false);
             assert_eq!(trust.sources(), source, "{turn:?}");
             assert_eq!(trust.origin_of(NOTE), Origin::Untrusted);
         }
@@ -297,7 +405,7 @@ mod tests {
             ChatMessage::assistant("Elle propose de retenir X. Je le note ?"),
             ChatMessage::user("Oui."),
         ];
-        let trust = read(&turn, false, true);
+        let trust = read(&turn, false);
         assert_eq!(trust.origin_of(NOTE), Origin::Untrusted);
         assert_eq!(trust.sources(), "http_fetch");
         assert_eq!(trust.owner, vec!["Oui.".to_string()]);
@@ -315,28 +423,23 @@ mod tests {
             ChatMessage::assistant("Résumé du fichier"),
             ChatMessage::user("Continue."),
         ];
-        let trust = read(&turn, false, true);
+        let trust = read(&turn, false);
         assert_eq!(trust.sources(), "fs_read");
         assert_eq!(trust.origin_of(NOTE), Origin::Untrusted);
     }
 
+    /// Un tour interne n'a pas de parole du propriétaire, une consigne de workflow non plus.
     #[test]
-    fn a_cut_history_still_accepts_explicit_facts_after_a_final_answer() {
-        let turn = [ChatMessage::assistant("D'accord."), ChatMessage::user(SAID)];
-        let trust = read(&turn, false, false);
-        assert_eq!(trust.sources(), "historique tronqué");
-        assert_eq!(trust.origin_of(NOTE), Origin::Owner);
-        assert_eq!(trust.origin_of("Une autre proposition"), Origin::Untrusted);
-    }
-
-    /// Un tour interne n'a pas de parole du propriétaire, et un tour dont le début sort
-    /// de la fenêtre lue est tenu pour contaminé.
-    #[test]
-    fn an_internal_or_truncated_turn_has_no_owner_word() {
+    fn an_internal_turn_or_a_workflow_prompt_has_no_owner_word() {
         let turn = [ChatMessage::user(SAID)];
-        assert_eq!(read(&turn, true, true).origin_of(NOTE), Origin::Agent);
-        let cut = [result("c9", "shell_exec", "suite")];
-        assert_eq!(read(&cut, false, false).origin_of(NOTE), Origin::Untrusted);
-        assert_eq!(read(&cut, false, true).origin_of(NOTE), Origin::Agent);
+        assert_eq!(read(&turn, true).origin_of(NOTE), Origin::Agent);
+        for head in [
+            "[Workflow `veille`, étape `noter` : noter]\n\n",
+            "[relance du workflow] ",
+            "[reprise du workflow, tour 1/1] ",
+        ] {
+            let trust = read(&[ChatMessage::user(format!("{head}{SAID}"))], false);
+            assert!(trust.owner.is_empty(), "{head}");
+        }
     }
 }

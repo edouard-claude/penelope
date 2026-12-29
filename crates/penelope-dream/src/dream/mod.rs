@@ -296,17 +296,21 @@ async fn harvest_decisions(s: &Services) -> anyhow::Result<()> {
         if !penelope_memory::provenance::session_allows_candidate(&kind, "decision", true) {
             continue;
         }
-        harvested.push(
-            Candidate::new(
-                penelope_memory::CandidateType::Decision,
-                &text,
-                Origin::Agent,
-                &kind,
-                &now,
-            )
-            .in_session(&session)
-            .with_importance(6),
-        );
+        let mut c = Candidate::new(
+            penelope_memory::CandidateType::Decision,
+            &text,
+            Origin::Agent,
+            &kind,
+            &now,
+        )
+        .in_session(&session)
+        .with_importance(6);
+        // Notée après une lecture externe, ou sans provenance connue : comme `mem_note`,
+        // elle attend le propriétaire hors du tri (#543).
+        if let Some(sources) = crate::session_notes::external_sources(s, &session, &text).await? {
+            c = c.awaiting_confirmation(&sources);
+        }
+        harvested.push(c);
         sources.push((session, text));
     }
     if !harvested.is_empty() {
