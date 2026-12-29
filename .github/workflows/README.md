@@ -18,11 +18,32 @@ référence est annulé par le suivant (`concurrency: ci-<ref>`).
 | Job | Machine | Ce qu'il fait |
 |---|---|---|
 | `tests` | `ubuntu-latest` | « La branche porte sa version » (sur `main`, la version du workspace est 1.x ; sur `v1`, `1.0.0-` ; #208, #212), puis `cargo test --workspace --no-fail-fast` : la suite entière, dix fois moins cher que macOS, et chacun peut la rejouer (issue #102 : sans bac à sable sur Linux, les tests de logique tournent sans profil imposé) ; puis le cliquet du gel, `scripts/check-budget.sh` (#209 : `budget.toml` ne remonte jamais sans le trailer `Dérogation-budget: #N`) |
-| `verification` | `macos-15` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, la plateforme (`penelope-platform`, Seatbelt réellement appliqué, `--ignored` compris), **`cargo test --workspace` une seconde fois** (la même suite que la release, #151 : les tests réservés à macOS ne sont compilés que là), le relais launchd contre le vrai `launchd` (issue #36, `PENELOPE_LAUNCHD_TESTS=1`), puis `cargo build --release --locked -p penelope-cli` |
+| `lint` | `ubuntu-latest` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, puis clippy sur `penelope-platform` pour `aarch64-apple-darwin` : le backend macOS relu sans Mac |
+| `version` | `ubuntu-latest` | dit si la version du workspace a déjà son tag ; sinon, une version est à livrer |
+| `verification` | `macos-15` | **seulement sur `main` quand une version est à livrer**, ou à la main ; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, la plateforme (`penelope-platform`, Seatbelt réellement appliqué, `--ignored` compris), **`cargo test --workspace` une seconde fois** (la même suite que la release, #151 : les tests réservés à macOS ne sont compilés que là), le relais launchd contre le vrai `launchd` (issue #36, `PENELOPE_LAUNCHD_TESTS=1`), puis `cargo build --release --locked -p penelope-cli` |
 | `dependances` | `ubuntu-latest` | `cargo deny --locked check` et avis toutes fonctionnalités, puis recette Git locale |
-| `livraison` | `ubuntu-latest` | après les trois autres, sur un push vers `main` seulement, un seul à la fois : pose le tag et lance la release (ci-dessous) |
+| `livraison` | `ubuntu-latest` | après `tests`, `lint`, `verification` et `dependances`, sur un push vers `main` seulement, un seul à la fois ; sauté si `verification` l'est : pose le tag et lance la release (ci-dessous) |
 
-Les tests tournent donc sur Linux **et** sur macOS. Seul le cache du registre cargo est
+### Quand un Mac est demandé
+
+Les Mac hébergés par GitHub manquent : un job reste en file, puis il est annulé au bout de
+quinze minutes sans machine. La CI n'en demande donc un que pour livrer.
+
+| Événement | Linux | macOS |
+|---|---|---|
+| Pull request | oui | non |
+| Push sur `main`, version déjà taguée | oui | non |
+| Push sur `main`, version sans tag | oui | oui, avant le tag |
+| `gh workflow run ci.yml --ref <branche>` | oui | oui |
+
+Un défaut propre à macOS (test sous `#[cfg(target_os = "macos")]`, Seatbelt, launchd) ne se
+voit donc plus sur la pull request, mais au moment de livrer : aucun tag n'est posé tant que
+`verification` n'est pas verte. Avant de fusionner un lot qui touche ce code, lancer
+`cargo test --workspace` sur un Mac, ou la CI à la main sur la branche. Si `verification`
+échoue sur `main`, pousser le correctif sans changer de version suffit : le tag manque
+toujours, la suite macOS repart. `signature.yml` garde son propre déclencheur.
+
+Avant de livrer, les tests tournent donc sur Linux **et** sur macOS. Seul le cache du registre cargo est
 conservé entre les runs : `target/` dépassait 7 Gio compressé et sa restauration saturait
 le disque du runner.
 

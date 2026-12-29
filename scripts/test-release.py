@@ -11,6 +11,13 @@ ci = Path(".github/workflows/ci.yml").read_text()
 assert '--ref "$TAG"' in ci and 'expected="$GITHUB_SHA"' in ci
 assert workflow.count("ref: " + "${{ needs.source.outputs.sha }}") == 4
 assert workflow.count('test "$(git rev-parse HEAD)" = "$SOURCE_SHA"') == 4
+# Les Mac ne servent qu'à livrer, et rien ne se livre sans eux.
+jobs = {m[1]: m[2] for m in re.finditer(r"^  (\w+):\n((?:(?:    .*)?\n)+)", ci.split("\njobs:\n")[1], re.M)}
+assert [n for n, j in jobs.items() if "runs-on: macos" in j] == ["verification"]
+assert "    needs: version\n" in jobs["verification"]
+assert "needs.version.outputs.nouvelle == 'true'" in jobs["verification"]
+assert "    needs: [tests, lint, verification, dependances]\n" in jobs["livraison"]
+assert "    if: github.ref == 'refs/heads/main' && github.event_name == 'push'\n" in jobs["livraison"]
 resolve = textwrap.dedent(workflow.split("id: resolve", 1)[1].split("run: |\n", 1)[1].split("\n\n", 1)[0])
 
 with tempfile.TemporaryDirectory() as tmp:
