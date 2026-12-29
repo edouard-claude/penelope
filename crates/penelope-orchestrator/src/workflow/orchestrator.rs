@@ -142,8 +142,10 @@ impl penelope_executor::executor::Orchestrator for WorkflowOrchestrator {
         params: Value,
         brief: Option<&str>,
         origin: &Origin,
+        sources: &[String],
     ) -> Result<Value, String> {
-        let run = start_run_briefed(&self.context, id, params, origin, None, 0, brief).await?;
+        let from = super::start::Launch::Brief(brief, sources);
+        let run = super::start::launch(&self.context, id, params, origin, None, 0, from).await?;
         // Le tour ne doit pas annoncer un état qu'il n'a pas vérifié (issue #154). Le
         // 21/09, « 🚀 Lancé — en cours » est parti dans le sujet pendant que le run mourait
         // à `git clone` quinze secondes plus tôt : l'outil avait rendu `running` avant que

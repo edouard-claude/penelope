@@ -3,6 +3,18 @@
 use super::*;
 use penelope_kernel::time::InstantExt as _;
 
+/// Un déclencheur poussé ou sondé remplit les paramètres d'un run avec un contenu tiers
+/// (#542) : la source que ce run porte dès son lancement.
+fn external_params(kind: TriggerKind) -> Vec<String> {
+    match kind {
+        TriggerKind::Cron | TriggerKind::Interval | TriggerKind::WatchFile => Vec::new(),
+        TriggerKind::McpPoll
+        | TriggerKind::McpSubscribe
+        | TriggerKind::Webhook
+        | TriggerKind::Event => vec![kind.as_str().to_string()],
+    }
+}
+
 /// Déclenche la cible d'un schedule. `items` : éléments d'un `mcp_poll` ; `vars` :
 /// valeurs propres au déclencheur (chemin, événement) ; `batch` : la fournée des heures
 /// calmes du passage, où un tir retenu (#296) dépose sa mention au lieu d'écrire seul.
@@ -198,11 +210,13 @@ pub(super) async fn fire(
                 .get()
                 .ok_or_else(|| anyhow::anyhow!("moteur de workflows non démarré"))?;
             let params = template_params(&sched.target["params"], &vars, items.first());
+            let sources = external_params(sched.kind);
             let start = orchestrator.start_workflow(
                 sched.target["workflowId"].as_str().unwrap_or_default(),
                 params,
                 None,
                 &origin,
+                &sources,
             );
             crate::workflow::scheduled(&sched.id, start)
                 .await

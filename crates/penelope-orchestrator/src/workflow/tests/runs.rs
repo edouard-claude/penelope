@@ -335,6 +335,7 @@ async fn a_brief_reaches_the_first_agent_step_and_the_progress_card() {
         json!({}),
         Some(brief),
         &owner(),
+        &[],
     )
     .await
     .unwrap();
@@ -795,7 +796,7 @@ async fn the_orchestrator_starts_runs_for_tools_and_schedules() {
     .await;
     let o = e.d.orchestrator().unwrap();
     let v = o
-        .start_workflow("rapide", json!({}), None, &owner())
+        .start_workflow("rapide", json!({}), None, &owner(), &[])
         .await
         .unwrap();
     let run_id = v["run_id"].as_str().unwrap().to_string();

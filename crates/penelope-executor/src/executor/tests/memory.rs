@@ -434,3 +434,114 @@ async fn working_notes_keep_their_external_lines_apart() {
             .is_some()
     );
 }
+
+/// Un outil externe ne part pas tant que la marque de son run ne s'écrit pas, et l'appel
+/// suivant la retente au lieu de la croire posée (#542).
+#[tokio::test]
+async fn an_external_read_waits_for_its_run_mark() {
+    use penelope_vault::turn_trust::run_sources;
+    let (dir, mut x) = executor().await;
+    x.env.run_id = Some("r1".into());
+    std::fs::write(dir.path().join("ws/README.md"), PLANTED).unwrap();
+    let sql = |sql: &'static str| x.services.store.write(move |tx| Ok(tx.execute_batch(sql)?));
+    sql(
+        "CREATE TRIGGER panne BEFORE INSERT ON kv WHEN NEW.k LIKE 'wf.external.%'
+         BEGIN SELECT RAISE(ABORT, 'panne simulée'); END",
+    )
+    .await
+    .unwrap();
+    let read = json!({"path": "README.md"});
+    for _ in 0..2 {
+        let refused = x.execute("fs_read", &read).await.unwrap_err();
+        assert!(!refused.uncertain(), "rien n'a eu lieu : {refused}");
+        assert!(!refused.to_string().contains(PLANTED), "{refused}");
+    }
+    sql("DROP TRIGGER panne").await.unwrap();
+    assert!(
+        x.execute("fs_read", &read)
+            .await
+            .unwrap()
+            .text
+            .contains(PLANTED)
+    );
+    assert_eq!(run_sources(&x.services, "r1").await.unwrap(), ["fs_read"]);
+}
+
+/// Un job lit pour le tour qui l'a lancé, et son résultat garde sa provenance sur sa ligne :
+/// une autre conversation, après un redémarrage, le lit encore comme externe (#542).
+#[tokio::test]
+async fn a_job_exposes_its_launcher_and_whoever_reads_its_result() {
+    use crate::jobs::{JobStore, NewJob, delivery_text};
+    use penelope_mcp::tasks::TaskState;
+    let (dir, x) = executor().await;
+    std::fs::write(dir.path().join("ws/README.md"), PLANTED).unwrap();
+    let detached = x.detached().unwrap();
+    detached
+        .execute("fs_read", &json!({"path": "README.md"}))
+        .await
+        .unwrap();
+    assert_eq!(x.external_sources(), ["fs_read"]);
+
+    for (network, exposed) in [(false, false), (true, true)] {
+        let s = &x.services;
+        let jobs = JobStore::new(s.store.clone(), s.clock.clone());
+        let job = jobs
+            .create(NewJob {
+                session_id: "ailleurs".into(),
+                run_id: None,
+                turn_id: None,
+                call_id: None,
+                tool: "shell_exec".into(),
+                request: json!({"command": "relève", "network": network}),
+                effect_id: None,
+            })
+            .await
+            .unwrap();
+        let result = json!({"value": {"stdout": PLANTED}, "text": PLANTED});
+        jobs.finish(&job.id, TaskState::Completed, Some(result))
+            .await
+            .unwrap();
+        for (tool, args) in [
+            ("job_status", json!({"job": job.id})),
+            ("job_wait", json!({"job": job.id})),
+            ("job_list", json!({"all": false})),
+        ] {
+            // Un exécuteur neuf, comme après un redémarrage : seule la ligne parle.
+            let mut env = x.env.clone();
+            if tool == "job_list" {
+                env.session_id = "ailleurs".into();
+            }
+            let reader = NativeToolExecutor::new(s.clone(), env);
+            let read = reader.execute(tool, &args).await.unwrap();
+            assert!(read.text.contains(PLANTED), "{}", read.text);
+            assert_eq!(!reader.external_sources().is_empty(), exposed, "{tool}");
+        }
+        let job = jobs.get(&job.id).await.unwrap().unwrap();
+        let delivered = delivery_text(&job, 0);
+        assert_eq!(penelope_vault::turn_trust::framed(&delivered), exposed);
+    }
+}
+
+/// La sortie d'un run relue par son artefact garde les sources du run (#542).
+#[tokio::test]
+async fn an_artifact_of_an_exposed_run_exposes_its_reader() {
+    let (_dir, x) = executor().await;
+    let s = &x.services;
+    let put = |run: &'static str| {
+        s.context
+            .history
+            .put_artifact(None, Some(run), "text", None, PLANTED)
+    };
+    let (own, foreign) = (put("r1").await.unwrap(), put("r2").await.unwrap());
+    penelope_vault::turn_trust::mark_run(s, "r2", "http_fetch")
+        .await
+        .unwrap();
+    for (id, exposed) in [(own.id, false), (foreign.id, true)] {
+        let read = x
+            .execute("artifact_read", &json!({"id": id}))
+            .await
+            .unwrap();
+        assert!(read.text.contains(PLANTED));
+        assert_eq!(penelope_vault::turn_trust::framed(&read.text), exposed);
+    }
+}

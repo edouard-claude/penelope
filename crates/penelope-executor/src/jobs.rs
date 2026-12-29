@@ -42,16 +42,29 @@ impl ToolJob {
             .unwrap_or(0)
     }
 
-    /// Ce que le modèle lit quand il interroge le job.
+    /// Sources externes de ce job, lues sur sa ligne : l'outil et les arguments qui l'ont
+    /// lancé, ou le cadre de son résultat. Elles survivent donc à un redémarrage.
+    pub fn external_sources(&self) -> Vec<String> {
+        let network = penelope_tools::args::wants_network(&self.tool, &self.request);
+        let text = self.result.as_ref().map(Value::to_string);
+        penelope_vault::turn_trust::is_external(&self.tool, network, &text.unwrap_or_default())
+            .then(|| self.tool.clone())
+            .into_iter()
+            .collect()
+    }
+
+    /// Ce que le modèle lit quand il interroge le job, même depuis une autre conversation :
+    /// un résultat externe y est marqué comme tel.
     pub fn view(&self, now_ms: i64) -> Value {
-        json!({
+        let view = json!({
             "job": self.id,
             "tool": self.tool,
             "state": self.state.as_str(),
             "session": self.session_id,
             "age_s": self.age_s(now_ms),
             "result": self.result.clone().unwrap_or(Value::Null),
-        })
+        });
+        penelope_vault::turn_trust::label_value(view, "job", &self.external_sources())
     }
 }
 
@@ -506,7 +519,11 @@ pub fn delivery_text(job: &ToolJob, now_ms: i64) -> String {
             penelope_observe::injection::wrap_untrusted("note du sous-agent", &head)
         )
     } else {
-        corps.chars().take(6_000).collect::<String>()
+        let corps: String = corps.chars().take(6_000).collect();
+        match job.external_sources().as_slice() {
+            [] => corps,
+            sources => penelope_vault::turn_trust::frame_result(&corps, "job", sources),
+        }
     };
     format!(
         "Résultat du job `{}` lancé plus tôt dans cette conversation : `{}` — {}, \

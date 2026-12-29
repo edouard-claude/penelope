@@ -1,6 +1,19 @@
 //! Méta-outils (`tool_search`, `tool_describe`, `tool_call`, MCP) et réponses web.
 
 use super::*;
+use penelope_vault::turn_trust::{frame_result, label_value};
+
+/// Un résultat qui porte ses sources externes dans son texte, que le modèle lit, et dans sa
+/// valeur, que le ledger rejoue.
+pub(super) fn exposed_outcome(value: Value, from: &str, sources: &[String]) -> ToolOutcome {
+    if sources.is_empty() {
+        return ToolOutcome::ok(value);
+    }
+    let text = frame_result(&penelope_tools::render(&value), from, sources);
+    let mut out = ToolOutcome::ok(label_value(value, from, sources));
+    out.text = text;
+    out
+}
 
 impl NativeToolExecutor {
     /// Réponse de `http_fetch` telle que le modèle la lit : une page HTML devient du texte
@@ -58,23 +71,38 @@ impl NativeToolExecutor {
             .collect()
     }
 
-    /// Note une source externe dès son résultat, avant que le ledger ne le retienne : un
-    /// effet rejoué après un arrêt trouve son run déjà marqué.
-    pub(super) async fn observe_source(&self, tool: &str, args: &Value, text: &str) {
+    /// Note une source externe. Un outil externe par nature est noté avant de partir, les
+    /// autres à la lecture de leur texte, avant que le ledger ne le retienne : un effet
+    /// rejoué après un arrêt trouve son run déjà marqué. La marque du run est réécrite à
+    /// chaque appel : une écriture manquée n'est jamais crue faite.
+    pub(super) async fn observe_source(
+        &self,
+        tool: &str,
+        args: &Value,
+        text: &str,
+    ) -> anyhow::Result<()> {
         if !penelope_vault::turn_trust::is_external(tool, wants_network(tool, args), text) {
-            return;
+            return Ok(());
         }
-        let new = self
-            .external
+        self.external
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(tool.to_string());
-        if let Some(run) = self.env.run_id.as_ref().filter(|_| new)
-            && let Err(error) =
-                penelope_vault::turn_trust::mark_run(&self.services, run, tool).await
-        {
-            tracing::error!(%error, run, tool, "provenance du run non enregistrée");
+        if let Some(run) = &self.env.run_id {
+            penelope_vault::turn_trust::mark_run(&self.services, run, tool)
+                .await
+                .inspect_err(
+                    |error| tracing::error!(%error, run, tool, "provenance du run non enregistrée"),
+                )?;
         }
+        Ok(())
+    }
+
+    /// Le résultat d'un outil qui rend l'état d'un run : encadré si ce run a lu une source
+    /// externe, tel quel sinon.
+    pub(super) async fn run_outcome(&self, run: &str, value: Value) -> ToolOutcome {
+        let sources = penelope_vault::turn_trust::shown_run_sources(&self.services, run).await;
+        exposed_outcome(value, &format!("run {run}"), &sources)
     }
 
     pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {

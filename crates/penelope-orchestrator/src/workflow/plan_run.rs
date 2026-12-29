@@ -193,6 +193,9 @@ async fn launch(
         (link_key(&id), link.to_string()),
         (origin_key(&id), origin.to_value().to_string()),
     ];
+    // Le plan a été écrit dans cette conversation : ses sources externes suivent le run (#542).
+    let trust = penelope_vault::turn_trust::load(s, session, false).await;
+    metadata.extend(penelope_vault::turn_trust::run_marks(&id, trust.external()));
     if let Some(brief) = draft
         .brief
         .as_deref()
