@@ -47,64 +47,11 @@ impl NativeToolExecutor {
         Ok(o)
     }
 
-    /// Le tour en cours, relu dans le transcript : ce que le propriétaire y a dit et ce
-    /// qui y est entré d'ailleurs ([`turn_trust`]).
-    pub(super) async fn turn_trust(&self) -> ToolResult<turn_trust::TurnTrust> {
-        /// Un tour de plus de deux cents messages n'est pas relu en entier : il est alors
-        /// tenu pour contaminé.
-        const WINDOW: i64 = 200;
-        let s = &self.services;
-        let sid = self.env.session_id.clone();
-        let last: i64 = s
-            .store
-            .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1 AND sealed IS NOT 2",
-                    [sid],
-                    |r| r.get(0),
-                )?)
-            })
-            .await
-            .map_err(|e| ToolError::Other(e.to_string()))?;
-        let from = (last - WINDOW).max(0);
-        let messages: Vec<_> = s
-            .context
-            .history
-            .load(&self.env.session_id, from)
-            .await
-            .map_err(|e| ToolError::Other(e.to_string()))?
-            .into_iter()
-            .map(|e| e.message)
-            .collect();
+    pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {
         let internal = matches!(self.env.origin, Origin::Internal { .. });
-        Ok(turn_trust::read(&messages, internal, from == 0))
-    }
-
-    /// Vrai si `citation` figure mot pour mot (espaces et casse près) dans un message du
-    /// propriétaire du tour en cours.
-    pub(super) async fn cited_by_owner(&self, citation: &str) -> ToolResult<bool> {
-        let norm = |t: &str| {
-            t.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        let needle = norm(citation);
-        if needle.chars().count() < 8 {
-            return Ok(false);
-        }
-        Ok(self
-            .turn_trust()
-            .await?
-            .owner
-            .iter()
-            .any(|t| norm(t).contains(&needle)))
-    }
-
-    /// Phrase d'un message du propriétaire du tour que `texte` reprend de près, même
-    /// reformulé (issue #245) : « Retiens que X » noté sans citation reste sa parole.
-    pub(super) async fn said_by_owner(&self, texte: &str) -> ToolResult<Option<String>> {
-        Ok(self.turn_trust().await?.said(texte))
+        penelope_vault::turn_trust::load(&self.services, &self.env.session_id, internal)
+            .await
+            .map_err(|e| ToolError::Other(e.to_string()))
     }
 
     pub(super) async fn tool_search(&self, args: &Value) -> ToolResult<ToolOutcome> {

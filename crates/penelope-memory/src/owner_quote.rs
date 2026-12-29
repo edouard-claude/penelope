@@ -183,19 +183,81 @@ fn content(text: &str) -> (BTreeSet<String>, bool) {
 /// ligne. Le préambule `<contexte>` du tour n'en est pas une, ni la mention que la
 /// passerelle met en tête d'un vocal transcrit (« (message vocal transcrit ; réponds en
 /// vocal…) », issue #285) : ses mots diluaient la première phrase dictée.
-fn sentences(message: &str) -> impl Iterator<Item = &str> {
+fn owner_body(message: &str) -> &str {
     let body = match message.find("</contexte>") {
         Some(i) => &message[i + "</contexte>".len()..],
         None => message,
     };
     let body = body.trim_start();
-    let body = match body.strip_prefix("(message vocal transcrit") {
+    match body.strip_prefix("(message vocal transcrit") {
         Some(rest) => rest.find(')').map_or(rest, |i| &rest[i + 1..]),
         None => body,
-    };
-    body.split(['.', '!', '?', ';', ':', '\n'])
+    }
+}
+
+fn sentences(message: &str) -> impl Iterator<Item = &str> {
+    owner_body(message)
+        .split(['.', '!', '?', ';', ':', '\n'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// Après une lecture externe, le recouvrement de #245 serait trop permissif.
+/// Conserver l'ordre des mots, les valeurs, la ponctuation interne (courriels,
+/// chemins) et les négations. Seules la formule de mémorisation et la reprise
+/// des possessifs à la troisième personne peuvent varier.
+pub fn confirmed_statement(candidate: &str, message: &str) -> Option<String> {
+    fn normalized(text: &str) -> String {
+        text.trim()
+            .trim_end_matches('.')
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    let note = normalized(candidate);
+    if note.is_empty() || note.eq_ignore_ascii_case("oui") {
+        return None;
+    }
+    owner_body(message)
+        .lines()
+        .flat_map(|line| line.split(". "))
+        .map(str::trim)
+        .find(|line| {
+            let sentence = normalized(line);
+            let mut fact = sentence.as_str();
+            for prefix in [
+                "oui, ",
+                "retiens que ",
+                "retiens ",
+                "note que ",
+                "note ",
+                "je confirme que ",
+            ] {
+                if fact
+                    .get(..prefix.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+                {
+                    fact = &fact[prefix.len()..];
+                }
+            }
+            if fact == note {
+                return true;
+            }
+            let Some((determiner, rest)) = fact.split_once(' ') else {
+                return false;
+            };
+            let Some((article, rest_note)) = note.split_once(' ') else {
+                return false;
+            };
+            let matches = match determiner.to_lowercase().as_str() {
+                "nos" | "mes" => article.eq_ignore_ascii_case("les"),
+                "ma" => article.eq_ignore_ascii_case("la"),
+                "mon" => article.eq_ignore_ascii_case("le"),
+                _ => false,
+            };
+            matches && rest == rest_note
+        })
+        .map(String::from)
 }
 
 /// Recouvrement d'une phrase du propriétaire par un candidat : la part de la phrase

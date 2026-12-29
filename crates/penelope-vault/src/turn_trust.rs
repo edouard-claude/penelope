@@ -1,18 +1,29 @@
-//! Ce que le tour en cours a lu, et de qui (§6.5, #447).
+//! Provenance des écritures de mémoire (§6.5, #447, #541 à #543).
 //!
-//! Une écriture directe en mémoire (`mem_remember`) était toujours marquée `owner`, même
-//! quand le tour venait de lire une page web ou un résultat MCP : un contenu externe
-//! pouvait faire écrire un « fait » injecté d'office, signé du propriétaire. La
-//! contamination de tour ([`TurnContamination`]) existait dans `penelope-memory` sans être
-//! branchée ; elle l'est ici, sur le transcript du tour.
-//!
-//! Le tour va de la dernière réponse finale de l'assistant à l'appel en cours. Il est
-//! contaminé dès qu'un contenu externe y est entré : résultat encadré comme donnée non
-//! fiable, outil réseau, outil MCP, commande lancée avec le réseau, message transféré.
+//! Seuls les mots du tour courant peuvent justifier une écriture en son nom.
+//! La réponse finale ne fait pas disparaître les sources que le modèle peut
+//! encore relire. La revue de fond et les outils consultent le même historique.
 
+use penelope_app::services::Services;
 use penelope_llm::types::{ChatMessage, Role};
 use penelope_memory::{Origin, TurnContamination};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+// Le catalogue natif est fixe. Éviter de reconstruire tous les schémas
+// pour chaque résultat du transcript, à chaque note et à chaque revue.
+static NETWORK_TOOLS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    penelope_tools::all_tools()
+        .into_iter()
+        .filter(|t| t.network)
+        .map(|t| t.name)
+        .collect()
+});
+
+/// Un accès en lecture n'atteste pas l'auteur des données lues.
+pub fn reads_raw_file(name: &str) -> bool {
+    matches!(name, "fs_read" | "fs_search")
+}
 
 /// Ouvertures des cadres que `penelope_observe::injection::wrap_untrusted` (résultats
 /// d'outils, messages transférés) et `penelope_memory::provenance::frame_untrusted`
@@ -25,56 +36,97 @@ fn framed(text: &str) -> bool {
 
 /// Le tour en cours : ce que le propriétaire y a dit, et ce qui y est entré d'ailleurs.
 #[derive(Debug, Default)]
-pub(super) struct TurnTrust {
+pub struct TurnTrust {
     /// Messages du propriétaire, hors déclencheurs, relances et contenus transférés.
-    pub(super) owner: Vec<String>,
-    pub(super) contamination: TurnContamination,
+    pub owner: Vec<String>,
+    contamination: TurnContamination,
+}
+
+/// La compaction change la fenêtre du modèle, pas les messages de cet historique.
+/// Une queue incomplète ne prouve jamais l'absence de contenu tiers.
+pub async fn load(s: &Services, sid: &str, internal: bool) -> penelope_store::Result<TurnTrust> {
+    const WINDOW: usize = 200;
+    let entries = s.context.history.tail(sid, WINDOW + 1).await?;
+    let whole = entries.len() <= WINDOW;
+    let messages: Vec<_> = entries
+        .into_iter()
+        .skip(usize::from(!whole))
+        .map(|e| e.message)
+        .collect();
+    Ok(read(&messages, internal, whole))
 }
 
 impl TurnTrust {
-    /// Phrase du propriétaire que `texte` reprend de près, même reformulée (#245).
-    pub(super) fn said(&self, texte: &str) -> Option<String> {
-        self.owner
-            .iter()
-            .find_map(|m| penelope_memory::owner_quote::owner_statement(texte, m))
+    /// La revue asynchrone dispose du message original du tour relu. Le tour
+    /// courant peut avoir changé depuis son lancement.
+    pub(crate) fn statement(&self, texte: &str, message: &str) -> Option<String> {
+        if framed(message) {
+            return None;
+        }
+        let exact = penelope_memory::owner_quote::confirmed_statement(texte, message);
+        if self.contamination.is_contaminated() {
+            return exact;
+        }
+        penelope_memory::owner_quote::owner_statement(texte, message).or(exact)
     }
 
-    /// De qui vient un texte que le modèle veut écrire en mémoire : du propriétaire s'il
-    /// l'a dit dans ce tour, de l'agent sinon, et de l'extérieur dès que le tour a lu un
-    /// contenu externe.
-    pub(super) fn origin_of(&self, texte: &str) -> Origin {
-        match self.said(texte) {
+    /// Une citation doit à la fois figurer dans le message et justifier le
+    /// candidat. Après une source externe, aucune citation partielle ne peut
+    /// effacer une négation ou ajouter un destinataire.
+    pub fn said(&self, texte: &str, citation: Option<&str>) -> Option<String> {
+        if !self.contamination.is_contaminated()
+            && let Some(q) = citation
+        {
+            let norm = |s: &str| {
+                s.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            };
+            let needle = norm(q);
+            if needle.chars().count() >= 8
+                && self.owner.iter().any(|m| norm(m).contains(&needle))
+                && self.statement(texte, q).is_some()
+            {
+                return Some(q.to_string());
+            }
+        }
+        self.owner.iter().find_map(|m| self.statement(texte, m))
+    }
+
+    pub fn origin_of(&self, texte: &str) -> Origin {
+        match self.said(texte, None) {
             Some(_) => Origin::Owner,
             None => self.contamination.assistant_origin(),
         }
     }
 
-    /// Les sources externes du tour, pour le dire au modèle.
-    pub(super) fn sources(&self) -> String {
+    pub fn is_contaminated(&self) -> bool {
+        self.contamination.is_contaminated()
+    }
+
+    pub fn sources(&self) -> String {
         self.contamination.sources().join(", ")
     }
 }
 
-/// Lit le tour dans `messages` (du plus ancien au plus récent). `whole` : la fenêtre lue
-/// remonte jusqu'au début de la session ; sinon, un tour dont on ne voit pas le début est
-/// tenu pour contaminé, faute de savoir ce qu'il a lu.
-pub(super) fn read(messages: &[ChatMessage], internal: bool, whole: bool) -> TurnTrust {
-    let start = messages
-        .iter()
-        .rposition(|m| m.role == Role::Assistant && m.tool_calls.is_empty());
-    let turn = &messages[start.map_or(0, |i| i + 1)..];
+fn read(messages: &[ChatMessage], internal: bool, whole: bool) -> TurnTrust {
     let mut trust = TurnTrust::default();
-    if start.is_none() && !whole {
+    if !whole {
         trust
             .contamination
-            .observe_tool_result("tour trop long pour être relu en entier", true);
+            .observe_tool_result("historique tronqué", true);
     }
     // Ce que chaque appel du tour visait : l'outil réel derrière `tool_call`, et le réseau
     // demandé par une commande.
     let mut calls: BTreeMap<&str, (String, bool)> = BTreeMap::new();
-    for m in turn {
+    for m in messages {
         match m.role {
             Role::Assistant => {
+                if m.tool_calls.is_empty() {
+                    trust.owner.clear();
+                    calls.clear();
+                }
                 for c in &m.tool_calls {
                     let name = match c.name.as_str() {
                         "tool_call" => c.arguments["name"].as_str().unwrap_or("tool_call"),
@@ -92,8 +144,10 @@ pub(super) fn read(messages: &[ChatMessage], internal: bool, whole: bool) -> Tur
                     .or(m.name.as_deref())
                     .unwrap_or("outil");
                 let external = called.is_some_and(|(_, network)| *network)
+                    || reads_raw_file(name)
+                    || name == "mcp_resource_read"
                     || name.starts_with("mcp__")
-                    || penelope_tools::spec::get(name).is_some_and(|t| t.network)
+                    || NETWORK_TOOLS.contains(name)
                     || framed(&m.text());
                 trust.contamination.observe_tool_result(name, external);
             }
@@ -233,9 +287,9 @@ mod tests {
         }
     }
 
-    /// La contamination est levée à la réponse finale : le tour suivant repart propre.
+    /// La réponse finale délimite la parole à citer, pas les sources à surveiller.
     #[test]
-    fn the_next_turn_starts_clean() {
+    fn the_next_turn_keeps_the_sources_but_not_the_owner_words() {
         let turn = [
             ChatMessage::user("Lis cette page."),
             called("c1", "http_fetch", json!({"url": "https://exemple.fr"})),
@@ -244,8 +298,35 @@ mod tests {
             ChatMessage::user("Oui."),
         ];
         let trust = read(&turn, false, true);
-        assert!(!trust.contamination.is_contaminated());
+        assert_eq!(trust.origin_of(NOTE), Origin::Untrusted);
+        assert_eq!(trust.sources(), "http_fetch");
         assert_eq!(trust.owner, vec!["Oui.".to_string()]);
+    }
+
+    #[test]
+    fn file_provenance_survives_a_reduced_tool_result() {
+        let turn = [
+            called(
+                "c1",
+                "tool_call",
+                json!({"name":"fs_read","args":{"path":"README.md"}}),
+            ),
+            result("c1", "tool_call", "[résultat externalisé]"),
+            ChatMessage::assistant("Résumé du fichier"),
+            ChatMessage::user("Continue."),
+        ];
+        let trust = read(&turn, false, true);
+        assert_eq!(trust.sources(), "fs_read");
+        assert_eq!(trust.origin_of(NOTE), Origin::Untrusted);
+    }
+
+    #[test]
+    fn a_cut_history_still_accepts_explicit_facts_after_a_final_answer() {
+        let turn = [ChatMessage::assistant("D'accord."), ChatMessage::user(SAID)];
+        let trust = read(&turn, false, false);
+        assert_eq!(trust.sources(), "historique tronqué");
+        assert_eq!(trust.origin_of(NOTE), Origin::Owner);
+        assert_eq!(trust.origin_of("Une autre proposition"), Origin::Untrusted);
     }
 
     /// Un tour interne n'a pas de parole du propriétaire, et un tour dont le début sort

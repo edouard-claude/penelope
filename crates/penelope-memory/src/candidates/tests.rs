@@ -361,3 +361,46 @@ async fn texts_from_a_source_are_listed_whatever_their_state() {
     assert!(texts.contains("Il joue du piano."));
     assert!(cs.texts_from("source:autre.md").await.unwrap().is_empty());
 }
+
+#[test]
+fn external_duplicates_cannot_displace_or_inherit_an_owner_fact() {
+    let owner =
+        cand("Le projet utilise Rust", "2026-09-10", "s1").said_by_owner("Le projet utilise Rust");
+    let mut external = owner.clone().with_importance(10);
+    external.origin = Origin::Untrusted;
+    external.owner_quote = None;
+    for pair in [
+        vec![external.clone(), owner.clone()],
+        vec![owner.clone(), external.clone()],
+    ] {
+        let groups = group(pair, 0.9);
+        assert_eq!(groups.len(), 2);
+        let safe = groups.iter().find(|g| g.has_owner_origin()).unwrap();
+        assert_eq!(safe.representative, owner);
+        assert_eq!(safe.owner_quote(), Some(owner.text.as_str()));
+        let other = groups.iter().find(|g| !g.has_owner_origin()).unwrap();
+        assert_eq!(other.representative, external);
+        assert!(other.owner_quote().is_none());
+        let mut mixed = safe.clone();
+        mixed.origins.insert(Origin::Untrusted);
+        assert!(matches!(
+            crate::consolidation::gate(&mixed, &crate::PromotionGates::default()),
+            crate::Gate::Reject(_)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn an_external_note_cannot_take_the_last_slot_from_a_confirmed_fact() {
+    let store = cs();
+    let owner = cand("Le projet utilise Rust", "2026-09-10", "s1");
+    let external = owner
+        .clone()
+        .with_importance(10)
+        .awaiting_confirmation("fs_read");
+    store
+        .record(vec![external, owner.clone()], 1)
+        .await
+        .unwrap();
+    assert_eq!(store.pending(None).await.unwrap(), vec![owner]);
+}

@@ -177,19 +177,20 @@ impl NativeToolExecutor {
             "mem_note" => {
                 let ctype = penelope_memory::CandidateType::parse(&str_arg(args, "type")?)
                     .ok_or_else(|| ToolError::Invalid("type inconnu".into()))?;
-                // Un secret part dans le magasin, la note n'en garde que la référence
-                // (issue #37).
-                let (texte, _) = penelope_vault::secret_shelf::shelve(s, &str_arg(args, "texte")?)
-                    .map_err(ToolError::Denied)?;
-                penelope_vault::vault_ops::write_filter(&texte).map_err(ToolError::Denied)?;
-                // Une règle dictée par le propriétaire compte comme la sienne : citée mot
-                // pour mot (issue #24), ou reprise de près d'une phrase de son message du
-                // tour, « Retiens que X » noté sans citation (issue #245).
+                let trust = self.turn_trust().await?;
                 let citation = args.get("citation").and_then(|v| v.as_str());
-                let quote = match citation {
-                    Some(c) if self.cited_by_owner(c).await? => Some(c.to_string()),
-                    _ => self.said_by_owner(&texte).await?,
+                let raw = str_arg(args, "texte")?;
+                let quote = trust.said(&raw, citation);
+                let external = quote.is_none() && trust.is_contaminated();
+                // Un tiers ne peut rien déposer dans le magasin de secrets.
+                let texte = if external {
+                    raw
+                } else {
+                    penelope_vault::secret_shelf::shelve(s, &raw)
+                        .map_err(ToolError::Denied)?
+                        .0
                 };
+                penelope_vault::vault_ops::write_filter(&texte).map_err(ToolError::Denied)?;
                 let mut c = penelope_memory::Candidate::new(
                     ctype,
                     &texte,
@@ -201,6 +202,8 @@ impl NativeToolExecutor {
                 if let Some(q) = &quote {
                     // La phrase part au modèle de tri : un secret n'y passe pas en clair.
                     c = c.said_by_owner(&penelope_observe::redact::redact(q));
+                } else if external {
+                    c = c.awaiting_confirmation(&trust.sources());
                 }
                 let origin = c.origin;
                 if let Some(i) = u_arg(args, "importance") {
@@ -218,9 +221,10 @@ impl NativeToolExecutor {
                     "noted": n == 1,
                     "origine": origin.as_str(),
                     "remarque": match (citation, quote.as_deref()) {
+                        _ if external => "source externe, en attente de confirmation dans `mem candidates`. Exclu du rêve. Demande au propriétaire de reformuler précisément ce qu'il souhaite retenir.",
                         (Some(c), Some(q)) if c == q => "citation vérifiée : consolidé comme une règle du propriétaire au prochain rêve",
                         (_, Some(_)) => "repris d'une phrase du propriétaire de ce tour : consolidé comme sa parole au prochain rêve",
-                        (Some(_), None) => "citation introuvable mot pour mot dans les messages du propriétaire de ce tour : la règle lui sera demandée",
+                        (Some(_), None) => "citation absente ou sans rapport avec la note, soumise au tri comme déduction de l’agent",
                         (None, None) => "consolidé lors du prochain rêve",
                     },
                 })
@@ -241,17 +245,16 @@ impl NativeToolExecutor {
                 };
                 let texte = str_arg(args, "texte")?;
                 // L'entrée est signée de qui l'a dite (#447) : du propriétaire s'il l'a
-                // dite dans ce tour, de l'agent sinon. Un tour qui a lu une page, un
-                // courriel ou un résultat MCP n'écrit rien ici hors de ses mots : ce
+                // dite dans ce tour, de l'agent sinon. Une session qui a lu une source
+                // externe n'écrit rien ici hors des mots du propriétaire : ce
                 // niveau est injecté d'office.
                 let trust = self.turn_trust().await?;
                 let origin = trust.origin_of(&texte);
                 if !origin.can_be_promoted() {
                     return Err(ToolError::Denied(format!(
-                        "ce tour a lu du contenu externe ({}) et ce texte ne reprend pas une \
-                         phrase du propriétaire : rien n'est écrit directement en mémoire. \
-                         Demande-lui s'il veut le retenir ; un fait tiré de ce contenu se \
-                         note par `mem_note`, trié au prochain rêve",
+                        "cette session a lu du contenu externe ({}). Rien n'est écrit en mémoire. \
+                         Demande au propriétaire de reformuler précisément le fait à retenir. \
+                         `mem_note` le garde en attente de confirmation, hors du rêve.",
                         trust.sources()
                     )));
                 }

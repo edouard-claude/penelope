@@ -129,9 +129,8 @@ pub fn classify(source: SourceKind, turn_contaminated: bool) -> Origin {
 
 /// Suivi de la **contamination de tour** (§6.5).
 ///
-/// Dès qu'un outil `network` ou un outil MCP `openWorld` renvoie un résultat, tout texte
-/// d'assistant produit ensuite dans le tour est `untrusted`. La contamination est levée
-/// au message utilisateur suivant.
+/// Pour une écriture en mémoire, la garde relit les sources de la session.
+/// Un nouveau message ne valide que les faits qu'il reprend (ADR 0027).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnContamination {
     contaminated: bool,
@@ -152,12 +151,6 @@ impl TurnContamination {
                 self.sources.push(tool.to_string());
             }
         }
-    }
-
-    /// Un nouveau message utilisateur : la contamination est levée.
-    pub fn on_user_message(&mut self) {
-        self.contaminated = false;
-        self.sources.clear();
     }
 
     pub fn is_contaminated(&self) -> bool {
@@ -282,13 +275,13 @@ mod tests {
         assert!(!Origin::Untrusted.can_be_auto_injected());
     }
 
-    /// §6.5 : contamination de tour, levée au message utilisateur suivant.
+    /// §6.5 : les sources lues restent propres à la session.
     #[test]
     fn turn_contamination_lifecycle() {
         let mut c = TurnContamination::new();
         assert_eq!(c.assistant_origin(), Origin::Agent);
 
-        c.observe_tool_result("fs_read", false);
+        c.observe_tool_result("time_now", false);
         assert_eq!(
             c.assistant_origin(),
             Origin::Agent,
@@ -304,9 +297,7 @@ mod tests {
         );
         assert_eq!(c.sources(), &["http_fetch".to_string()]);
 
-        c.on_user_message();
-        assert!(!c.is_contaminated());
-        assert_eq!(c.assistant_origin(), Origin::Agent);
+        assert_eq!(TurnContamination::new().assistant_origin(), Origin::Agent);
     }
 
     #[test]
