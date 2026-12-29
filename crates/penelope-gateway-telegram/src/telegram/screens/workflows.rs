@@ -104,7 +104,8 @@ impl TelegramGateway {
                 steps.len(),
                 trunc(&steps.join(" → "), 600)
             ));
-            t.push_str(&self.access_text(chat_id, topic_id, Some(w)).await?);
+            let access = self.access_text(chat_id, topic_id, Some(w)).await?;
+            let t = self.body_with_access(chat_id, topic_id, t, &access).await?;
             let mut sc = Screen::new(t);
             sc.rows.push(vec![
                 self.op("▶️ Lancer", "wf.run", json!({"id": id}), here.clone())

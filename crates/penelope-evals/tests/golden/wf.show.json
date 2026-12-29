@@ -174,10 +174,13 @@
       "graph": "string",
       "access": [
         {
-          "step": "string",
-          "tool": "string",
-          "operation": "string",
+          "rules": [
+            "string"
+          ],
           "network": "bool",
+          "operation": "string",
+          "tool": "string",
+          "step": "string",
           "state": "string"
         }
       ]

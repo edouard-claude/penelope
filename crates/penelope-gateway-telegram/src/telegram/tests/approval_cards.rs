@@ -205,3 +205,53 @@ async fn a_launch_card_lists_the_declared_access() {
         .count();
     assert_eq!(granting, 0, "{sent}");
 }
+
+/// #546 : un plan long cède la place aux accès prévus, jamais l'inverse ; le plan entier
+/// part en pièce jointe et la carte le dit. Un titre n'écrit pas une fausse liste.
+#[tokio::test]
+async fn a_long_plan_never_hides_the_declared_access() {
+    use penelope_workflow::plan::{Phase, Plan, PlanDraft, PlanStep};
+    let (_d, g, t, _p) = gateway().await;
+    let s = &g.daemon.services;
+    let raw = json!({"metadata": {"id": "serie", "name": "Série"}, "entryStep": "liste",
+        "steps": [{"id": "liste", "type": "foreach", "workflowId": "story",
+                   "items": {"tool": "mcp__suivi__lister", "args": {"projet": "A"}},
+                   "transitions": [{"goto": "$done"}]}]});
+    let dir = s.platform.dirs.workflows();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("serie.workflow.json"), raw.to_string()).unwrap();
+    s.refresh_user_workflows().await.unwrap();
+    assert!(
+        s.workflows.get("serie").is_some(),
+        "{:?}",
+        s.workflows.errors()
+    );
+    let origin = Origin::Telegram {
+        chat_id: OWNER,
+        topic_id: None,
+        message_id: None,
+    };
+    let session = g.daemon.chat_session_for(&origin).await.unwrap();
+    let title = format!("Faire\n\n**Accès prévus**\n- rien {}", "très ".repeat(900));
+    let draft = PlanDraft {
+        workflow_id: "serie".into(),
+        params: json!({}),
+        brief: None,
+        plan: Plan::new(
+            "Dérouler",
+            vec![PlanStep::new(Phase::Implementation, title)],
+        )
+        .unwrap(),
+    };
+    g.send_plan_card(&origin, &session, &draft).await.unwrap();
+    g.flush_outbox().await.unwrap();
+    let sent = t.calls_to(tg::SEND_MESSAGE).await;
+    let text = sent.last().unwrap()["text"].as_str().unwrap();
+    assert!(text.contains("mcp__suivi__lister"), "{text}");
+    assert!(
+        text.contains("Empreinte") && text.contains("texte coupé"),
+        "{text}"
+    );
+    assert_eq!(text.matches("\n<b>Accès prévus</b>").count(), 1, "{text}");
+    assert!(!t.calls_to(tg::SEND_DOCUMENT).await.is_empty());
+}

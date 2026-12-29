@@ -15,6 +15,9 @@ use penelope_workflow::access::{ANY_TOOL, Access, DEFAULT_TOOLS, DELIVERY};
 /// Longueur d'une opération sur une carte ; la RPC et la CLI la donnent entière.
 const OPERATION_CHARS: usize = 160;
 
+/// Longueur d'un nom d'étape ou d'outil sur une carte.
+const NAME_CHARS: usize = 80;
+
 /// Étape dont le modèle choisit librement les outils.
 const OPEN: &str = "tout outil";
 
@@ -30,41 +33,102 @@ pub struct Declared {
     /// Les règles du propriétaire qui portent sur cet outil.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
+    /// `tool` est une catégorie écrite ici, pas un nom lu dans le workflow.
+    #[serde(skip)]
+    pub category: bool,
+}
+
+/// Un texte écrit par l'auteur du workflow, sur une ligne et sans accent grave : entre
+/// accents graves, il ne peut ni ajouter une ligne à la liste ni en changer la mise en
+/// forme. Les caractères de contrôle, invisibles ou qui retournent le texte se voient.
+fn inert(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str(" ⏎ "),
+            // Il en garde l'allure : une substitution de commande doit rester lisible.
+            '`' => out.push('ˋ'),
+            c if hidden(c) => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Coupe à `max` caractères et dit combien manquent.
+fn clip(text: &str, max: usize) -> (String, usize) {
+    let missing = text.chars().count().saturating_sub(max);
+    (text.chars().take(max).collect(), missing)
+}
+
+/// Un nom d'outil appelable : lettres, chiffres, `_`, `-` et `.`.
+fn well_formed(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool.chars().count() <= 128
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 impl Declared {
-    fn head(&self) -> String {
+    /// Une ligne ; les noms sont coupés à `max` caractères.
+    fn head(&self, max: usize) -> String {
+        let name = |raw: &str| {
+            let (shown, missing) = clip(&inert(raw), max);
+            let more = if missing > 0 { "…" } else { "" };
+            format!("`{shown}{more}`")
+        };
+        let tool = match (self.category, well_formed(&self.tool)) {
+            (true, _) => self.tool.clone(),
+            (_, true) => name(&self.tool),
+            _ => format!("{} ⚠️ nom d'outil hors format", name(&self.tool)),
+        };
         let network = if self.network { " · réseau" } else { "" };
-        format!(
-            "- `{}` · {}{network} · {}",
-            self.step, self.tool, self.state
-        )
+        format!("- {} · {tool}{network} · {}", name(&self.step), self.state)
     }
 
     /// Sur une ligne, l'opération coupée si besoin et disant de combien.
     fn line(&self) -> String {
+        let head = self.head(NAME_CHARS);
         if self.operation.is_empty() {
-            return self.head();
+            return head;
         }
-        let flat = self.operation.replace('\n', " ⏎ ").replace('`', "'");
-        let hidden = flat.chars().count().saturating_sub(OPERATION_CHARS);
-        let shown: String = flat.chars().take(OPERATION_CHARS).collect();
-        match hidden {
-            0 => format!("{}\n  `{shown}`", self.head()),
-            n => format!(
-                "{}\n  `{shown}` … [{n} caractères non affichés]",
-                self.head()
-            ),
+        match clip(&inert(&self.operation), OPERATION_CHARS) {
+            (shown, 0) => format!("{head}\n  `{shown}`"),
+            (shown, n) => format!("{head}\n  `{shown}` … [{n} caractères non affichés]"),
         }
     }
 
     fn cut(&self) -> bool {
-        self.operation.replace('\n', " ⏎ ").chars().count() > OPERATION_CHARS
+        let over = |text: &str, max| clip(&inert(text), max).1 > 0;
+        over(&self.operation, OPERATION_CHARS)
+            || over(&self.step, NAME_CHARS)
+            || over(&self.tool, NAME_CHARS)
     }
 
+    /// Rien de coupé ; les lignes de l'opération restent des lignes.
     fn whole(&self) -> String {
-        let operation = self.operation.replace("```", "ʼʼʼ");
-        format!("{}\n```\n{operation}\n```", self.head())
+        let operation: String = self
+            .operation
+            .chars()
+            .map(|c| {
+                if c != '\n' && hidden(c) {
+                    '\u{fffd}'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        // Une clôture plus longue que tout ce que l'opération contient.
+        let longest = operation.split(|c| c != '`').map(str::len).max();
+        let fence = "`".repeat(longest.unwrap_or(0).max(2) + 1);
+        format!("{}\n{fence}\n{operation}\n{fence}", self.head(usize::MAX))
     }
 }
 
@@ -79,7 +143,7 @@ pub struct Summary {
 /// Résume l'inventaire en `max` caractères environ. Les étapes sans outil nommé tiennent en
 /// une ligne ; vide quand le workflow n'a qu'elles, donc rien à annoncer.
 pub fn inventory_summary(items: &[Declared], max: usize) -> Summary {
-    let (open, named): (Vec<_>, Vec<_>) = items.iter().partition(|d| d.tool == OPEN);
+    let (open, named): (Vec<_>, Vec<_>) = items.iter().partition(|d| d.category && d.tool == OPEN);
     if named.is_empty() {
         return Summary::default();
     }
@@ -160,6 +224,7 @@ pub async fn inventory(d: &Context, wf: &Workflow) -> anyhow::Result<Vec<Declare
                 _ => "détaillé ci-dessous".into(),
             },
             rules: Vec::new(),
+            category: true,
         });
         if let Some(child) = child.filter(|_| !seen.contains(id)) {
             seen.push(id.clone());
@@ -185,15 +250,19 @@ async fn declared(
         network: a.tool == DELIVERY,
         state: state.to_string(),
         rules: Vec::new(),
+        category: true,
     };
     match a.tool.as_str() {
         ANY_TOOL => Ok(vec![row(
             OPEN,
             "outils choisis pendant le run, règles à chaque appel",
         )]),
-        DELIVERY => Ok(vec![row("livraison", "contrôles propres à la livraison")]),
-        // Les outils du type de sous-agent, groupés par état : une ligne par outil noierait
-        // les accès écrits.
+        DELIVERY => Ok(vec![Declared {
+            operation: a.args["kind"].as_str().unwrap_or_default().to_string(),
+            ..row("livraison", "contrôles propres à la livraison")
+        }]),
+        // Les outils du type de sous-agent, groupés par état et par réseau : une ligne par
+        // outil noierait les accès écrits.
         DEFAULT_TOOLS => {
             let kind = a.args["agent"].as_str().unwrap_or_default();
             let mut out: Vec<Declared> = Vec::new();
@@ -204,7 +273,10 @@ async fn declared(
                     ..a.clone()
                 };
                 let one = call(d, &offered, rules, autonomous).await?;
-                match out.iter_mut().find(|g| g.state == one.state) {
+                match out
+                    .iter_mut()
+                    .find(|g| g.state == one.state && g.network == one.network)
+                {
                     Some(group) => {
                         group.operation.push_str(&format!(", {}", one.tool));
                         group.rules.extend(one.rules);
@@ -212,6 +284,7 @@ async fn declared(
                     None => out.push(Declared {
                         tool: "outils du sous-agent".into(),
                         operation: one.tool,
+                        category: true,
                         ..one
                     }),
                 }
@@ -286,6 +359,7 @@ async fn call(
         network: declared_network || open_network,
         state,
         rules: about.iter().map(|r| describe(r)).collect(),
+        category: false,
     })
 }
 

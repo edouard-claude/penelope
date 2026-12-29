@@ -398,6 +398,27 @@ impl TelegramGateway {
         }
         Ok(text)
     }
+    /// Le corps d'une carte, puis les accès prévus et ce qui les suit, dans un seul message :
+    /// c'est le corps qui cède la place. Coupé, il part en entier en pièce jointe.
+    pub(super) async fn body_with_access(
+        &self,
+        chat_id: i64,
+        topic_id: Option<i64>,
+        body: String,
+        access: &str,
+    ) -> anyhow::Result<String> {
+        const NOTE: &str = "\n… [texte coupé, entier en pièce jointe]";
+        let max = super::screens::SCREEN_CHARS;
+        let count = |t: &str| t.chars().count();
+        if count(&body) + count(access) <= max {
+            return Ok(body + access);
+        }
+        self.send_long_as_document(chat_id, topic_id, &body, "Texte entier de la carte")
+            .await?;
+        let room = max.saturating_sub(count(access) + count(NOTE));
+        let kept: String = body.chars().take(room).collect();
+        Ok(format!("{kept}{NOTE}{access}"))
+    }
     /// Carte de lancement d'un workflow proposé en conversation (issue #35) : workflow,
     /// paramètres complétés et brief ; « Lancer » ou « Pas encore », sans « Toujours ».
     async fn send_launch_card(
@@ -458,7 +479,9 @@ impl TelegramGateway {
             };
             text.push_str(&format!("\n\n**Brief**\n{short}{more}"));
         }
-        text.push_str(&access);
+        let text = self
+            .body_with_access(chat_id, topic_id, text, &access)
+            .await?;
         let ttl = 24 * 3_600_000;
         let launch = self
             .actions

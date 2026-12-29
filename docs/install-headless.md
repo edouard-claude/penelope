@@ -2159,7 +2159,7 @@ et `/stop` interrompt tout le lot.
 | `sub_agent_spawn` | write | Sub-agent à contexte neuf. |
 | `time_now` | read | Date et heure courantes dans le fuseau du propriétaire. |
 | `workflow_author` | write | Rédige un workflow (format décrit dans `docs/workflows.md` : lis-le avec `self_docs` avant d'écrire, n'invente aucun type d'étape ni champ). (à la demande) |
-| `workflow_control` | write | Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` (sans lever les demandes d’approbation du run ou de ses sous-runs) ou `supervised`, à la demande du propriétaire seulement. (à la demande) |
+| `workflow_control` | write | Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` (ne lève que les demandes du run ou de ses sous-runs qu'une règle du propriétaire autorise déjà) ou `supervised`, à la demande du propriétaire seulement. (à la demande) |
 | `workflow_describe` | read | Décrit un workflow : étapes, paramètres, budget. (à la demande) |
 | `workflow_list` | read | Liste les workflows disponibles. (à la demande) |
 | `workflow_plan` | write | Propose ou révise un plan de workflow avant tout lancement. (à la demande) |

@@ -332,13 +332,15 @@ impl Messenger for TelegramGateway {
             )
             .await
             .map_err(|e| e.to_string())?;
-        let mut lines = vec![format!("📋 Plan v{version} · {}", draft.plan.goal())];
+        // Sur une ligne : un titre n'écrit pas une fausse liste d'accès sous le plan.
+        let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut lines = vec![format!("📋 Plan v{version} · {}", flat(draft.plan.goal()))];
         for (index, step) in draft.plan.steps().iter().enumerate() {
             lines.push(format!(
                 "{}. {} — {}",
                 index + 1,
                 step.phase.label(),
-                step.title
+                flat(&step.title)
             ));
         }
         let workflow = penelope_orchestrator::workflow::plan_preview(&self.daemon.services, draft);
@@ -346,20 +348,21 @@ impl Messenger for TelegramGateway {
             .access_text(chat_id, topic_id, workflow.ok().as_ref())
             .await
             .map_err(|e| e.to_string())?;
-        if !access.is_empty() {
-            lines.push(access.trim_start_matches('\n').to_string());
-        }
-        lines.push(format!(
-            "\nEmpreinte {} · une carte d'OK après la spécification, les tests et le code.\n\
+        let end = format!(
+            "{access}\n\nEmpreinte {} · une carte d'OK après la spécification, les tests et le code.\n\
              Réponds dans cette conversation pour corriger le plan, ou valide-le.",
             &fingerprint[..12]
-        ));
+        );
+        let text = self
+            .body_with_access(chat_id, topic_id, lines.join("\n"), &end)
+            .await
+            .map_err(|e| e.to_string())?;
         self.send_screen(
             chat_id,
             topic_id,
             None,
             screens::Screen {
-                text: lines.join("\n"),
+                text,
                 rows: vec![vec![ButtonSpec::callback(
                     &format!("✅ Vas-y (v{version})"),
                     &token.token,
