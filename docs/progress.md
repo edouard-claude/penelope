@@ -30,7 +30,9 @@ Le chat du Mac distingue le silence initial, l’inactivité et le plafond de
 trente minutes (#548). Les échecs de démarrage MCP indiquent si une nouvelle
 tentative est prévue (#549). Le diagnostic du Mac attend jusqu’à soixante
 secondes et précise la phase de l’échec (#551). Le guide des hooks donne les
-deux profils acceptés par le parseur (#552).
+deux profils acceptés par le parseur (#552). Le guide MCP précise les limites
+du parcours OAuth Slack. La connexion à l’application interne reste à vérifier
+(#378).
 
 Deux [bancs d’évaluation](../crates/penelope-evals/README.md) mesurent les
 injections indirectes et la charge concurrente sur MLX (#544, #553). Les tests

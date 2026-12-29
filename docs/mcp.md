@@ -568,18 +568,20 @@ réclame un `client_secret`), `is_mcp_enabled` (sinon `HTTP 400 — App is not e
 Slack MCP server access`), et le bot user (sinon « doesn't have a bot user to install »).
 Si l'espace de travail restreint les installations, un administrateur doit approuver l'app.
 
-**Sélecteur d'espace de travail (1.0.76, #378).** Slack annonce `/oauth/v2_user/authorize`.
-Ce point d'entrée passe par un sélecteur d'espace de travail qui reconstruit l'URL sans
-`code_challenge_method` ni `state`, et sans les portées : « code_challenge and
-code_challenge_method must be provided together ». Deux réglages génériques ouvrent à la
-place le parcours standard, avec les portées utilisateur dans `user_scope` :
+**Sélecteur d’espace de travail Slack** ([#378](https://github.com/edouard-claude/penelope/issues/378)).
+Sur le workspace testé, le passage par le sélecteur a abouti à une demande
+sans méthode PKCE et sans portées. Le parcours standard avec
+`oauth_authorize_endpoint` réglé sur `/oauth/v2/authorize`, `scope` vide et
+`oauth_scope_param` réglé sur `user_scope` a également échoué. Ces réglages
+ne constituent donc pas un correctif validé.
 
-```bash
-penelope mcp edit slack oauth_authorize_endpoint https://slack.com/oauth/v2/authorize
-penelope mcp edit slack oauth_scope_param user_scope
-```
-
-Un jeton rendu sous `authed_user` (réponse de `oauth.v2.access`) est lu là.
+Le 23 décembre, le test public avec une application fictive conservait le
+challenge, sa méthode, les portées et `state` jusqu’au formulaire de connexion.
+Seul `resource` disparaissait de la destination imbriquée. La cause de la perte
+du PKCE après sélection du workspace reste à établir avec l’application interne.
+Pour le diagnostic, comparer uniquement la présence, la longueur et l’égalité
+des champs entre le formulaire et les redirections. Ne pas enregistrer d’URL
+complète, de capture ni d’export HAR.
 
 ## Supervision
 
