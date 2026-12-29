@@ -246,7 +246,7 @@ impl ApprovalMode {
             ApprovalMode::Ask => "demander tout",
             ApprovalMode::Reads => "lectures sans demande",
             ApprovalMode::Auto => "tout sauf le destructif",
-            ApprovalMode::Unattended => "run autonome, droits inchangés",
+            ApprovalMode::Unattended => "run autonome, autorisations existantes seulement",
         }
     }
 }

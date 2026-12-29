@@ -118,6 +118,8 @@ dans les limites des autorisations existantes. L’autonomie n’accorde aucun d
 à un outil, une mission ou un sous-agent. Les lectures permises et les écritures
 couvertes par une règle restent automatiques. Les autres actions attendent une
 décision. Les refus, les doubles confirmations et les hooks s’appliquent à la reprise.
+Une conversation en mode `auto` ne transmet pas ce mode : lancé ou passé en autonomie, un
+run peut donc demander davantage qu’un run supervisé dans la même conversation.
 
 **Migration de `backlog` et des anciens runs.** Examiner le graphe avec
 `penelope wf show <id>`, puis les règles avec `penelope policies`. Valider chaque
