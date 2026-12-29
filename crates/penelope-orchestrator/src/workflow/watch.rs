@@ -157,14 +157,22 @@ pub async fn relocate(
     Ok(out)
 }
 
-/// Les approbations en attente des runs autonomes : celles posées avant que le run le
-/// devienne, à trancher d'office.
-pub async fn pending_of_autonomous(s: &Services) -> anyhow::Result<Vec<String>> {
+/// Les cartes du run ciblé et de ses descendants actifs. Les effets incertains
+/// ont leur propre procédure. Les arguments masqués ne permettent pas de rejouer
+/// la politique à la place du propriétaire sur une ancienne carte.
+pub async fn pending_for_run(s: &Services, root: &str) -> anyhow::Result<Vec<String>> {
+    let root = s
+        .runs
+        .get(root)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("run {root} introuvable"))?;
+    anyhow::ensure!(!root.state.is_terminal(), "run terminé");
+    let runs = family(s, &root).await?;
     let mut out = Vec::new();
     for a in s.approvals.pending(500).await? {
-        if a.kind != penelope_hitl::ApprovalKind::EffectUnknown
-            && let Some(run) = a.run_id.as_deref()
-            && penelope_app::autonomy::is_autonomous(s, run).await
+        if a.kind == penelope_hitl::ApprovalKind::ToolCall
+            && let Some(id) = a.run_id.as_deref()
+            && runs.iter().any(|r| r.id == id)
         {
             out.push(a.id.to_string());
         }

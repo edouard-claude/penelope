@@ -177,8 +177,7 @@ fn advance(m: &mut Mission, outcome: &TurnOutcome, over: Option<String>) -> Next
         TurnOutcome::BudgetExceeded { scope, .. } => {
             return Next::Finish(State::Budget, stopped(m, &format!("budget {scope}")));
         }
-        // Une carte ne part pas en mission (autonomie) ; si une arrive quand même, la
-        // décision du propriétaire relancera le tour.
+        // Hors des autorisations existantes, la décision du propriétaire relancera le tour.
         TurnOutcome::AwaitingApproval { .. } => return Next::Ignore,
     };
     Next::Continue(brief(m, Some(why)))

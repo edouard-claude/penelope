@@ -169,7 +169,7 @@ mod list_allow_tests {
         assert!(local_draft_allow("workflow_start").is_none());
     }
 
-    /// #364, #368 : une mission en cours rend sa session autonome (aucune carte), le
+    /// #364, #368 : une mission en cours active le mode autonome sans accorder de droits, le
     /// temps de la mission seulement.
     #[tokio::test]
     async fn a_running_mission_makes_its_session_unattended() {

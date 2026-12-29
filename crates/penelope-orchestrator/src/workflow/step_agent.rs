@@ -143,10 +143,11 @@ pub(super) async fn agent_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
                     .as_str()
                     .map(StepResult::parse)
                     .unwrap_or(StepResult::Completed);
-                return Ok(done(
-                    result,
-                    json!({"result": v["result"], "content": v["content"]}),
-                ));
+                let mut output = json!({"result": v["result"], "content": v["content"]});
+                if result.is_ok() && v["result"].is_string() {
+                    output["verification"] = json!("reported");
+                }
+                return Ok(done(result, output));
             }
         }
         match outcome {

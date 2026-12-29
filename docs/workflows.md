@@ -20,6 +20,14 @@ Un fichier JSON par workflow, dans `workflows/`, nommé `<id>.workflow.json`. L'
 doit être un slug `[a-z0-9-]` **égal au nom du fichier** : une incohérence est une erreur,
 pas un avertissement, parce qu'elle rend le workflow introuvable.
 
+Après un déplacement ou une suppression, lancer `penelope wf list --refresh`.
+Une lecture complète du dossier retire les définitions absentes et rétablit les
+versions de priorité inférieure. Sans autre version, les nouveaux lancements
+manuels et planifiés échouent. Les exécutions déjà lancées gardent leur copie.
+Un fichier invalide ou illisible conserve sa dernière version valide. Si le dossier
+ne peut pas être énuméré en entier, la commande signale l'échec et le registre
+garde toutes ses définitions.
+
 ```json
 {
   "metadata": {
@@ -105,9 +113,17 @@ l'auteur reprend la citation à sa charge.
 }
 ```
 
-**Run autonome** (`"autonomous": true`, #346). Les actions ordinaires du run et de ses
-sous-runs sont préautorisées. Les refus explicites et les réglages sensibles restent
-protégés. Deux décisions restent humaines, y compris dans le workflow livré `backlog`.
+**Run autonome** (`"autonomous": true`, #346, #546). Le run poursuit ses étapes
+dans les limites des autorisations existantes. L’autonomie n’accorde aucun droit
+à un outil, une mission ou un sous-agent. Les lectures permises et les écritures
+couvertes par une règle restent automatiques. Les autres actions attendent une
+décision. Les refus, les doubles confirmations et les hooks s’appliquent à la reprise.
+
+**Migration de `backlog` et des anciens runs.** Examiner le graphe avec
+`penelope wf show <id>`, puis les règles avec `penelope policies`. Valider chaque
+action manquante depuis sa carte ou créer une règle ciblée et révocable. Les
+anciennes cartes sans empreinte demandent un nouvel accord si une confirmation
+reste nécessaire. Aucun droit global n’est créé à la mise à jour.
 
 - Après une écriture dont le résultat est incertain, vérifier le service distant avant
   de choisir « C’est fait », « Relancer » ou « Ignorer ». Relancer autorise une nouvelle
@@ -125,8 +141,8 @@ explicite, visible dans la trace sous `skipped`.
 Le propriétaire décide pour un run déjà lancé, sans le relancer :
 
 - `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes,
-  et les approbations ordinaires qu'ils attendaient sont levées d'office ;
-- `penelope wf control <run> supervised` : retour aux approbations ;
+  sans validation des cartes en attente. Le champ `pending` liste leurs identifiants.
+- `penelope wf control <run> supervised` : retour au mode supervisé sans valider de carte.
 - en conversation, demander à Pénélope de rendre le run autonome passe par l'outil
   `workflow_control`, que tu confirmes sur la carte. Un run ne décide pas de sa propre
   autonomie.
@@ -342,6 +358,42 @@ Sur Telegram, le choix ouvre le formulaire : un champ par écran (boutons pour u
 champ facultatif, récapitulatif puis « Envoyer ». La saisie est validée contre le schéma
 et arrive en objet dans `stepOutput.input`. En ligne de commande :
 `penelope wf control <run> answer --choice Déployer --input '{"environnement": "prod", "version": "1.4.2"}'`.
+
+### Vérifier une sortie avant une décision
+
+Dans `wf trace`, un succès déclaré par `return_value` porte
+`output.verification = "reported"`. Pour exiger une vérification, envoyer
+l'étape `agent` directement vers une étape `verify` avec des contrôles
+`output_equals`. Par exemple, pour une sortie `content` de la forme
+`{"net":169}`, l'auteur fixe la référence dans le fichier du workflow.
+
+```json
+{
+  "id": "controle",
+  "type": "verify",
+  "checks": [
+    {"type":"output_equals","case":"prix_net(199, 15)","pointer":"/net","expected":169}
+  ],
+  "transitions": [
+    {"goto":"decision","condition":{"type":"step_result","result":"passed"}},
+    {"goto":"corriger","condition":{"type":"step_result","result":"failed"}},
+    {"goto":"$blocked"}
+  ]
+}
+```
+
+Le contrôle lit uniquement le dernier `content` déclaré avec succès. Omettre
+`pointer` pour comparer la valeur entière. La comparaison JSON est stricte,
+sans substitution, appel de modèle ni exécution de code. Chaque cas doit avoir
+un libellé et une référence non nulle. Garder les autres contrôles et les
+vérificateurs par modèle dans des étapes séparées.
+
+La branche `passed` s'ouvre si tous les cas concordent. Au premier écart,
+`failed` transmet le contre-exemple et la référence à la correction via
+`{{reason}}` et `{{stepOutput.counterexample}}`. Sans valeur à contrôler,
+la trace porte `verification = "unavailable"` et le résultat vaut `error`.
+Le contrôle atteste les valeurs comparées uniquement. Pour éprouver un programme,
+prévoir séparément des tests explicites dans un environnement isolé.
 
 ## Transitions
 

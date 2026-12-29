@@ -100,9 +100,7 @@ pub struct Settings {
     /// Formulaires des étapes `user` (`input: "form:<id>"`) : JSON Schema d'objet, un champ
     /// par écran sur Telegram.
     pub forms: std::collections::BTreeMap<String, Value>,
-    /// Run autonome (#346) : aucune approbation demandée, ni à lui ni à ses sous-runs ;
-    /// un refus (`deny`) et les réglages sensibles restent gardés. Pour une série lancée
-    /// le matin qui doit tourner seule (`backlog`).
+    /// Run autonome (#546) : aucun droit supplémentaire, même pour les sous-runs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub autonomous: bool,
 }
@@ -402,7 +400,47 @@ impl Default for Step {
     }
 }
 
+/// Référence littérale fournie par l'auteur du workflow (#550).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputCheck {
+    #[serde(rename = "type")]
+    kind: String,
+    pub case: String,
+    #[serde(default)]
+    pub pointer: String,
+    pub expected: Value,
+}
+
 impl Step {
+    /// Les contrôles de sortie forment une étape pure. Ils n'empruntent ni la
+    /// commande de la session ni les critères modifiables par le modèle.
+    pub fn output_checks(&self) -> Result<Option<Vec<OutputCheck>>, String> {
+        if !self.checks.iter().any(|c| c["type"] == "output_equals") {
+            return Ok(None);
+        }
+        if self.kind != "verify" || !self.verifier.is_empty() {
+            return Err("`output_equals` exige une étape `verify` sans modèle".into());
+        }
+        let mut checks = Vec::new();
+        for (i, c) in self.checks.iter().enumerate() {
+            let check: OutputCheck = serde_json::from_value(c.clone())
+                .map_err(|e| format!("contrôle {} : attendu `output_equals` ({e})", i + 1))?;
+            if check.kind != "output_equals"
+                || check.case.trim().is_empty()
+                || (!check.pointer.is_empty() && !check.pointer.starts_with('/'))
+                || check.expected.is_null()
+            {
+                return Err(format!(
+                    "contrôle {} : préciser un cas, un pointeur JSON valide et une référence non nulle",
+                    i + 1
+                ));
+            }
+            checks.push(check);
+        }
+        Ok(Some(checks))
+    }
+
     /// Commande effective pour l'OS courant (§2.10).
     pub fn command_for_os(&self, os: &str) -> Option<String> {
         match &self.command {
@@ -598,6 +636,32 @@ impl Workflow {
                 st.phase.as_str(),
                 if st.network { " · réseau" } else { "" }
             ));
+            // L’aperçu décrit la portée déclarée, sans interpoler les entrées du run.
+            match st.kind.as_str() {
+                "shell" => {
+                    let cwd = if st.cwd.is_empty() {
+                        "{{workdir}}"
+                    } else {
+                        &st.cwd
+                    };
+                    s.push_str(&format!(
+                        "    {} · dossier {} · substitutions {}\n",
+                        penelope_observe::redact_json(&st.command),
+                        penelope_observe::redact(cwd),
+                        if st.quote {
+                            "citées"
+                        } else {
+                            "brutes, hors préautorisation"
+                        }
+                    ));
+                }
+                "tool" => s.push_str(&format!("    {} · règles à chaque appel\n", st.tool)),
+                "agent" | "sub_agent" if !st.tools.is_empty() => s.push_str(&format!(
+                    "    outils proposés (soumis aux règles) : {}\n",
+                    st.tools.join(", ")
+                )),
+                _ => {}
+            }
             for t in &st.transitions {
                 let cond = t
                     .condition

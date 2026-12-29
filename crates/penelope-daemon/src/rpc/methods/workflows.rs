@@ -109,19 +109,12 @@ impl Rpc {
                     .await?;
                     return Ok(json!({"run": run, "answered": choice}));
                 }
-                // Autonomie (#346) : `autonomous` lève aussi les approbations déjà posées
-                // par le run et ses sous-runs ; `supervised` les rétablit pour la suite.
+                // Changer le mode ne signe jamais une carte, même déjà affichée (#546).
                 if matches!(op.as_str(), "autonomous" | "supervised") {
+                    let pending = penelope_orchestrator::workflow::pending_for_run(s, &run).await?;
                     penelope_app::autonomy::set(s, &run, op == "autonomous").await?;
-                    let mut released = Vec::new();
-                    for id in penelope_orchestrator::workflow::pending_of_autonomous(s).await? {
-                        let d = penelope_hitl::Decision::approve_once("autonomie");
-                        if self.decide_and_resume(&id, &d).await.is_ok() {
-                            released.push(id);
-                        }
-                    }
                     return Ok(json!({"run": run, "autonomous": op == "autonomous",
-                                     "released": released}));
+                                     "released": [], "pending": pending}));
                 }
                 // Nouvelle destination du run et de ses sous-runs (#346).
                 if op == "move" {

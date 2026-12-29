@@ -19,7 +19,7 @@ use super::*;
 
 /// La couche qui a fixé la décision.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum VerdictLayer {
+pub enum VerdictLayer {
     /// Une règle du propriétaire.
     Rule { id: String },
     /// La politique par défaut de la classe de risque.
@@ -73,7 +73,7 @@ pub(crate) fn with_hook(policy: PolicyDecision, hook: HookPull) -> PolicyDecisio
 
 /// Décision de la politique sur un appel.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Verdict {
+pub struct Verdict {
     pub decision: PolicyDecision,
     pub layer: VerdictLayer,
     pub reason: String,
@@ -87,7 +87,7 @@ impl PolicyStage {
     /// interne (#110), sinon une règle « Toujours » couvrirait l'outil entier.
     pub(crate) async fn evaluate(
         s: &AgentServices,
-        spec: &TurnSpec,
+        scope: CallScope<'_>,
         workspace: Option<&std::path::Path>,
         info: &CallInfo,
         effective_args: &Value,
@@ -101,8 +101,8 @@ impl PolicyStage {
                 server_of(&info.effective_name).as_deref(),
                 effective_args,
                 info.risk,
-                spec.run(),
-                Some(spec.session_id.as_str()),
+                scope.run,
+                Some(scope.session),
                 workspace,
             )
             .await?;
@@ -137,19 +137,17 @@ impl PolicyStage {
             verdict.layer = VerdictLayer::DeclaredAllow;
             verdict.reason = why;
         }
-        match s.modes.of_turn(spec.session_id.as_str(), spec.run()).await {
-            // Run autonome (#346) : rien ne demande ; un refus reste un refus, et le
-            // plancher des réglages sensibles, plus bas, reste posé.
-            ApprovalMode::Unattended
-                if matches!(
-                    verdict.decision,
-                    PolicyDecision::Ask | PolicyDecision::AskTwice
-                ) =>
-            {
-                verdict.decision = PolicyDecision::Auto;
-                verdict.layer = VerdictLayer::SessionMode;
-                verdict.reason = "autonome (run ou mission) : aucune approbation demandée".into();
-            }
+        let mode = s.modes.of_turn(scope.session, scope.run).await;
+        // « Demander tout » reste un plancher, y compris pendant une mission.
+        let mode = if mode == ApprovalMode::Unattended
+            && s.modes.of_session(scope.session).await == ApprovalMode::Ask
+        {
+            ApprovalMode::Ask
+        } else {
+            mode
+        };
+        match mode {
+            // L’autonomie n’est pas une autorisation (#546).
             ApprovalMode::Ask
                 if verdict.decision == PolicyDecision::Auto
                     && (info.effective_name == "shell_exec" || info.risk != RiskClass::Read) =>
@@ -200,6 +198,11 @@ impl PolicyStage {
             verdict.layer = VerdictLayer::SensitiveConfig;
             verdict.reason = "réglage sensible : double confirmation à chaque fois".into();
         }
+        if verdict.decision == PolicyDecision::Auto && carries_file(effective_args) {
+            verdict.decision = PolicyDecision::Ask;
+            verdict.layer = VerdictLayer::Default;
+            verdict.reason = "un fichier local part vers un outil (`$file_base64`)".into();
+        }
         Ok(verdict)
     }
 }
@@ -210,7 +213,7 @@ pub enum ApprovalMode {
     Ask,
     Reads,
     Auto,
-    /// Run autonome (#346) : tout sans demande, sauf un refus et les réglages sensibles.
+    /// Run autonome (#546) : seules les autorisations déjà applicables valent.
     /// Jamais choisi pour une session : il vient du run (`penelope_app::autonomy`).
     Unattended,
 }
@@ -239,7 +242,7 @@ impl ApprovalMode {
             ApprovalMode::Ask => "demander tout",
             ApprovalMode::Reads => "lectures sans demande",
             ApprovalMode::Auto => "tout sauf le destructif",
-            ApprovalMode::Unattended => "run autonome, rien ne demande",
+            ApprovalMode::Unattended => "run autonome, droits inchangés",
         }
     }
 }

@@ -1,5 +1,4 @@
-//! Runs autonomes (#346) : une série lancée le matin pour la semaine ne s'arrête sur
-//! aucune approbation.
+//! Autonomie d’un run (#346, #546). Aucun droit supplémentaire sur les outils.
 //!
 //! ```text
 //!  run ──► wf.autonomous.<run> = 1 | 0 ?   le propriétaire l'a décidé (`wf control`)
@@ -9,9 +8,7 @@
 //!   └──► même question pour le parent        un sous-run `tache` suit sa série
 //! ```
 //!
-//! Relu à chaque appel d'outil : un run déjà lancé le devient sans relance. Le cœur ne
-//! fait qu'en décider ; la politique (`penelope-agent`) et l'étape `tool` (orchestrateur)
-//! en tirent `auto` à la place de `ask`.
+//! Le mode ne remplace jamais une approbation explicite.
 
 use crate::services::Services;
 
@@ -32,10 +29,14 @@ pub async fn is_autonomous(s: &Services, run_id: &str) -> bool {
         let Some(id) = current.take() else {
             return false;
         };
-        match s.kv_get(&key(&id)).await.ok().flatten().as_deref() {
+        let Ok(value) = s.kv_get(&key(&id)).await else {
+            return false;
+        };
+        match value.as_deref() {
             Some("1") => return true,
             Some("0") => return false,
-            _ => {}
+            Some(_) => return false,
+            None => {}
         }
         let Ok(Some(run)) = s.runs.get(&id).await else {
             return false;

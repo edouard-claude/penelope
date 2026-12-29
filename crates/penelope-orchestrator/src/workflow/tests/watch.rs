@@ -96,13 +96,13 @@ async fn autonomy_comes_from_the_workflow_or_the_owner_and_reaches_sub_runs() {
         .await
         .unwrap();
     assert_eq!(
-        pending_of_autonomous(s).await.unwrap(),
+        pending_for_run(s, &run.id).await.unwrap(),
         Vec::<String>::new()
     );
 }
 
 /// `workflow_status` d'une liste en cours : sa place, le décompte, l'autonomie, et
-/// l'approbation qu'attend le sous-run, avec sa durée ; celle-ci est à lever d'office
+/// l'approbation qu'attend le sous-run, avec sa durée ; celle-ci reste en attente
 /// quand le run est autonome.
 #[tokio::test]
 async fn the_status_says_where_the_list_is_and_what_holds_it() {
@@ -145,9 +145,23 @@ async fn the_status_says_where_the_list_is_and_what_holds_it() {
     );
     assert!(waiting.contains(child.id.as_str()), "{waiting}");
 
+    let other = s
+        .runs
+        .create(
+            &s.workflows.get(&run.workflow_id).unwrap(),
+            "independant",
+            json!({}),
+            None,
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    autonomy::set(s, &other.id, true).await.unwrap();
+    assert!(pending_for_run(s, &other.id).await.unwrap().is_empty());
     autonomy::set(s, &run.id, true).await.unwrap();
     assert_eq!(
-        pending_of_autonomous(s).await.unwrap(),
+        pending_for_run(s, &run.id).await.unwrap(),
         vec![a.id.to_string()]
     );
     assert_eq!(run_status(s, &run.id).await.unwrap()["autonomous"], true);
@@ -249,9 +263,9 @@ async fn a_lost_destination_moves_live_runs_and_schedules() {
 }
 
 /// #358 : un sous-agent lancé depuis l'étape d'un run autonome (`sub_agent_spawn`) travaille
-/// pour ce run : une écriture du shell ne demande rien. Hors run, elle demande.
+/// pour ce run sans obtenir de droit d’écriture supplémentaire.
 #[tokio::test]
-async fn a_sub_agent_spawned_by_an_autonomous_run_asks_nothing() {
+async fn a_sub_agent_cannot_inherit_unapproved_writes() {
     let e = env().await;
     let s = &e.d.services;
     let run = waiting_list(&e, true).await;
@@ -276,8 +290,7 @@ async fn a_sub_agent_spawned_by_an_autonomous_run_asks_nothing() {
         )
     };
     e.p.push(write());
-    e.p.reply("Fait.");
-    penelope_executor::executor::Orchestrator::spawn_sub_agent(
+    let _ = penelope_executor::executor::Orchestrator::spawn_sub_agent(
         &o,
         run.session_id.as_str(),
         penelope_app::ports::SubAgentRequest {
@@ -288,13 +301,8 @@ async fn a_sub_agent_spawned_by_an_autonomous_run_asks_nothing() {
         &owner(),
         &penelope_llm::CancelToken::new(),
     )
-    .await
-    .unwrap();
-    assert!(
-        s.approvals.pending(10).await.unwrap().is_empty(),
-        "{:?}",
-        s.approvals.pending(10).await.unwrap()
-    );
+    .await;
+    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 1);
 
     let chat = s
         .sessions
@@ -302,7 +310,6 @@ async fn a_sub_agent_spawned_by_an_autonomous_run_asks_nothing() {
         .await
         .unwrap();
     e.p.push(write());
-    e.p.reply("Je demande.");
     let _ = penelope_executor::executor::Orchestrator::spawn_sub_agent(
         &o,
         chat.id.as_str(),
@@ -315,5 +322,5 @@ async fn a_sub_agent_spawned_by_an_autonomous_run_asks_nothing() {
         &penelope_llm::CancelToken::new(),
     )
     .await;
-    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 1);
+    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 2);
 }

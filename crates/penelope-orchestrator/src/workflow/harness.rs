@@ -91,7 +91,7 @@ impl Harness {
 
 /// Les registres de la boucle sur ces services, ports en mémoire (mode d'approbation de
 /// la configuration, ni instantanés, ni audit de cache, ni jobs).
-/// Modes du harnais : ceux des sessions, et un run autonome n'en demande aucun, comme
+/// Modes du harnais : ceux des sessions, et le mode autonome vient du run, comme
 /// dans le daemon (`KvModes`, #346).
 struct RunModes {
     services: Arc<Services>,

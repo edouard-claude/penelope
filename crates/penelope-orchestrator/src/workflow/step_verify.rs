@@ -241,8 +241,69 @@ fn mark_criteria(v: &Value, criteria: &mut [Value]) {
     }
 }
 
+/// #550 : comparer la dernière sortie, jamais le résultat d'une visite antérieure.
+/// Le motif transmis à la correction ne reprend que le cas écrit par l'auteur.
+fn verify_output(last: &Value, checks: &[penelope_workflow::model::OutputCheck]) -> StepOutcome {
+    let unavailable = |reason: &str| {
+        done(
+            StepResult::Error,
+            json!({"verification":"unavailable", "error":reason}),
+        )
+    };
+    if last["verification"] != "reported" || last["content"].is_null() {
+        return unavailable("Aucune sortie déclarée à vérifier.");
+    }
+    for check in checks {
+        let Some(actual) = last["content"].pointer(&check.pointer) else {
+            return unavailable(&format!("Valeur absente pour le cas « {} ».", check.case));
+        };
+        if actual != &check.expected {
+            return done(
+                StepResult::Failed,
+                json!({
+                    "verification":"failed",
+                    "counterexample":{"case":check.case, "pointer":check.pointer, "expected":check.expected},
+                    "error":format!("Contre-exemple « {} » : valeur attendue {}.", check.case, check.expected)
+                }),
+            );
+        }
+    }
+    done(
+        StepResult::Passed,
+        json!({"verification":"passed","checked":checks.len()}),
+    )
+}
+
+fn criteria_of<'a>(step: &'a Step, metadata: &Value) -> (&'a str, Vec<Value>) {
+    let key = if step.criteria_key.is_empty() {
+        "criteria"
+    } else {
+        &step.criteria_key
+    };
+    let criteria: Vec<Value> = metadata
+        .get(key)
+        .and_then(|c| c.as_array())
+        .cloned()
+        .unwrap_or_default();
+    (key, criteria)
+}
+
+fn output_gate(ctx: &StepCtx<'_>) -> Option<StepOutcome> {
+    match ctx.step.output_checks() {
+        Ok(Some(checks)) => Some(verify_output(&ctx.run.step_outputs["__last"], &checks)),
+        Err(error) => Some(done(
+            StepResult::Error,
+            json!({"verification":"unavailable", "error":error}),
+        )),
+        Ok(None) => None,
+    }
+}
+
 /// `verify` : contrôles puis vérificateur ; met à jour les critères.
 pub(super) async fn verify_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> {
+    if let Some(result) = output_gate(ctx) {
+        return Ok(result);
+    }
     let s = ctx.s();
     let step = ctx.step;
     let metadata = session_metadata(s, &ctx.run.session_id).await;
@@ -334,16 +395,7 @@ pub(super) async fn verify_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome
         ));
     }
 
-    let key = if step.criteria_key.is_empty() {
-        "criteria"
-    } else {
-        &step.criteria_key
-    };
-    let mut criteria: Vec<Value> = metadata
-        .get(key)
-        .and_then(|c| c.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let (key, mut criteria) = criteria_of(step, &metadata);
     let mut verdict_ok = true;
     let mut verdict = Value::Null;
     if !step.verifier.is_empty() {

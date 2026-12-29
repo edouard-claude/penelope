@@ -122,6 +122,68 @@ async fn parameters_are_checked_before_anything_starts() {
     );
 }
 
+/// #547 : le registre gouverne les nouveaux départs, le snapshot gouverne le run en cours.
+#[tokio::test]
+async fn removal_prevents_new_manual_and_scheduled_runs_but_keeps_the_snapshot() {
+    let e = env().await;
+    let s = &e.d.services;
+    install(
+        &e.d,
+        wf(
+            "archive",
+            "choix",
+            json!([{
+                "id":"choix", "type":"user", "template":"question", "choices":["A","B"],
+                "transitions":[{"goto":"$done"}]
+            }]),
+        ),
+    )
+    .await;
+    let run = start_run(&e.d, "archive", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let schedule = s
+        .schedules
+        .create(
+            penelope_workflow::TriggerKind::Interval,
+            json!({"every_ms":3600000}),
+            json!({"type":"workflow","workflowId":"archive","params":{}}),
+            json!({}),
+        )
+        .await
+        .unwrap();
+    let dir = s.platform.dirs.workflows();
+    let isolated = dir.with_extension("archive");
+    std::fs::rename(&dir, &isolated).unwrap();
+    assert!(s.refresh_user_workflows().await.is_err());
+    assert!(s.workflows.get("archive").is_some());
+    std::fs::rename(&isolated, &dir).unwrap();
+    std::fs::remove_file(dir.join("archive.workflow.json")).unwrap();
+    s.refresh_user_workflows().await.unwrap();
+
+    assert!(!s.workflows.ids().iter().any(|id| id == "archive"));
+    assert!(
+        start_run(&e.d, "archive", json!({}), &owner(), None, 0)
+            .await
+            .unwrap_err()
+            .contains("introuvable")
+    );
+    let report = crate::scheduler::run_now(&e.d, &e.d.scheduler(), &schedule.id)
+        .await
+        .unwrap();
+    assert!(
+        report["errors"][0][1]
+            .as_str()
+            .unwrap()
+            .contains("introuvable"),
+        "{report}"
+    );
+    assert_eq!(s.runs.list(None, 10).await.unwrap().len(), 1);
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    answer(&e.d, &run.id, "choix.0", "A", None).await.unwrap();
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Done);
+}
+
 #[tokio::test]
 async fn a_question_waits_for_the_owner_then_follows_the_choice() {
     let e = env().await;

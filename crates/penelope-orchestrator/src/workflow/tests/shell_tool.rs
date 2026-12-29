@@ -138,3 +138,124 @@ async fn tool_step_errors_are_reported_in_the_step_output() {
     assert_eq!(out["error"], out["text"], "{out}");
     assert!(!out["text"].as_str().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_shell_plan_does_not_authorize_an_unrelated_directory_or_raw_substitution() {
+    for step in [
+        json!({"command":"true","cwd":"../ailleurs"}),
+        json!({"command":"echo {{run.id}} > resultat","quote":false}),
+    ] {
+        let e = env().await;
+        let run = run_one(
+            &e,
+            "portee",
+            json!({
+                "id":"etape", "type":"shell","command":step["command"],
+                "quote":step["quote"].as_bool().unwrap_or(true),
+                "cwd":step["cwd"].as_str().unwrap_or(""),"transitions":outcomes()
+            }),
+        )
+        .await;
+        assert_eq!(run.state, RunState::Blocked, "{:?}", run.step_outputs);
+        assert!(run.step_outputs["etape"]["exitCode"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn workflow_and_chat_cover_the_same_effective_arguments() {
+    for alias in [false, true] {
+        let e = env().await;
+        let args = json!({"path":"{{workdir}}/piece","content":"attendu"});
+        let run = run_one(
+            &e,
+            "portee",
+            json!({
+                "id":"etape","type":"tool","tool":"fs_write","args":args,"transitions":outcomes()
+            }),
+        )
+        .await;
+        let file = std::path::Path::new(run.workdir.as_deref().unwrap()).join("piece");
+        assert!(!file.exists());
+        let cards = e.d.services.approvals.pending(3).await.unwrap();
+        assert_eq!(cards.len(), 1, "{:?}", run.step_outputs);
+        let card = &cards[0];
+        let effective = json!({"path":file,"content":"attendu"});
+        assert_eq!(card.subject, "fs_write");
+        assert_eq!(card.payload["arguments"], effective);
+        assert_eq!(
+            card.payload["args_digest"],
+            penelope_agent::args_digest(&effective)
+        );
+        let wf = e.d.services.workflows.get("portee").unwrap();
+        let spec = TurnSpec {
+            session_id: run.session_id.as_str().into(),
+            run_id: Some(run.id.as_str().into()),
+            turn_id: None,
+            model_id: "mock/model".into(),
+            fallback_models: vec![],
+            tools: vec![],
+            allowed_tools: vec![],
+            cancel: CancelToken::new(),
+        };
+        let ctx = StepCtx {
+            d: &e.d,
+            run: &run,
+            wf: &wf,
+            step: &wf.steps[0],
+            attempt: 0,
+            cancel: &spec.cancel,
+        };
+        let (tool, arguments) = if alias {
+            ("tool_call", json!({"name":"fs_write","args":effective}))
+        } else {
+            ("fs_write", effective)
+        };
+        e.p.push(Scripted::ToolCalls(
+            String::new(),
+            vec![ToolCall {
+                id: "test".into(),
+                name: tool.into(),
+                arguments,
+            }],
+        ));
+        let result = AgentLoop::new(e.d.agent.clone(), e.p.clone())
+            .run_conversation(
+                &spec,
+                &MemoryConversation::new("Test", "Écris."),
+                &ctx.executor().await,
+                &NullSink,
+            )
+            .await
+            .unwrap();
+        let TurnOutcome::AwaitingApproval { approval_id } = result else {
+            panic!("{result:?}")
+        };
+        let chat =
+            e.d.services
+                .approvals
+                .get(&approval_id)
+                .await
+                .unwrap()
+                .unwrap();
+        for field in [
+            "tool",
+            "arguments",
+            "args_digest",
+            "double",
+            "every_time",
+            "reason",
+        ] {
+            assert_eq!(chat.payload[field], card.payload[field], "{field}");
+        }
+        assert!(!file.exists());
+        penelope_agent::decide_approval(
+            &e.d.agent,
+            &card.id.0,
+            &penelope_hitl::Decision::approve_once("test"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Done);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "attendu");
+    }
+}

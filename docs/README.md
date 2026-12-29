@@ -116,3 +116,5 @@ daemon par la socket locale.
 - [0024](decisions/0024-oauth-pour-serveurs-stdio.md) : un serveur MCP stdio peut s'autoriser par OAuth (`oauth_issuer`) ; le jeton est injecté au lancement par `${OAUTH_ACCESS_TOKEN}` et le serveur est relancé avant son expiration.
 - [0025](decisions/0025-workflows-pipelines-missions-code.md) : les workflows pour les pipelines, les missions pour le code ; l'étape `mission` fait le pont, `backlog` lance une mission par tâche, `tache` n'est plus livré ; `build-verify` reste l'ancre des plans en phases.
 - [0026](decisions/0026-toujours-vaut-toujours.md) : « Toujours » vaut toujours ; une règle « Toujours » s'applique aussi à un appel de classe destructive, sa carte la propose derrière la seconde confirmation, un outil MCP retrouve son bouton ; « Pour cette session » n'abaisse pas une double confirmation, et un réglage sensible redemande à chaque fois.
+- [0027](decisions/0027-provenance-memoire.md) précise comment les sources externes contraignent les écritures de mémoire après un changement de tour.
+- [0028](decisions/0028-autorisation-outils.md) définit la portée des accords pour les workflows, missions et conversations.

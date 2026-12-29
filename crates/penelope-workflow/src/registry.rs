@@ -7,7 +7,7 @@ use crate::model::Workflow;
 use crate::validate::{Known, Report};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
@@ -54,7 +54,9 @@ impl std::fmt::Display for LoadError {
 
 #[derive(Default)]
 struct State {
-    workflows: BTreeMap<String, Entry>,
+    // Par identifiant, la dernière entrée est active. Conserver aussi les sources
+    // masquées pour rétablir leur dernière version valide dès un retrait (#547).
+    workflows: BTreeMap<String, Vec<Entry>>,
     errors: Vec<LoadError>,
     generation: u64,
 }
@@ -63,6 +65,8 @@ struct State {
 #[derive(Clone, Default)]
 pub struct WorkflowRegistry {
     state: Arc<RwLock<State>>,
+    // Deux relectures ne doivent pas republier leurs résultats dans l'ordre inverse.
+    reload: Arc<Mutex<()>>,
 }
 
 impl WorkflowRegistry {
@@ -80,11 +84,11 @@ impl WorkflowRegistry {
                 if report.is_valid() {
                     g.workflows.insert(
                         w.metadata.id.clone(),
-                        Entry {
+                        vec![Entry {
                             workflow: w,
                             scope: Scope::Bundled,
                             path: None,
-                        },
+                        }],
                     );
                 } else {
                     g.errors.push(LoadError {
@@ -98,115 +102,97 @@ impl WorkflowRegistry {
         r
     }
 
-    /// Charge un répertoire. Les fichiers invalides sont **rejetés**, les précédents
-    /// restent en place.
+    /// Réconcilie les sources du répertoire après une énumération complète (#547).
+    /// Une source illisible ou invalide conserve sa dernière version valide.
     pub fn load_dir(&self, dir: &Path, scope: Scope, known: &Known) -> usize {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return 0;
+        self.try_load_dir(dir, scope, known).unwrap_or_default()
+    }
+
+    /// Une demande explicite de rafraîchissement doit signaler toute énumération
+    /// incomplète au client, même si les anciennes définitions restent consultables.
+    pub fn try_load_dir(&self, dir: &Path, scope: Scope, known: &Known) -> std::io::Result<usize> {
+        let _reload = self.reload.lock().unwrap_or_else(|p| p.into_inner());
+        let files = match read_directory(dir) {
+            Ok(files) => files,
+            Err(error) => {
+                let mut g = self.state.write().unwrap_or_else(|p| p.into_inner());
+                g.errors.retain(|e| e.path != dir);
+                g.errors.push(load_error(dir, error.to_string()));
+                return Err(error);
+            }
         };
-        let mut paths: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().ends_with(".workflow.json"))
-                    .unwrap_or(false)
-            })
-            .collect();
-        paths.sort();
-        // Un workflow du répertoire peut en appeler un autre du même répertoire, rangé
-        // après lui (`backlog-clickup` appelle `tache-clickup`, #338) : les identifiants
-        // du répertoire sont connus avant la validation de chacun.
-        let mut known = known.clone();
-        known.workflow_ids.extend(paths.iter().filter_map(|p| {
-            let raw = std::fs::read_to_string(p).ok()?;
-            Some(Workflow::from_json(&raw).ok()?.metadata.id)
-        }));
-        let known = &known;
-
-        let mut loaded = 0;
         let mut g = self.state.write().unwrap_or_else(|p| p.into_inner());
-        g.errors.retain(|e| !e.path.starts_with(dir));
+        g.errors
+            .retain(|e| e.path != dir && e.path.parent() != Some(dir));
+        let mut known = known.clone();
+        g.workflows.retain(|id, sources| {
+            sources.retain(|e| {
+                e.scope != scope
+                    || e.path
+                        .as_ref()
+                        .is_none_or(|path| path.parent() != Some(dir) || files.contains_key(path))
+            });
+            if sources.is_empty() {
+                known.workflow_ids.remove(id);
+            }
+            !sources.is_empty()
+        });
 
-        for p in paths {
-            let stem = p
-                .file_name()
-                .map(|n| n.to_string_lossy().replace(".workflow.json", ""))
-                .unwrap_or_default();
-            let raw = match std::fs::read_to_string(&p) {
-                Ok(r) => r,
-                Err(e) => {
-                    g.errors.push(LoadError {
-                        path: p.clone(),
-                        report: Report {
-                            issues: vec![crate::validate::Issue {
-                                path: "/".into(),
-                                message: e.to_string(),
-                                severity: crate::validate::Severity::Error,
-                            }],
-                        },
-                    });
-                    continue;
-                }
-            };
-            let w = match Workflow::from_json(&raw) {
+        // Les appels entre fichiers du même dossier se valident dans les deux sens
+        // (#338). Le contenu lu une seule fois sert aussi à la publication.
+        known.workflow_ids.extend(
+            files
+                .values()
+                .filter_map(|file| Some(file.as_ref().ok()?.metadata.id.clone())),
+        );
+        let mut loaded = 0;
+        for (path, file) in files {
+            let workflow = match file {
                 Ok(w) => w,
-                Err(e) => {
-                    g.errors.push(LoadError {
-                        path: p.clone(),
-                        report: Report {
-                            issues: vec![crate::validate::Issue {
-                                path: "/".into(),
-                                message: format!("JSON invalide : {e}"),
-                                severity: crate::validate::Severity::Error,
-                            }],
-                        },
-                    });
+                Err(message) => {
+                    g.errors.push(load_error(&path, message));
                     continue;
                 }
             };
-            let report = crate::validate::validate(&w, Some(&stem), known);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let report =
+                crate::validate::validate(&workflow, name.strip_suffix(".workflow.json"), &known);
             if !report.is_valid() {
-                g.errors.push(LoadError {
-                    path: p.clone(),
-                    report,
-                });
-                // La version précédente reste active : on ne retire rien.
+                g.errors.push(LoadError { path, report });
                 continue;
             }
-            let id = w.metadata.id.clone();
-            let replace = match g.workflows.get(&id) {
-                Some(existing) => scope.priority() >= existing.scope.priority(),
-                None => true,
-            };
-            if replace {
-                g.workflows.insert(
-                    id,
-                    Entry {
-                        workflow: w,
-                        scope,
-                        path: Some(p),
-                    },
-                );
+
+            let sources = g.workflows.entry(workflow.metadata.id.clone()).or_default();
+            sources.retain(|e| e.scope != scope || e.path.as_ref() != Some(&path));
+            let index = sources.partition_point(|e| e.scope <= scope);
+            if index == sources.len() {
                 loaded += 1;
             }
+            sources.insert(
+                index,
+                Entry {
+                    workflow,
+                    scope,
+                    path: Some(path),
+                },
+            );
         }
         g.generation += 1;
-        loaded
+        Ok(loaded)
     }
 
     pub fn get(&self, id: &str) -> Option<Workflow> {
         self.state
             .read()
             .ok()
-            .and_then(|g| g.workflows.get(id).map(|e| e.workflow.clone()))
+            .and_then(|g| g.workflows.get(id)?.last().map(|e| e.workflow.clone()))
     }
 
     pub fn entry(&self, id: &str) -> Option<Entry> {
         self.state
             .read()
             .ok()
-            .and_then(|g| g.workflows.get(id).cloned())
+            .and_then(|g| g.workflows.get(id)?.last().cloned())
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -219,7 +205,12 @@ impl WorkflowRegistry {
     pub fn all(&self) -> Vec<Entry> {
         self.state
             .read()
-            .map(|g| g.workflows.values().cloned().collect())
+            .map(|g| {
+                g.workflows
+                    .values()
+                    .filter_map(|v| v.last().cloned())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -254,6 +245,40 @@ impl WorkflowRegistry {
         penelope_kernel::config::atomic_write(&path, w.to_json().as_bytes())
             .map_err(|e| e.to_string())?;
         Ok(path)
+    }
+}
+
+fn read_directory(dir: &Path) -> std::io::Result<BTreeMap<PathBuf, Result<Workflow, String>>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".workflow.json")
+        {
+            let path = entry.path();
+            let workflow = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|raw| {
+                    Workflow::from_json(&raw).map_err(|e| format!("JSON invalide : {e}"))
+                });
+            files.insert(path, workflow);
+        }
+    }
+    Ok(files)
+}
+
+fn load_error(path: &Path, message: String) -> LoadError {
+    LoadError {
+        path: path.to_owned(),
+        report: Report {
+            issues: vec![crate::validate::Issue {
+                path: "/".into(),
+                message,
+                severity: crate::validate::Severity::Error,
+            }],
+        },
     }
 }
 
@@ -346,6 +371,60 @@ mod tests {
         .unwrap();
         r.load_dir(dir.path(), Scope::User, &known());
         assert_eq!(r.entry("tache").unwrap().scope, Scope::User);
+    }
+
+    #[test]
+    fn removal_restores_the_latest_valid_hidden_source() {
+        let r = WorkflowRegistry::with_bundled(&known());
+        let user = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let mut w = sample("review");
+        let u = r.write(user.path(), &w, &known()).unwrap();
+        w.metadata.name = "Dépôt".into();
+        let local = r.write(workspace.path(), &w, &known()).unwrap();
+        r.load_dir(user.path(), Scope::User, &known());
+        r.load_dir(workspace.path(), Scope::Workspace, &known());
+
+        w.metadata.name = "Nouvelle version".into();
+        r.write(user.path(), &w, &known()).unwrap();
+        r.load_dir(user.path(), Scope::User, &known());
+        assert_eq!(r.get("review").unwrap().metadata.name, "Dépôt");
+        std::fs::write(&u, "{").unwrap();
+        r.load_dir(user.path(), Scope::User, &known());
+        std::fs::remove_file(local).unwrap();
+        r.load_dir(workspace.path(), Scope::Workspace, &known());
+        assert_eq!(r.get("review").unwrap().metadata.name, "Nouvelle version");
+        assert_eq!(r.errors()[0].path, u);
+
+        std::fs::remove_file(u).unwrap();
+        r.load_dir(user.path(), Scope::User, &known());
+        assert_eq!(r.entry("review").unwrap().scope, Scope::Bundled);
+        assert!(r.errors().is_empty());
+    }
+
+    #[test]
+    fn read_errors_do_not_count_as_deletions() {
+        let r = WorkflowRegistry::new();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("workflows");
+        let path = r.write(&dir, &sample("test"), &known()).unwrap();
+        r.load_dir(&dir, Scope::User, &known());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        r.load_dir(&dir, Scope::User, &known());
+        assert_eq!(r.errors()[0].path, path);
+        assert!(r.get("test").is_some());
+
+        let saved = root.path().join("archive");
+        std::fs::rename(&dir, &saved).unwrap();
+        r.load_dir(&dir, Scope::User, &known());
+        assert!(r.errors().iter().any(|e| e.path == dir));
+        assert!(r.get("test").is_some());
+
+        std::fs::create_dir(&dir).unwrap();
+        r.load_dir(&dir, Scope::User, &known());
+        assert!(r.errors().is_empty());
+        assert!(r.ids().is_empty());
     }
 
     /// CA 12 : un workflow invalide déposé par `scp` est rejeté avec un message précis ;
