@@ -1292,3 +1292,16 @@ async fn stale_check_never_starts_for_the_replacement_generation() {
     assert_eq!(check::verify(&s, &m, "true").await, Verdict::Interrupted);
     assert!(s.jobs.is_empty());
 }
+
+#[tokio::test]
+async fn turn_recovery_leaves_scheduled_missions_to_the_effect_ledger() {
+    let (_dir, s) = services().await;
+    let sid = "reminder:thomas:123";
+    let m = Mission::running(sid, sid.into(), "texte".into(), &Origin::Cli, 123, 456);
+    save(&s, &m).await.unwrap();
+    let ports = Ports::default();
+    continuation::recover(&s, &ports).await.unwrap();
+    assert!(is_running(&s, sid).await);
+    assert!(ports.queued.lock().unwrap().is_empty());
+    assert!(ports.notified.lock().unwrap().is_empty());
+}

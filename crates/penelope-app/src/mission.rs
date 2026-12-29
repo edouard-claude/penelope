@@ -25,6 +25,10 @@
 use crate::bus::Origin;
 use crate::outcome::TurnOutcome;
 use crate::services::Services;
+use penelope_store::{
+    kv_get, kv_set,
+    rusqlite::{Connection, Transaction},
+};
 use serde::{Deserialize, Serialize};
 
 /// Mot de fin d'une mission réussie, dans la réponse du modèle.
@@ -146,6 +150,38 @@ pub struct Mission {
 }
 
 impl Mission {
+    fn running(
+        session_id: &str,
+        generation: String,
+        goal: String,
+        origin: &Origin,
+        started_ms: i64,
+        deadline_ms: i64,
+    ) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            generation,
+            goal,
+            started_ms,
+            deadline_ms,
+            origin: origin.to_value(),
+            state: State::Running,
+            check: None,
+            cwd: None,
+            hook: None,
+            budget_usd: 0.0,
+            turns: 0,
+            idle: 0,
+            failures: 0,
+            red: 0,
+            note: String::new(),
+            repo: None,
+            branch: None,
+            host: None,
+            hold: None,
+        }
+    }
+
     /// Rangée par son run (#456) : à ne pas confondre avec l'attente qu'elle rend
     /// d'elle-même au propriétaire.
     pub fn parked(&self) -> bool {
@@ -192,14 +228,28 @@ pub fn key(session_id: &str) -> String {
     format!("mission.{session_id}")
 }
 
+fn current(conn: &Connection, sid: &str) -> penelope_store::Result<Option<Mission>> {
+    Ok(kv_get(conn, &key(sid))?
+        .map(|raw| serde_json::from_str(&raw))
+        .transpose()?)
+}
+
+fn save_in(tx: &Transaction<'_>, m: &Mission) -> penelope_store::Result<()> {
+    kv_set(tx, &key(&m.session_id), &serde_json::to_string(m)?)
+}
+
 pub async fn load(s: &Services, session_id: &str) -> Option<Mission> {
-    let raw = s.kv_get(&key(session_id)).await.ok()??;
-    serde_json::from_str(&raw).ok()
+    let sid = session_id.to_string();
+    s.store
+        .read(move |conn| current(conn, &sid))
+        .await
+        .ok()
+        .flatten()
 }
 
 pub async fn save(s: &Services, m: &Mission) -> anyhow::Result<()> {
-    s.kv_set(&key(&m.session_id), &serde_json::to_string(m)?)
-        .await
+    let m = m.clone();
+    Ok(s.store.write(move |tx| save_in(tx, &m)).await?)
 }
 
 /// Écrit `m` si la mission enregistrée n'est pas finie ; sinon rend faux sans rien écrire.
@@ -209,12 +259,11 @@ pub async fn save(s: &Services, m: &Mission) -> anyhow::Result<()> {
 /// d'attente d'un run (#456) appartient à `hold` : posée entre-temps, un tour qui continue
 /// la garde, une fin l'efface.
 async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
-    let (k, mut next) = (key(&m.session_id), m.clone());
+    let mut next = m.clone();
     let written = s
         .store
         .write(move |tx| {
-            let Some(stored) = penelope_store::kv_get(tx, &k)?
-                .and_then(|raw| serde_json::from_str::<Mission>(&raw).ok())
+            let Some(stored) = current(tx, &next.session_id)?
                 .filter(|m| m.live() && m.generation == next.generation)
             else {
                 return Ok(None);
@@ -226,7 +275,7 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
                 )?;
             }
             next.hold = stored.hold.filter(|_| next.state == State::Running);
-            penelope_store::kv_set(tx, &k, &serde_json::to_string(&next)?)?;
+            save_in(tx, &next)?;
             Ok(Some(next))
         })
         .await?;
@@ -333,9 +382,6 @@ pub async fn start(
     let now = s.clock.now_ms();
     let hours = req.hours.filter(|h| *h > 0.0).unwrap_or(DEFAULT_HOURS);
     let m = Mission {
-        generation: penelope_kernel::ids::Ulid::new().to_string(),
-        session_id: session_id.to_string(),
-        goal,
         check: req.check.filter(|c| !c.trim().is_empty()),
         cwd,
         hook: req.hook.filter(|c| !c.trim().is_empty()),
@@ -343,19 +389,17 @@ pub async fn start(
             .budget_usd
             .filter(|b| *b > 0.0)
             .unwrap_or(DEFAULT_BUDGET_USD),
-        started_ms: now,
-        deadline_ms: now + (hours * 3_600_000.0) as i64,
-        origin: origin.to_value(),
-        state: State::Running,
-        turns: 0,
-        idle: 0,
-        failures: 0,
-        red: 0,
-        note: String::new(),
         repo,
         branch,
         host,
-        hold: None,
+        ..Mission::running(
+            session_id,
+            penelope_kernel::ids::Ulid::new().to_string(),
+            goal,
+            origin,
+            now,
+            now + (hours * 3_600_000.0) as i64,
+        )
     };
     save(s, &m).await?;
     if m.host.is_none()
@@ -787,6 +831,7 @@ pub mod check;
 pub mod continuation;
 pub mod hold;
 pub mod relay;
+pub(crate) mod scheduled;
 pub mod worktree;
 pub use check::{Verdict, remote_request, run_check, run_check_remote};
 pub use hold::{Held, Hold, Relaunch, hold, release};

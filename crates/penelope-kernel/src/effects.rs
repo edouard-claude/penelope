@@ -210,7 +210,19 @@ pub struct Dispatched<'a> {
 
 impl<'a> Ready<'a> {
     pub async fn dispatch(self) -> Result<Dispatched<'a>> {
-        let attempt = self.ledger.begin(self.id).await?;
+        self.dispatch_if(|_| Ok(true)).await
+    }
+
+    /// Vérifie la condition locale sous le même verrou que le passage à
+    /// dispatching. Un refus laisse l'intention intacte. Aucun appel externe
+    /// dans la condition, le droit d'envoi n'est rendu qu'après le commit.
+    pub async fn dispatch_if(
+        self,
+        eligible: impl FnOnce(&rusqlite::Transaction<'_>) -> penelope_store::Result<bool>
+        + Send
+        + 'static,
+    ) -> Result<Dispatched<'a>> {
+        let attempt = self.ledger.begin(self.id, eligible).await?;
         Ok(Dispatched {
             ready: self,
             attempt,
@@ -364,14 +376,23 @@ impl EffectLedger {
     /// l'effet serait rejoué sans question. Le fsync rend aussi durable l'insertion de
     /// `plan`.
     pub async fn dispatching(&self, id: &EffectId) -> Result<()> {
-        self.begin(id).await.map(drop)
+        self.prepare(id).dispatch().await.map(drop)
     }
 
-    async fn begin(&self, id: &EffectId) -> Result<i64> {
+    async fn begin(
+        &self,
+        id: &EffectId,
+        eligible: impl FnOnce(&rusqlite::Transaction<'_>) -> penelope_store::Result<bool>
+        + Send
+        + 'static,
+    ) -> Result<i64> {
         let ts = self.clock.now_rfc3339();
         let id_s = id.0.clone();
         let n = self
             .transition(id, move |tx| {
+                if !eligible(tx)? {
+                    return Ok(None);
+                }
                 Ok(tx.query_row(
                     "UPDATE effects SET state='dispatching', attempts = attempts + 1, updated_at=?2
                      WHERE id=?1 AND state='planned' AND NOT EXISTS (SELECT 1 FROM effects u WHERE u.state='unknown' AND u.idempotent=0 AND u.tool IS effects.tool AND u.request=effects.request)
@@ -380,7 +401,7 @@ impl EffectLedger {
                 ).optional()?)
             })
             .await?;
-        n.ok_or_else(|| KernelError::Conflict("l'effet n'est plus dans l'état 'planned'".into()))
+        n.ok_or_else(|| KernelError::Conflict("l'effet ne peut plus être réservé".into()))
     }
 
     /// `→ completed`, durable pour un effet non idempotent (#75) : un résultat perdu
@@ -488,20 +509,29 @@ impl EffectLedger {
     }
 
     pub async fn get(&self, id: &EffectId) -> Result<Option<Effect>> {
-        let id = id.0.clone();
+        self.lookup("id", id.0.clone()).await
+    }
+
+    /// Lecture seule, même pour une intention jamais partie. Contrairement à
+    /// `plan`, la consultation ne crée ni ne réarme un effet.
+    pub async fn find(&self, spec: &EffectSpec) -> Result<Option<Effect>> {
+        self.lookup("idem_key", spec.idem_key()).await
+    }
+
+    async fn lookup(&self, column: &'static str, value: String) -> Result<Option<Effect>> {
         Ok(self
             .store
             .read(move |c| {
-                let mut st = c.prepare(
-                    "SELECT id, run_id, session_id, step_id, idem_key, kind, tool, request,
-                            state, result, error, attempts, idempotent
-                     FROM effects WHERE id = ?1",
-                )?;
-                let mut rows = st.query([&id])?;
-                match rows.next()? {
-                    Some(r) => Ok(Some(row_to_effect(r)?)),
-                    None => Ok(None),
-                }
+                Ok(c.query_row(
+                    &format!(
+                        "SELECT id, run_id, session_id, step_id, idem_key, kind, tool, request,
+                        state, result, error, attempts, idempotent
+                     FROM effects WHERE {column} = ?1"
+                    ),
+                    [value],
+                    row_to_effect,
+                )
+                .optional()?)
             })
             .await?)
     }
@@ -597,6 +627,32 @@ mod tests {
             Planned::Fresh(id) => Some(id),
             _ => None,
         }
+    }
+
+    #[tokio::test]
+    async fn lookup_neither_plans_nor_rearms() {
+        let ledger = ledger(Store::open_memory().unwrap());
+        assert!(ledger.find(&spec()).await.unwrap().is_none());
+        assert_eq!(
+            ledger.count_by_state(EffectState::Planned).await.unwrap(),
+            0
+        );
+        let id = fresh(ledger.plan(spec()).await.unwrap()).unwrap();
+        ledger
+            .prepare(&id)
+            .dispatch()
+            .await
+            .unwrap()
+            .fail("échec".into())
+            .await
+            .unwrap();
+        let found = ledger.find(&spec()).await.unwrap().unwrap();
+        assert_eq!(found.id, id);
+        assert_eq!(found.state, EffectState::Failed);
+        assert_eq!(
+            ledger.get(&id).await.unwrap().unwrap().state,
+            EffectState::Failed
+        );
     }
 
     #[tokio::test]

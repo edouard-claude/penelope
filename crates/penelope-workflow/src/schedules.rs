@@ -21,7 +21,11 @@
 use penelope_kernel::clock::SharedClock;
 use penelope_kernel::cron::Cron;
 use penelope_kernel::time::InstantExt as _;
-use penelope_store::{Store, rusqlite::params};
+use penelope_store::{
+    Store,
+    rusqlite::params,
+    schedules::{self, SELECT, ScheduleRow, streak},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -425,28 +429,21 @@ impl ScheduleStore {
         let next = s
             .next_after(self.clock.now_ms(), &self.timezone)
             .map(ms_to_rfc3339);
-        let row = Schedule {
+        let row = ScheduleRow {
+            id: s.id.clone(),
+            kind: kind.as_str().into(),
+            spec: s.spec.to_string(),
+            target: s.target.to_string(),
+            dedup: s.dedup.to_string(),
+            state: s.state.clone(),
+            last_run: None,
             next_run: next.clone(),
-            ..s.clone()
         };
         let now = self.clock.now_rfc3339();
         self.store
             .write(move |tx| {
-                tx.execute(
-                    "INSERT INTO schedules(id, kind, spec, target, dedup, state, next_run,
-                        created_at, updated_at)
-                     VALUES(?1,?2,?3,?4,?5,'active',?6,?7,?7)",
-                    params![
-                        row.id,
-                        row.kind.as_str(),
-                        row.spec.to_string(),
-                        row.target.to_string(),
-                        row.dedup.to_string(),
-                        row.next_run,
-                        now
-                    ],
-                )?;
-                if row.kind == TriggerKind::Event {
+                row.insert(tx, &now)?;
+                if kind == TriggerKind::Event {
                     baseline(tx, &row.id)?;
                 }
                 Ok(())
@@ -554,14 +551,7 @@ impl ScheduleStore {
     pub async fn get(&self, id: &str) -> penelope_store::Result<Option<Schedule>> {
         let id = id.to_string();
         self.store
-            .read(move |c| {
-                let mut st = c.prepare(&format!("{SELECT} WHERE id = ?1"))?;
-                let mut rows = st.query([&id])?;
-                match rows.next()? {
-                    Some(r) => Ok(Some(row_to_schedule(r)?)),
-                    None => Ok(None),
-                }
-            })
+            .read(move |c| schedules::get(c, &id, row_to_schedule))
             .await
     }
 
@@ -585,14 +575,7 @@ impl ScheduleStore {
         self.store
             .write(move |tx| {
                 let closed = streak_closed(tx, &id, err.is_none())?;
-                tx.execute(
-                    &format!(
-                        "UPDATE schedules SET last_run = ?2, next_run = ?3, runs = runs + 1,
-                            last_error = ?4, updated_at = ?2, {} WHERE id = ?1",
-                        streak("?4")
-                    ),
-                    params![id, now, next, err],
-                )?;
+                schedules::mark_run(tx, &id, &now, next.as_deref(), err.as_deref(), &now)?;
                 Ok(closed)
             })
             .await
@@ -902,19 +885,6 @@ impl ScheduleStore {
 pub const NO_NEXT_RUN: &str = "aucun prochain tir calculable : l'expression ne désigne \
      aucune date dans les cinq ans, ou son fuseau est inconnu";
 
-const SELECT: &str = "SELECT id, kind, spec, target, dedup, state, last_run, next_run, runs,
-     last_error, failures_in_a_row, alerted_reason FROM schedules";
-
-/// Tenue de la série dans un `UPDATE` dont le paramètre `error` porte l'erreur (NULL : un
-/// succès) : un échec l'allonge, un succès la remet à zéro et oublie la dernière alerte
-/// (#229).
-fn streak(error: &str) -> String {
-    format!(
-        "failures_in_a_row = CASE WHEN {error} IS NULL THEN 0 ELSE failures_in_a_row + 1 END,
-         alerted_reason = CASE WHEN {error} IS NULL THEN NULL ELSE alerted_reason END"
-    )
-}
-
 /// Série alertée que clôt un succès, lue avant qu'il la remette à zéro.
 fn streak_closed(
     tx: &penelope_store::rusqlite::Transaction<'_>,
@@ -970,19 +940,16 @@ pub fn failure_motif(reason: &str) -> String {
 fn row_to_schedule(
     r: &penelope_store::rusqlite::Row<'_>,
 ) -> penelope_store::rusqlite::Result<Schedule> {
-    let kind: String = r.get(1)?;
-    let spec: String = r.get(2)?;
-    let target: String = r.get(3)?;
-    let dedup: String = r.get(4)?;
+    let row = ScheduleRow::read(r)?;
     Ok(Schedule {
-        id: r.get(0)?,
-        kind: TriggerKind::parse(&kind).unwrap_or(TriggerKind::Event),
-        spec: serde_json::from_str(&spec).unwrap_or(json!({})),
-        target: serde_json::from_str(&target).unwrap_or(json!({})),
-        dedup: serde_json::from_str(&dedup).unwrap_or(json!({})),
-        state: r.get(5)?,
-        last_run: r.get(6)?,
-        next_run: r.get(7)?,
+        id: row.id,
+        kind: TriggerKind::parse(&row.kind).unwrap_or(TriggerKind::Event),
+        spec: serde_json::from_str(&row.spec).unwrap_or(json!({})),
+        target: serde_json::from_str(&row.target).unwrap_or(json!({})),
+        dedup: serde_json::from_str(&row.dedup).unwrap_or(json!({})),
+        state: row.state,
+        last_run: row.last_run,
+        next_run: row.next_run,
         runs: r.get::<_, i64>(8)? as u64,
         last_error: r.get(9)?,
         failures_in_a_row: r.get::<_, i64>(10)?.max(0) as u32,

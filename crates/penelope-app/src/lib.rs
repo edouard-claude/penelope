@@ -43,6 +43,7 @@ pub mod plugin_market;
 pub mod plugin_report;
 pub mod ports;
 pub mod quiet;
+pub mod reminder;
 pub mod services;
 pub mod session_keys;
 pub mod steering;

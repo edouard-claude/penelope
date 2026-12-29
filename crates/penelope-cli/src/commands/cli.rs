@@ -34,6 +34,9 @@ pub enum Command {
     /// Ouvre le profil V2 hors ligne, avec une messagerie en mémoire.
     #[command(name = "v2-init", hide = true)]
     V2Init,
+    /// Crée ou réveille un rappel quotidien du profil V2 hors ligne.
+    #[command(name = "v2-rappel", hide = true)]
+    V2Reminder(reminder::Args),
     /// Conversations et mémoire explicitement partagées via JetStream.
     #[command(subcommand)]
     Sync(penelope_sync::Command),

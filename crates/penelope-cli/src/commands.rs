@@ -41,6 +41,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
     crate::client::set_timeout(cli.timeout);
     // Les commandes hors daemon d'abord : elles doivent marcher sans socket.
     match &cli.command {
+        Command::V2Reminder(args) => return reminder::run(&cli, args).await,
         Command::V2Init => return v2::run(&cli).await,
         Command::Paths => return paths(&cli),
         // Le serveur d'agenda (#295) : lancé par Pénélope elle-même, depuis `mcp.d`.
@@ -333,6 +334,7 @@ mod logs;
 mod offline;
 mod plugin;
 mod purge;
+mod reminder;
 mod render;
 mod restore;
 mod route;

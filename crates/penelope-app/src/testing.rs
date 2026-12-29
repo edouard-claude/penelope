@@ -80,6 +80,16 @@ impl Messenger for RecordingMessenger {
         Ok(())
     }
 
+    async fn send_with_receipt(
+        &self,
+        origin: &Origin,
+        key: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        self.send_text(origin, text).await?;
+        Ok(format!("local:{key}"))
+    }
+
     async fn send_file(&self, _: &Origin, _: &Path, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }

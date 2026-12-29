@@ -230,6 +230,15 @@ pub struct ReloadReport {
 #[async_trait::async_trait]
 pub trait Messenger: Send + Sync {
     async fn send_text(&self, origin: &Origin, markdown: &str) -> Result<(), String>;
+    /// Livraison avec clé d’occurrence. Un canal sans reçu ne doit rien émettre.
+    async fn send_with_receipt(
+        &self,
+        _origin: &Origin,
+        _key: &str,
+        _text: &str,
+    ) -> Result<String, String> {
+        Err("ce canal ne fournit pas de reçu".into())
+    }
     async fn send_file(
         &self,
         origin: &Origin,

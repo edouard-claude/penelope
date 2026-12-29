@@ -76,6 +76,33 @@ impl Cron {
         after: crate::time::Timestamp,
         tz: crate::time::Tz,
     ) -> Option<crate::time::Timestamp> {
+        self.next_minute(after, tz, true)
+    }
+
+    /// Horaire civil exact, à la seconde indiquée dans la minute du cron.
+    /// Le rattrapage au saut de printemps de `next_after` ne correspond pas
+    /// à l'heure demandée. On conserve son choix du premier passage en automne.
+    pub fn next_exact_after(
+        &self,
+        after: crate::time::Timestamp,
+        tz: crate::time::Tz,
+        second: u8,
+    ) -> Option<crate::time::Timestamp> {
+        if second >= 60 {
+            return None;
+        }
+        let offset = crate::time::Duration::from_secs(i64::from(second));
+        self.next_minute(after.checked_sub(offset).ok()?, tz, false)?
+            .checked_add(offset)
+            .ok()
+    }
+
+    fn next_minute(
+        &self,
+        after: crate::time::Timestamp,
+        tz: crate::time::Tz,
+        catch_up_gap: bool,
+    ) -> Option<crate::time::Timestamp> {
         let minute = crate::time::Duration::from_mins(1);
         // 5 ans, borne de sécurité franche.
         let limit = after.checked_add(crate::time::days(5 * 366)).ok()?;
@@ -85,7 +112,7 @@ impl Cron {
         let mut t = start.checked_add(minute).ok()?;
         while t <= limit {
             let local = t.to_zoned_datetime(zone.clone());
-            if self.fires(&prev, &local) {
+            if self.fires(&prev, &local, catch_up_gap) {
                 return Some(t);
             }
             t = self.step(t, &local)?;
@@ -96,7 +123,7 @@ impl Cron {
 
     /// Vrai si l'expression tire à `local`. `prev` est l'instant examiné juste avant : un
     /// décalage qui a grandi entre les deux dit quelles heures locales ont été sautées.
-    fn fires(&self, prev: &Local, local: &Local) -> bool {
+    fn fires(&self, prev: &Local, local: &Local, catch_up_gap: bool) -> bool {
         let naive = local.datetime();
         if self.matches_naive(&naive) {
             if self.every_hour() {
@@ -109,7 +136,7 @@ impl Cron {
             }
         }
         let jump = offset_s(local) - offset_s(prev);
-        if jump <= 0 || self.every_hour() {
+        if !catch_up_gap || jump <= 0 || self.every_hour() {
             return false;
         }
         // Les heures locales de `naive - jump` à `naive` n'ont pas existé.
