@@ -1,6 +1,7 @@
 //! Étapes `shell` et `tool`, via le ledger d'effets.
 
 use super::*;
+use penelope_agent::{CallInfo, CallScope, Gated, ToolExecutor};
 
 /// `shell` : commande dans le workspace du run, via le ledger d'effets.
 pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> {
@@ -36,16 +37,6 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
         }
     };
     let network = cfg.sandbox.shell_network || step.network;
-    let args = json!({"command": command, "cwd": cwd.to_string_lossy(), "network": network});
-    // Une ouverture globale du réseau ne fait pas partie du plan approuvé.
-    let covered = (!network || step.network) && (step.quote || !raw.contains("{{"));
-    if let Some(reason) = shell_refusal(ctx, args, covered).await? {
-        return Ok(done(StepResult::Blocked, json!({"error":reason})));
-    }
-    let timeout = step
-        .timeout_ms
-        .map(Duration::from_millis)
-        .unwrap_or(SHELL_TIMEOUT);
     let effect = EffectSpec::new(
         penelope_kernel::effects::EffectKind::Shell,
         "shell",
@@ -55,6 +46,26 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     .session(&ctx.run.session_id)
     .step(&step.id)
     .attempt(ctx.attempt);
+    // Déjà terminée avant un arrêt : son résultat est rejoué, rien n'est à autoriser.
+    if s.effects.completed(&effect).await?.is_none() {
+        let call = penelope_llm::types::ToolCall {
+            id: call_id(ctx),
+            name: "shell_exec".into(),
+            arguments: json!({
+                "command": command, "cwd": cwd.to_string_lossy(), "network": network
+            }),
+        };
+        // Une ouverture globale du réseau ne fait pas partie du plan approuvé.
+        let covered = (!network || step.network) && (step.quote || !raw.contains("{{"));
+        let exec = ctx.executor().await;
+        if let Gate::Stop(outcome) = gate(ctx, &exec, call, Plan::Shell { covered }).await? {
+            return Ok(outcome);
+        }
+    }
+    let timeout = step
+        .timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(SHELL_TIMEOUT);
     let value = match s.effects.plan(effect).await? {
         Planned::Replayed(v) => v,
         Planned::Ignored => {
@@ -155,46 +166,140 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     ))
 }
 
-/// Le plan couvre le gabarit du snapshot, les variables citées et le réseau déclaré.
-/// Il ne peut lever ni un refus ni une demande de règle, de mode ou de hook (#545).
-async fn shell_refusal(
+/// Identité de l'appel d'une étape : propre à la visite et à la tentative.
+fn call_id(ctx: &StepCtx<'_>) -> String {
+    format!(
+        "wf-{}-{}-{}-{}",
+        ctx.run.id, ctx.step.id, ctx.run.iterations, ctx.attempt
+    )
+}
+
+/// Ce que la validation du plan apporte à la décision commune.
+#[derive(Clone, Copy)]
+enum Plan {
+    /// Étape `tool` : rien, l'appel suit la politique comme en conversation.
+    Tool,
+    /// Étape `shell` : `covered`, le plan montrait le gabarit, ses variables citées et son
+    /// réseau. Il répond alors à la demande par défaut, à aucune autre (#545).
+    Shell { covered: bool },
+}
+
+impl Plan {
+    fn covers(self, verdict: &penelope_agent::Verdict) -> bool {
+        matches!(self, Plan::Shell { covered: true })
+            && verdict.layer == penelope_agent::VerdictLayer::Default
+            && verdict.decision == PolicyDecision::Ask
+    }
+
+    /// Issue d'un refus : une commande refusée bloque son étape, un outil échoue.
+    fn refused(self, why: String) -> Gate {
+        let result = match self {
+            Plan::Tool => StepResult::Failure,
+            Plan::Shell { .. } => StepResult::Blocked,
+        };
+        Gate::Stop(done(result, json!({"error": why})))
+    }
+}
+
+/// L'étape peut-elle exécuter son appel ?
+enum Gate {
+    Go { args: Value, info: CallInfo },
+    Stop(StepOutcome),
+}
+
+/// Décision commune aux étapes `shell` et `tool` (#545) : l'accord déjà donné, puis la
+/// politique et les hooks sur les arguments finaux, puis une carte pour ce qui reste à
+/// demander. Un refus arrête l'étape ; une demande attend, elle ne devient jamais un refus
+/// que personne n'a prononcé.
+async fn gate(
     ctx: &StepCtx<'_>,
-    args: Value,
-    covered: bool,
-) -> anyhow::Result<Option<String>> {
-    use penelope_agent::{CallScope, Gated, ToolExecutor, VerdictLayer};
-    let exec = ctx.executor().await;
+    exec: &NativeToolExecutor,
+    call: penelope_llm::types::ToolCall,
+    plan: Plan,
+) -> anyhow::Result<Gate> {
+    let s = ctx.s();
+    let call_id = call.id.clone();
+    let prior = s
+        .approvals
+        .find_for_call(&ctx.run.session_id, &call_id)
+        .await?;
+    match prior.as_ref().map(|a| a.state) {
+        Some(ApprovalState::Pending) => {
+            let id = prior.as_ref().map(|a| a.id.to_string()).unwrap_or_default();
+            send_approval_once(ctx, &id).await;
+            return Ok(Gate::Stop(StepOutcome::Waiting(format!(
+                "approbation {id}"
+            ))));
+        }
+        None | Some(ApprovalState::Approved) => {}
+        Some(_) => return Ok(plan.refused("appel refusé par le propriétaire".into())),
+    }
     let scope = CallScope {
         session: &ctx.run.session_id,
         run: Some(&ctx.run.id),
     };
-    let call = penelope_llm::types::ToolCall {
-        id: visit_key("shell", ctx.run, &ctx.step.id),
-        name: "shell_exec".into(),
-        arguments: args,
-    };
     let info = exec.describe_call(&call.name, &call.arguments).await;
-    Ok(
-        match scope.authorize(&ctx.d.agent, &exec, call, info).await? {
-            Gated::Refused(_, reason) => Some(reason),
-            Gated::Go {
-                rewritten_by: Some(_),
-                ..
-            } => Some("Commande modifiée par un hook hors du plan validé.".into()),
-            Gated::Go { verdict, .. }
-                if verdict.decision == PolicyDecision::Auto
-                    || (covered
-                        && verdict.layer == VerdictLayer::Default
-                        && verdict.decision == PolicyDecision::Ask) =>
-            {
-                None
-            }
-            Gated::Go { verdict, .. } => Some(format!(
-                "Commande non autorisée par le plan. {}",
-                verdict.reason
-            )),
-        },
-    )
+    let (call, info, effective, verdict) = match scope
+        .authorize(&ctx.d.agent, exec, call, info)
+        .await?
+    {
+        Gated::Refused(_, reason) => return Ok(plan.refused(reason)),
+        Gated::Go {
+            rewritten_by: Some(_),
+            ..
+        } if matches!(plan, Plan::Shell { .. }) => {
+            return Ok(plan.refused("Commande modifiée par un hook hors du plan validé.".into()));
+        }
+        Gated::Go {
+            call,
+            info,
+            args,
+            verdict,
+            ..
+        } => (call, info, args, verdict),
+    };
+    if verdict.decision == PolicyDecision::Deny {
+        return Ok(plan.refused(format!("refusé par la politique : {}", verdict.reason)));
+    }
+    let agreed = verdict.decision == PolicyDecision::Auto
+        || plan.covers(&verdict)
+        || prior
+            .as_ref()
+            .is_some_and(|a| scope.covers(a, &info, &effective, &call.arguments, &verdict));
+    if agreed {
+        return Ok(Gate::Go {
+            args: call.arguments,
+            info,
+        });
+    }
+    let approval = s
+        .approvals
+        .create(
+            ApprovalKind::ToolCall,
+            &info.effective_name,
+            info.risk,
+            json!({
+                "tool": info.effective_name,
+                "arguments": penelope_observe::redact_json(&effective),
+                "args_digest": penelope_agent::args_digest(&effective),
+                "reason": verdict.reason,
+                "double": verdict.decision == PolicyDecision::AskTwice,
+                "every_time": verdict.layer == penelope_agent::VerdictLayer::SensitiveConfig,
+                "call_id": call_id,
+                "run": ctx.run.id,
+                "step": ctx.step.id,
+            }),
+            vec!["Autoriser".into(), "Refuser".into()],
+            Some(scope.session),
+            scope.run,
+            false,
+        )
+        .await?;
+    send_approval_once(ctx, approval.id.as_str()).await;
+    Ok(Gate::Stop(StepOutcome::Waiting(format!(
+        "approbation {}",
+        approval.id
+    ))))
 }
 
 /// `tool` : outil natif ou MCP, politique et approbation comme en conversation.
@@ -204,98 +309,28 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     let args = ctx.render_json(&step.args).await;
     let args = if args.is_null() { json!({}) } else { args };
     let exec = ctx.executor().await;
-    use penelope_agent::ToolExecutor;
     // Même forme qu'en conversation : `cd <workspace> && …` porte son `cwd` (#123).
     let args = exec.normalise_call(&step.tool, &args).unwrap_or(args);
-    let info = exec.describe_call(&step.tool, &args).await;
-    let call_id = format!(
-        "wf-{}-{}-{}-{}",
-        ctx.run.id, step.id, ctx.run.iterations, ctx.attempt
-    );
     // Arguments vérifiés avant toute carte : une étape qui ne pourrait pas aboutir échoue
     // sans rien demander au propriétaire (issue #117).
     if let Err(e) = exec.precheck(&step.tool, &args).await {
         return Ok(done(StepResult::Error, json!({"error": e.for_model()})));
     }
-
-    let prior = s
-        .approvals
-        .find_for_call(&ctx.run.session_id, &call_id)
-        .await?;
-    if let Some(a) = &prior {
-        match a.state {
-            ApprovalState::Pending => {
-                send_approval_once(ctx, a.id.as_str()).await;
-                return Ok(StepOutcome::Waiting(format!("approbation {}", a.id)));
-            }
-            ApprovalState::Approved => {}
-            _ => {
-                return Ok(done(
-                    StepResult::Failure,
-                    json!({"error":"appel refusé par le propriétaire"}),
-                ));
-            }
-        }
+    let call_id = call_id(ctx);
+    // L'effet a eu lieu, l'arrêt est survenu avant l'avancée du run : ni une règle ajoutée
+    // depuis ni un hook ne peuvent défaire l'appel, son résultat est rendu tel quel (#545).
+    if let Some(value) = s.effects.completed_step(&ctx.run.id, &call_id).await? {
+        return Ok(tool_outcome(true, value, String::new()));
     }
-    let scope = penelope_agent::CallScope {
-        session: &ctx.run.session_id,
-        run: Some(&ctx.run.id),
-    };
     let call = penelope_llm::types::ToolCall {
         id: call_id.clone(),
         name: step.tool.clone(),
         arguments: args,
     };
-    let (args, info, effective, verdict) =
-        match scope.authorize(&ctx.d.agent, &exec, call, info).await? {
-            penelope_agent::Gated::Refused(_, reason) => {
-                return Ok(done(StepResult::Failure, json!({"error":reason})));
-            }
-            penelope_agent::Gated::Go {
-                call,
-                info,
-                args,
-                verdict,
-                ..
-            } => (call.arguments, info, args, verdict),
-        };
-    if verdict.decision == PolicyDecision::Deny {
-        return Ok(done(
-            StepResult::Failure,
-            json!({"error":format!("refusé par la politique : {}", verdict.reason)}),
-        ));
-    }
-    if verdict.decision != PolicyDecision::Auto
-        && !prior
-            .as_ref()
-            .is_some_and(|a| scope.covers(a, &info, &effective, &args, &verdict))
-    {
-        let approval = s
-            .approvals
-            .create(
-                ApprovalKind::ToolCall,
-                &info.effective_name,
-                info.risk,
-                json!({
-                    "tool": info.effective_name,
-                    "arguments": penelope_observe::redact_json(&effective),
-                    "args_digest": penelope_agent::args_digest(&effective),
-                    "reason": verdict.reason,
-                    "double": verdict.decision == PolicyDecision::AskTwice,
-                    "every_time": verdict.layer == penelope_agent::VerdictLayer::SensitiveConfig,
-                    "call_id": call_id,
-                    "run": ctx.run.id,
-                    "step": step.id,
-                }),
-                vec!["Autoriser".into(), "Refuser".into()],
-                Some(scope.session),
-                scope.run,
-                false,
-            )
-            .await?;
-        send_approval_once(ctx, approval.id.as_str()).await;
-        return Ok(StepOutcome::Waiting(format!("approbation {}", approval.id)));
-    }
+    let (args, info) = match gate(ctx, &exec, call, Plan::Tool).await? {
+        Gate::Go { args, info } => (args, info),
+        Gate::Stop(outcome) => return Ok(outcome),
+    };
 
     let effect = EffectSpec::new(
         penelope_agent::effect_kind(&info.effective_name),
@@ -367,6 +402,11 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
             }
         }
     };
+    Ok(tool_outcome(ok, value, text))
+}
+
+/// Sortie d'une étape `tool`, exécutée ou rejouée.
+fn tool_outcome(ok: bool, value: Value, text: String) -> StepOutcome {
     let structured = value
         .get("structuredContent")
         .cloned()
@@ -378,12 +418,12 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     if !ok {
         output["error"] = json!(text);
     }
-    Ok(done(
+    done(
         if ok {
             StepResult::Success
         } else {
             StepResult::Failure
         },
         output,
-    ))
+    )
 }

@@ -58,6 +58,7 @@ fn owner() -> Origin {
     }
 }
 
+mod authorization;
 mod children;
 mod control;
 mod credits;

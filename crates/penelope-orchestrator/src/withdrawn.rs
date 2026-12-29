@@ -10,6 +10,7 @@
 //! ```text
 //!  demande en attente ── son demandeur ?
 //!     ├─ un job (clé `approval.child.<id>`) : terminé ou introuvable ─┐
+//!     ├─ un sous-agent sans job (même clé, `direct`) : plus en vie ───┤
 //!     ├─ un run : terminé (fini, en échec, annulé) ───────────────────┼─▶ `expired`, avec
 //!     └─ une session : close ─────────────────────────────────────────┘   la raison ; la
 //!                                                 clé du job est retirée, le canal désarme la carte
@@ -31,6 +32,11 @@ pub async fn gone(s: &Services, a: &ApprovalRequest) -> anyhow::Result<Option<St
     // Le sous-agent d'un job : seul l'état du job compte, pas celui du run ou de la
     // session qui l'ont lancé, il leur survit.
     if let Some(job) = s.kv_get(&jobs::child_approval_key(a.id.as_str())).await? {
+        use crate::workflow::sub_agent_wait::{DIRECT, is_waiting};
+        if job == DIRECT {
+            return Ok((!is_waiting(a.id.as_str()))
+                .then(|| "le sous-agent qui la posait s'est arrêté".into()));
+        }
         return Ok(match jobs::store(s).get(&job).await? {
             Some(j) if !j.state.is_terminal() => None,
             Some(j) => Some(format!(

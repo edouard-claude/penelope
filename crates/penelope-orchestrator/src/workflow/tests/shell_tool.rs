@@ -140,25 +140,21 @@ async fn tool_step_errors_are_reported_in_the_step_output() {
 }
 
 #[tokio::test]
-async fn a_shell_plan_does_not_authorize_an_unrelated_directory_or_raw_substitution() {
-    for step in [
-        json!({"command":"true","cwd":"../ailleurs"}),
-        json!({"command":"echo {{run.id}} > resultat","quote":false}),
-    ] {
-        let e = env().await;
-        let run = run_one(
-            &e,
-            "portee",
-            json!({
-                "id":"etape", "type":"shell","command":step["command"],
-                "quote":step["quote"].as_bool().unwrap_or(true),
-                "cwd":step["cwd"].as_str().unwrap_or(""),"transitions":outcomes()
-            }),
-        )
-        .await;
-        assert_eq!(run.state, RunState::Blocked, "{:?}", run.step_outputs);
-        assert!(run.step_outputs["etape"]["exitCode"].is_null());
-    }
+async fn a_shell_plan_does_not_authorize_an_unrelated_directory() {
+    let e = env().await;
+    let run = run_one(
+        &e,
+        "portee",
+        json!({"id":"etape", "type":"shell", "command":"true", "cwd":"../ailleurs",
+               "transitions":outcomes()}),
+    )
+    .await;
+    assert_eq!(run.state, RunState::Blocked, "{:?}", run.step_outputs);
+    assert!(run.step_outputs["etape"]["exitCode"].is_null());
+    assert!(
+        e.r.approvals().is_empty(),
+        "hors des workspaces, rien à demander"
+    );
 }
 
 #[tokio::test]
@@ -593,31 +589,4 @@ mod parity {
             assert_eq!(*calls.lock().unwrap(), [effective.clone(), effective]);
         }
     }
-}
-
-#[tokio::test]
-async fn global_network_is_not_implicit_in_a_shell_plan() {
-    let e = env().await;
-    e.d.services
-        .config
-        .mutate("test", |c| {
-            c.sandbox.shell_network = true;
-            Ok(vec!["sandbox.shell_network".into()])
-        })
-        .unwrap();
-    let run = run_one(
-        &e,
-        "reseau-implicite",
-        json!({
-            "id":"etape", "type":"shell", "command":"echo resultat > piece",
-            "transitions":outcomes()
-        }),
-    )
-    .await;
-    assert_eq!(run.state, RunState::Blocked, "{:?}", run.step_outputs);
-    assert!(
-        !std::path::Path::new(run.workdir.as_deref().unwrap())
-            .join("piece")
-            .exists()
-    );
 }

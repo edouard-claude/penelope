@@ -38,6 +38,16 @@ pub fn args_digest(args: &Value) -> String {
     penelope_kernel::canonical::canonical_hash(args)
 }
 
+/// Début de la raison d'une carte forcée par un hook.
+const HOOK_REASON: &str = "hook `";
+
+/// La carte vient-elle d'un hook ? Une règle « Toujours » n'y répond pas (#384).
+pub fn asked_by_hook(a: &penelope_hitl::ApprovalRequest) -> bool {
+    a.payload["reason"]
+        .as_str()
+        .is_none_or(|r| r.starts_with(HOOK_REASON))
+}
+
 /// Portée commune aux deux adaptateurs (#545).
 #[derive(Clone, Copy)]
 pub struct CallScope<'a> {
@@ -148,10 +158,12 @@ impl CallScope<'_> {
                 ))
             }
             PreToolGate::Ask { hook, reason } => {
-                let unattended =
-                    s.modes.of_turn(self.session, self.run).await == ApprovalMode::Unattended;
-                if unattended {
-                    // Personne pour répondre à la carte : la mission le dit et s'arrête.
+                // Une mission s'arrête en le disant (#368). Un run, lui, sait attendre : sa
+                // demande part au propriétaire, sans quoi l'appel était refusé en silence
+                // (#545).
+                let mission = self.run.is_none()
+                    && s.modes.of_turn(self.session, None).await == ApprovalMode::Unattended;
+                if mission {
                     let why = format!("le hook `{hook}` demande l'avis du propriétaire : {reason}");
                     s.hooks.blocked(self.session, self.run, &why).await;
                     return Ok(Gated::Refused(
@@ -174,7 +186,7 @@ impl CallScope<'_> {
                         } else {
                             VerdictLayer::Hook { name: hook.clone() }
                         },
-                        reason: format!("hook `{hook}` : {reason}"),
+                        reason: format!("{HOOK_REASON}{hook}` : {reason}"),
                     },
                     rewritten_by: None,
                 })
@@ -235,7 +247,7 @@ impl CallScope<'_> {
                             VerdictLayer::Hook { name: hook.clone() }
                         },
                         reason: format!(
-                            "hook `{hook}` : arguments modifiés (avant : {}) ; {}",
+                            "{HOOK_REASON}{hook}` : arguments modifiés (avant : {}) ; {}",
                             penelope_observe::redact_json(&effective_args),
                             again.reason
                         ),

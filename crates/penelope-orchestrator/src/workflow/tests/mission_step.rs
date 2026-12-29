@@ -6,7 +6,7 @@ use super::*;
 use penelope_app::mission::{self, State};
 
 /// Un dépôt dans le workspace par défaut, où une mission a le droit de travailler.
-fn depot(e: &Env) -> std::path::PathBuf {
+pub(super) fn depot(e: &Env) -> std::path::PathBuf {
     let dir =
         e.d.services
             .platform

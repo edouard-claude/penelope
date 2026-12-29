@@ -519,10 +519,11 @@ pub async fn run_sub_agent(
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            // En arrière-plan, une carte n'arrête plus le sous-agent : il l'attend (#422).
-            (TurnOutcome::AwaitingApproval { approval_id }, _) if job.is_some() => {
+            // Une carte n'arrête pas le sous-agent : il l'attend, en arrière-plan (#422)
+            // comme dans l'étape ou le tour qui l'a lancé (#545).
+            (TurnOutcome::AwaitingApproval { approval_id }, _) => {
                 let wait = super::sub_agent_wait::Waiting {
-                    job: job.as_deref().unwrap_or_default(),
+                    job: job.as_deref(),
                     run_id,
                     kind,
                     task: prompt,
