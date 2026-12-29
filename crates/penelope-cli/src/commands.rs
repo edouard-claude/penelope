@@ -41,6 +41,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
     crate::client::set_timeout(cli.timeout);
     // Les commandes hors daemon d'abord : elles doivent marcher sans socket.
     match &cli.command {
+        Command::V2Init => return v2::run(&cli).await,
         Command::Paths => return paths(&cli),
         // Le serveur d'agenda (#295) : lancé par Pénélope elle-même, depuis `mcp.d`.
         Command::AgendaMcp => {
@@ -339,6 +340,7 @@ mod term;
 #[cfg(test)]
 mod tests;
 mod upgrade;
+mod v2;
 mod voice;
 
 async fn sync_command(command: &penelope_sync::Command) -> CliResult<()> {

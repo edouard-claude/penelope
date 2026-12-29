@@ -31,6 +31,9 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Ouvre le profil V2 hors ligne, avec une messagerie en mémoire.
+    #[command(name = "v2-init", hide = true)]
+    V2Init,
     /// Conversations et mémoire explicitement partagées via JetStream.
     #[command(subcommand)]
     Sync(penelope_sync::Command),
