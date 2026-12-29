@@ -56,6 +56,8 @@ pub struct Artifact {
     pub id: String,
     pub kind: String,
     pub media_type: Option<String>,
+    /// Nom du fichier reçu, posé par le canal qui le range : il marque un contenu de tiers,
+    /// que `artifact_read` encadre partout. Un artefact produit par un outil n'en a pas.
     pub filename: Option<String>,
     pub bytes: u64,
     pub head: String,
@@ -315,7 +317,8 @@ impl HistoryStore {
 
     // ------------------------------------------------------------- artefacts
 
-    /// Externalise un payload volumineux.
+    /// Externalise un payload volumineux. `filename` est réservé aux fichiers reçus
+    /// ([`Artifact::filename`]).
     pub async fn put_artifact(
         &self,
         session_id: Option<&str>,

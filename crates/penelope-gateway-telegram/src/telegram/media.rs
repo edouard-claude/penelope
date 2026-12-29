@@ -27,6 +27,7 @@ impl TelegramGateway {
             sizes,
             media_group,
             caption,
+            forwarded,
             ..
         } = incoming
         else {
@@ -36,6 +37,7 @@ impl TelegramGateway {
         if sizes.is_empty() {
             return Ok(());
         }
+        let caption = caption.map(|c| caption_of(c, forwarded));
         // La plus grande taille qui tient : une version plus légère plutôt qu'un refus
         // (issue #242). Le fournisseur n'est connu qu'au tour, qui réduit au besoin.
         let max = penelope_app::media::IMAGE_MAX_BYTES;
@@ -130,6 +132,7 @@ impl TelegramGateway {
             file_name,
             file_size,
             caption,
+            forwarded,
             ..
         } = incoming
         else {
@@ -167,9 +170,13 @@ impl TelegramGateway {
             message_id: Some(message_id),
         };
         let session = self.daemon.chat_session_for(&origin).await?;
+        // Le nom vient d'un tiers : il tient sur la ligne de sa mention.
+        let file_name = file_name.replace(char::is_control, " ");
         let caption = caption.unwrap_or_default();
         let caption = caption.trim();
         let (owner, request) = match caption.strip_prefix("/mien") {
+            // La légende d'un message transféré n'est pas du propriétaire : elle ne déclare rien.
+            _ if forwarded && !caption.is_empty() => (false, caption_of(caption.into(), true)),
             Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
                 (true, rest.trim().to_string())
             }
@@ -253,6 +260,7 @@ impl TelegramGateway {
         file_name: Option<&str>,
         mime_type: Option<&str>,
         file_size: Option<i64>,
+        forwarded: bool,
     ) -> anyhow::Result<()> {
         let reply_to = Some(message_id);
         if file_size.unwrap_or(0) as usize > penelope_telegram::api::DOWNLOAD_MAX_BYTES {
@@ -342,6 +350,12 @@ impl TelegramGateway {
             .join("\n");
         self.reply(chat_id, topic_id, reply_to, &format!("🎙️\n{quoted}"))
             .await?;
+        // La dictée du propriétaire est sa parole, un vocal transféré celle d'un autre.
+        let text = if forwarded {
+            penelope_observe::injection::wrap_untrusted("vocal transféré", &text)
+        } else {
+            text
+        };
         let mut message = if self.daemon.services.config.config().voice.reply_in_kind {
             format!(
                 "(message vocal transcrit ; réponds en vocal avec `send_voice` si la \
@@ -371,6 +385,15 @@ pub(super) fn unsupported(what: &Option<String>) -> String {
         "📭 Je ne sais pas lire ce type de message{named} : rien n'est transmis. Un texte, \
          une photo, un fichier, une vidéo ou un vocal passent."
     )
+}
+
+/// La légende tapée par le propriétaire, ou celle d'un message transféré, encadrée.
+fn caption_of(caption: String, forwarded: bool) -> String {
+    if forwarded {
+        penelope_observe::injection::wrap_untrusted("légende transférée", &caption)
+    } else {
+        caption
+    }
 }
 
 /// Met les photos reçues en file, dans la session de la conversation.

@@ -61,6 +61,8 @@ pub enum Incoming {
         sizes: Vec<PhotoSize>,
         media_group: Option<String>,
         caption: Option<String>,
+        /// Transféré : la légende est celle d'un autre.
+        forwarded: bool,
     },
     Document {
         update_id: i64,
@@ -73,6 +75,8 @@ pub enum Incoming {
         mime_type: Option<String>,
         file_size: Option<i64>,
         caption: Option<String>,
+        /// Transféré : la légende est celle d'un autre.
+        forwarded: bool,
     },
     Voice {
         update_id: i64,
@@ -86,6 +90,8 @@ pub enum Incoming {
         mime_type: Option<String>,
         file_size: Option<i64>,
         duration: Option<i64>,
+        /// Transféré : la voix est celle d'un autre.
+        forwarded: bool,
     },
     Callback {
         update_id: i64,
@@ -392,6 +398,10 @@ fn classify_callback(cb: &Value, update_id: i64, access: &Access) -> Incoming {
     }
 }
 
+fn is_forwarded(msg: &Value) -> bool {
+    msg.get("forward_origin").is_some() || msg.get("forward_from").is_some()
+}
+
 /// Photo, document, vocal ou audio : les médias que le canal sait lire.
 fn media_of(
     msg: &Value,
@@ -415,6 +425,7 @@ fn media_of(
                 .and_then(|v| v.as_str())
                 .map(String::from),
             caption: (!text.is_empty()).then(|| text.to_string()),
+            forwarded: is_forwarded(msg),
         });
     }
     if let Some(d) = msg.get("document") {
@@ -440,6 +451,7 @@ fn media_of(
                 .map(String::from),
             file_size: d.get("file_size").and_then(|v| v.as_i64()),
             caption: (!text.is_empty()).then(|| text.to_string()),
+            forwarded: is_forwarded(msg),
         });
     }
     if let Some(v) = msg.get("voice").or_else(|| msg.get("audio")) {
@@ -455,6 +467,7 @@ fn media_of(
             mime_type: str_of("mime_type"),
             file_size: v.get("file_size").and_then(|x| x.as_i64()),
             duration: v.get("duration").and_then(|x| x.as_i64()),
+            forwarded: is_forwarded(msg),
         });
     }
     None
@@ -583,6 +596,7 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
                 mime_type,
                 file_size,
                 caption: (!text.is_empty()).then_some(text),
+                forwarded: is_forwarded(msg),
             };
         }
         Other::Described(line) if text.is_empty() => line,
@@ -610,7 +624,7 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         .get("reply_to_message")
         .and_then(|r| r.get("message_id"))
         .and_then(|v| v.as_i64());
-    let forwarded = msg.get("forward_origin").is_some() || msg.get("forward_from").is_some();
+    let forwarded = is_forwarded(msg);
     let replied = replied_of(msg);
 
     if looks_like_oauth_callback(&text) {

@@ -298,8 +298,7 @@ async fn owner_messages(s: &Services, c: &Candidate) -> Vec<String> {
     entries
         .iter()
         .filter(|e| e.message.role == Role::User)
-        .map(|e| e.message.text())
-        .filter(|t| is_owner_text(t))
+        .filter_map(|e| owner_text(&e.message.text()))
         .collect()
 }
 
@@ -357,10 +356,11 @@ fn turn_window(entries: Vec<Entry>, seq: i64) -> Vec<Entry> {
 
 /// Un déclencheur, une relance ou un contenu transféré n'est pas la parole du
 /// propriétaire (#245).
-fn is_owner_text(text: &str) -> bool {
-    !(text.starts_with("[déclencheur")
-        || text.starts_with("[relance]")
-        || text.contains("<<<DONNÉES NON FIABLES"))
+fn owner_text(text: &str) -> Option<String> {
+    if text.starts_with("[déclencheur") || text.starts_with("[relance]") {
+        return None;
+    }
+    Some(crate::turn_trust::owner_words(text)).filter(|t| !t.is_empty())
 }
 
 // ---------------------------------------------------------------- fiche

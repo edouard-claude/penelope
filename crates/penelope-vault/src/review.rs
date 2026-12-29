@@ -372,8 +372,6 @@ pub async fn review(
         })
         .await;
 
-    // Un contenu transféré n'est pas la parole du propriétaire (issue #245).
-    let owner = (!user_text.contains("<<<DONNÉES NON FIABLES")).then_some(user_text);
     record_reviewed(
         s,
         &response.message.text(),
@@ -381,7 +379,7 @@ pub async fn review(
         &format!("turn:{turn_id}"),
         looks_like_correction(user_text),
         max,
-        owner,
+        Some(user_text),
     )
     .await
 }

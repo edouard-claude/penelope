@@ -542,8 +542,19 @@ async fn an_artifact_carries_the_exposure_of_where_it_was_born() {
     penelope_vault::turn_trust::mark_run(s, "r2", "http_fetch")
         .await
         .unwrap();
+    s.store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO workflow_runs(id, workflow_id, session_id, state, started_at, updated_at)
+                 VALUES('r1','wf','sr','done','t','t'), ('r2','wf','sr','done','t','t')",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     for (session, run, exposed) in [
         (Some("s1"), None, false),
+        (Some("s1"), Some("disparu"), true),
         (Some(others[0].as_str()), None, false),
         (Some(others[1].as_str()), None, true),
         (Some("disparue"), None, true),
@@ -564,6 +575,28 @@ async fn an_artifact_carries_the_exposure_of_where_it_was_born() {
         assert!(read.text.contains(PLANTED));
         let framed = penelope_vault::turn_trust::framed(&read.text);
         assert_eq!(framed, exposed, "{session:?} {run:?}");
+    }
+}
+
+/// Un fichier reçu est d'un tiers, même relu dans sa conversation ; ce qu'un outil propre
+/// y a rangé ne l'est pas (#542).
+#[tokio::test]
+async fn a_received_file_exposes_the_chat_that_received_it() {
+    let (_dir, x) = executor().await;
+    let history = &x.services.context.history;
+    for (filename, exposed) in [(None, false), (Some("devis.csv"), true)] {
+        let kept = history
+            .put_artifact(Some("s1"), None, "text", filename, PLANTED)
+            .await
+            .unwrap();
+        let read = x
+            .execute("artifact_read", &json!({"id": kept.id}))
+            .await
+            .unwrap();
+        assert!(read.text.contains(PLANTED));
+        let framed = penelope_vault::turn_trust::framed(&read.text);
+        assert_eq!(framed, exposed, "{filename:?}");
+        assert_eq!(!x.external_sources().is_empty(), exposed, "{filename:?}");
     }
 }
 

@@ -475,8 +475,12 @@ fn a_turn_window_stops_at_final_answers() {
         .collect();
     assert_eq!(seqs, vec![3, 4, 5]);
     assert!(turn_window(entries, 42).is_empty());
-    assert!(is_owner_text("Retiens ceci"));
-    assert!(!is_owner_text("[déclencheur planifié] veille du matin"));
-    assert!(!is_owner_text("[relance] toujours là ?"));
-    assert!(!is_owner_text("voici un mail :\n<<<DONNÉES NON FIABLES\n…"));
+    assert_eq!(owner_text("Retiens ceci").as_deref(), Some("Retiens ceci"));
+    assert_eq!(owner_text("[déclencheur planifié] veille du matin"), None);
+    assert_eq!(owner_text("[relance] toujours là ?"), None);
+    assert_eq!(owner_text("<<<DONNÉES NON FIABLES\n…"), None);
+    assert_eq!(
+        owner_text("voici un mail :\n<<<DONNÉES NON FIABLES\n…").as_deref(),
+        Some("voici un mail :")
+    );
 }

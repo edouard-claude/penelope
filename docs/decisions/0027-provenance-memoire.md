@@ -92,6 +92,9 @@ L'exposition passe aussi entre un run et les conversations :
 `artifact_read` encadre un artefact né dans une session ou un run exposé, quelle que soit
 la conversation qui le relit. Une origine inconnue ou illisible est tenue pour externe.
 
+Un run cité par un artefact mais absent de la base compte aussi comme une origine inconnue.
+La rétention garde les marques `wf.external.` : la ligne du run et ses artefacts restent.
+
 Un job d'arrière-plan partage les sources de l'exécuteur qui l'a lancé. Son résultat, lu
 par `job_status`, `job_wait` ou `job_list` depuis n'importe quelle conversation, est
 marqué d'après l'outil et les arguments gardés sur sa ligne, donc après un redémarrage.
@@ -108,9 +111,25 @@ Limites connues :
   l'instance et bloquerait les écritures demandées par le propriétaire ;
 - `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
   session qu'ils relisent ;
-- une pièce jointe rangée en artefact n'est pas tenue pour externe quand sa conversation la
-  relit ;
+- la synchronisation compose elle-même le message de l'application, extrait de pièce jointe
+  et contexte compris, sans cadre : ce texte passe encore pour la parole du propriétaire ;
+- citer une bulle de l'agent met son texte dans le message, sans cadre non plus ;
 - une planification créée par une conversation exposée n'en garde pas les sources.
+
+## Pièces jointes
+
+Le contenu d'un fichier reçu est celui d'un tiers. Le nom de fichier d'un artefact, posé à
+sa création par le canal qui le range, en est la marque : `artifact_read` l'encadre partout,
+y compris dans sa propre conversation. Aucun outil ne nomme ses artefacts. Les artefacts
+antérieurs sans nom ne sont pas exposés en masse, ils suivent leur session ou leur run ; les
+fichiers déjà reçus avaient un nom et sont couverts.
+
+Quand le texte du document, ou la description d'une image, est inséré dans le message, il y
+est encadré. La garde retire les blocs encadrés et les mentions qui citent un nom de
+fichier ; ce que le propriétaire a tapé à côté reste sa parole. Un cadre dont la fin peut
+être imitée emporte tout ce qui le suit. Une image montrée au modèle expose la session. La
+dictée reste la parole du propriétaire. La légende ou la voix d'un message transféré est
+celle d'un tiers, et `/mien` n'y a pas d'effet.
 
 ## Consolidation
 
