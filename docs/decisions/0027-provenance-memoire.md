@@ -111,9 +111,6 @@ Limites connues :
   l'instance et bloquerait les écritures demandées par le propriétaire ;
 - `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
   session qu'ils relisent ;
-- la synchronisation compose elle-même le message de l'application, extrait de pièce jointe
-  et contexte compris, sans cadre : ce texte passe encore pour la parole du propriétaire ;
-- citer une bulle de l'agent met son texte dans le message, sans cadre non plus ;
 - une planification créée par une conversation exposée n'en garde pas les sources.
 
 ## Pièces jointes
@@ -126,10 +123,21 @@ fichiers déjà reçus avaient un nom et sont couverts.
 
 Quand le texte du document, ou la description d'une image, est inséré dans le message, il y
 est encadré. La garde retire les blocs encadrés et les mentions qui citent un nom de
-fichier ; ce que le propriétaire a tapé à côté reste sa parole. Un cadre dont la fin peut
-être imitée emporte tout ce qui le suit. Une image montrée au modèle expose la session. La
-dictée reste la parole du propriétaire. La légende ou la voix d'un message transféré est
-celle d'un tiers, et `/mien` n'y a pas d'effet.
+fichier ; ce que le propriétaire a tapé à côté reste sa parole. Le contenu et les noms posés
+hors cadre perdent leurs `<<<` et `>>>`. Un cadre ne s'ouvre et ne se ferme qu'en ligne
+entière ; un marqueur ailleurs, un cadre sans fin ou l'ancien cadre des documents font
+écarter toute la suite. Une image montrée au modèle expose la session.
+
+La dictée reste la parole du propriétaire. Un fichier audio, la légende ou la voix d'un
+message transféré est celle d'un tiers, et `/mien` n'y a pas d'effet. `penelope mem reclaim`
+exige la même confirmation exacte dès que le message est encadré ou la session exposée.
+
+La synchronisation compose son message par `compose_request` : consignes, contexte et
+extrait de pièce jointe encadrés d'abord, puis la demande après une marque que rien de ce
+qui précède ne peut porter. Seule la demande, entière, est la parole du propriétaire.
+
+Une bulle de l'agent citée dans une réponse n'est pas la parole du propriétaire. La citer
+n'expose pas la session : le transcript suit déjà ce que l'agent a lu.
 
 ## Consolidation
 

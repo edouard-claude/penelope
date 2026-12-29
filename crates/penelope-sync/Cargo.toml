@@ -30,9 +30,14 @@ clap.workspace = true
 tokio.workspace = true
 penelope-llm.workspace = true
 penelope-kernel.workspace = true
+# Cadres « données non fiables » et marque de la demande, reconnus par la garde mémoire (#542).
+penelope-observe.workspace = true
 
 [dev-dependencies]
 # Rejouer les délais de plusieurs minutes avec une horloge virtuelle.
 tokio = { workspace = true, features = ["test-util"] }
 # Journal et répliques isolés lors du test de bascule.
 tempfile.workspace = true
+# Lire le message composé avec la vraie garde de provenance du moteur (#542).
+penelope-app.workspace = true
+penelope-vault.workspace = true

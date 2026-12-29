@@ -170,8 +170,8 @@ impl TelegramGateway {
             message_id: Some(message_id),
         };
         let session = self.daemon.chat_session_for(&origin).await?;
-        // Le nom vient d'un tiers : il tient sur la ligne de sa mention.
-        let file_name = file_name.replace(char::is_control, " ");
+        // Le nom vient d'un tiers : ni marqueur, ni saut de ligne hors de sa mention.
+        let file_name = penelope_observe::injection::single_line(&file_name);
         let caption = caption.unwrap_or_default();
         let caption = caption.trim();
         let (owner, request) = match caption.strip_prefix("/mien") {
@@ -260,7 +260,7 @@ impl TelegramGateway {
         file_name: Option<&str>,
         mime_type: Option<&str>,
         file_size: Option<i64>,
-        forwarded: bool,
+        dictated: bool,
     ) -> anyhow::Result<()> {
         let reply_to = Some(message_id);
         if file_size.unwrap_or(0) as usize > penelope_telegram::api::DOWNLOAD_MAX_BYTES {
@@ -350,11 +350,13 @@ impl TelegramGateway {
             .join("\n");
         self.reply(chat_id, topic_id, reply_to, &format!("🎙️\n{quoted}"))
             .await?;
-        // La dictée du propriétaire est sa parole, un vocal transféré celle d'un autre.
-        let text = if forwarded {
-            penelope_observe::injection::wrap_untrusted("vocal transféré", &text)
-        } else {
+        // La dictée du propriétaire est sa parole ; un fichier audio ou un vocal transféré,
+        // celle d'un autre.
+        let text = if dictated {
             text
+        } else {
+            let framed = penelope_observe::injection::wrap_untrusted("audio reçu", &text);
+            format!("\n{framed}")
         };
         let mut message = if self.daemon.services.config.config().voice.reply_in_kind {
             format!(

@@ -90,8 +90,8 @@ pub enum Incoming {
         mime_type: Option<String>,
         file_size: Option<i64>,
         duration: Option<i64>,
-        /// Transféré : la voix est celle d'un autre.
-        forwarded: bool,
+        /// Enregistré par l'expéditeur : ni fichier audio, ni message transféré.
+        dictated: bool,
     },
     Callback {
         update_id: i64,
@@ -467,7 +467,7 @@ fn media_of(
             mime_type: str_of("mime_type"),
             file_size: v.get("file_size").and_then(|x| x.as_i64()),
             duration: v.get("duration").and_then(|x| x.as_i64()),
-            forwarded: is_forwarded(msg),
+            dictated: msg.get("voice").is_some() && !is_forwarded(msg),
         });
     }
     None
