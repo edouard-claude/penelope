@@ -104,10 +104,81 @@ jobs:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: scripts/check-budget.sh ${BEFORE:+"$BEFORE"}
 
-  # macOS est la plateforme cible : format, lint, et ce qui n'existe que là (Seatbelt,
-  # launchd, trousseau, binaire de release). Pas la suite entière une seconde fois.
+  # Format et lint sans attendre un Mac. La dernière étape relit le code macOS de
+  # `penelope-platform` depuis Linux : c'est la seule crate à backend macOS qui se vérifie
+  # en croisé, les autres embarquent du C (SQLite) et attendent le job `verification`.
+  lint:
+    name: Format et lint (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Chaîne d'outils
+        run: |
+          rustup toolchain install
+          rustc --version && cargo --version
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-registry-
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Backend macOS relu en croisé
+        run: cargo clippy -p penelope-platform --all-targets --target aarch64-apple-darwin -- -D warnings
+
+  # Une version est à livrer quand celle du workspace n'a pas encore son tag. Le critère est
+  # le tag, pas le diff du push : si la suite macOS échoue sur la version, le correctif
+  # poussé ensuite sans toucher au numéro la relance.
+  version:
+    name: Version à livrer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      nouvelle: ${{ steps.lire.outputs.nouvelle }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Comparer la version du workspace aux tags
+        id: lire
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test -n "$v"
+          if git rev-parse -q --verify "refs/tags/v${v}" >/dev/null; then
+            echo "v${v} a déjà son tag : pas de suite macOS"
+            echo "nouvelle=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "v${v} n'a pas de tag"
+            echo "nouvelle=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # macOS est la plateforme cible : lint, suite entière, et ce qui n'existe que là (Seatbelt,
+  # launchd, trousseau, binaire de release). Les Mac hébergés par GitHub manquent : un run
+  # reste en file, puis il est annulé au bout de quinze minutes sans machine. Le 29/12, la
+  # 1.0.158 a attendu des heures pour cette raison. Ce job ne tourne donc que sur `main`,
+  # quand une version est à livrer, et `livraison` l'exige. Sur une autre branche, il se
+  # lance à la main : `gh workflow run ci.yml --ref <branche>`.
   verification:
     name: Format, lint et plateforme (macOS)
+    needs: version
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.version.outputs.nouvelle == 'true')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -188,10 +259,12 @@ jobs:
   # Le tag et la release se posent tout seuls (issue #147). Trois lots fusionnés le 20/09
   # sont restés une heure sans release parce que personne n'avait taggé, puis deux sessions
   # ont livré en parallèle. Ici : un seul job à la fois, après les suites, sur `main`, et
-  # seulement quand la version du workspace n'a pas encore son tag.
+  # seulement quand la version du workspace n'a pas encore son tag. Sans version à livrer,
+  # `verification` est sautée et ce job l'est avec elle : ne pas ajouter `always()` ni
+  # `!cancelled()` à sa condition, un tag partirait sans que macOS ait été testé.
   livraison:
     name: Tag et release
-    needs: [tests, verification, dependances]
+    needs: [tests, lint, verification, dependances]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
