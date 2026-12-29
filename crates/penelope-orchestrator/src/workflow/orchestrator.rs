@@ -267,11 +267,9 @@ impl penelope_executor::executor::Orchestrator for WorkflowOrchestrator {
         // Autonomie demandée en conversation (#346) : l'outil `workflow_control` est une
         // écriture, la carte d'approbation la fait trancher par le propriétaire.
         if matches!(op, "autonomous" | "supervised") {
-            let on = op == "autonomous";
-            penelope_app::autonomy::set(&self.context.services, run_id, on)
+            return super::set_autonomy(&self.context, run_id, op == "autonomous")
                 .await
-                .map_err(|e| e.to_string())?;
-            return Ok(json!({"run": run_id, "autonomous": on}));
+                .map_err(|e| e.to_string());
         }
         let parsed = penelope_workflow::Control::parse(op)
             .ok_or_else(|| format!("opération inconnue : {op}"))?;

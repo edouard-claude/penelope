@@ -9,7 +9,7 @@ use super::*;
 use penelope_workflow::foreach::ItemState;
 
 /// Le run et ses sous-runs encore actifs, lui en tête.
-async fn family(s: &Services, root: &Run) -> anyhow::Result<Vec<Run>> {
+pub(super) async fn family(s: &Services, root: &Run) -> anyhow::Result<Vec<Run>> {
     let all = s.runs.list(None, 500).await?;
     let mut out = vec![root.clone()];
     let mut i = 0;

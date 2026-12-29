@@ -64,7 +64,23 @@ impl<'a> From<&'a TurnSpec> for CallScope<'a> {
     }
 }
 
+/// Canal (`decided_via`) d'une carte levée par une règle, devant l'identifiant de la règle.
+pub const BY_RULE: &str = "rule:";
+
 impl CallScope<'_> {
+    /// Ce que la politique dirait de cet appel maintenant, hooks non consultés. Ne décide
+    /// de rien : [`Self::authorize`] reste le seul chemin d'un appel qui part.
+    pub async fn preview(
+        self,
+        s: &AgentServices,
+        execute: &(dyn ToolExecutor + Send + Sync),
+        info: &CallInfo,
+        args: &Value,
+    ) -> anyhow::Result<policy::Verdict> {
+        let root = execute.policy_workspace();
+        PolicyStage::preview(s, self, root.as_deref(), info, args).await
+    }
+
     /// L’accord ne dispense jamais de réévaluer les refus et les hooks à la reprise.
     pub fn covers(
         self,
@@ -79,6 +95,9 @@ impl CallScope<'_> {
             || a.run_id.as_deref() != self.run
             || a.subject != info.effective_name
             || verdict.decision == PolicyDecision::Deny
+            // Levée par une règle : seule la règle répond, encore active à la reprise. Une
+            // demande qui subsiste revient au propriétaire (#546).
+            || a.decided_via.as_deref().is_some_and(|v| v.starts_with(BY_RULE))
         {
             return false;
         }

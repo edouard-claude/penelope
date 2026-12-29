@@ -142,8 +142,11 @@ explicite, visible dans la trace sous `skipped`.
 
 Le propriétaire décide pour un run déjà lancé, sans le relancer :
 
-- `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes,
-  sans validation des cartes en attente. Le champ `pending` liste leurs identifiants.
+- `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes.
+  Les cartes en attente qu’une règle active autorise déjà sont levées (`released`), les
+  autres attendent (`pending`). Une double confirmation, un réglage sensible, un hook ou
+  des arguments masqués attendent toujours. Si la règle est révoquée avant la reprise,
+  rien ne part et une nouvelle carte arrive. Refusé sur un run terminé.
 - `penelope wf control <run> supervised` : retour au mode supervisé sans valider de carte.
 - en conversation, demander à Pénélope de rendre le run autonome passe par l'outil
   `workflow_control`, que tu confirmes sur la carte. Un run ne décide pas de sa propre

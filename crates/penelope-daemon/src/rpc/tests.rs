@@ -593,7 +593,7 @@ async fn approvals_flow_over_rpc() {
     assert_eq!(resp.error.unwrap().code, CONFLICT);
 }
 
-/// #546 : aucun changement de mode ne peut valider une carte.
+/// #546 : sans règle du propriétaire, aucun changement de mode ne lève une carte.
 #[tokio::test]
 async fn switching_modes_never_approves_a_pending_call() {
     let (_d, r) = rpc().await;

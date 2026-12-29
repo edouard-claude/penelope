@@ -31,18 +31,28 @@ avec son accès réseau effectif. La préautorisation du plan couvre une demande
 simple par défaut pour une commande fixe ou à substitutions citées. Un gabarit
 brut dynamique ne reçoit pas cette dérogation. Si le réseau est ouvert par
 `sandbox.shell_network` sans déclaration dans l’étape, l’aperçu ne vaut pas
-accord pour cet accès. La commande doit alors être autorisée indépendamment. Un refus, un changement de
-commande par un hook ou une demande explicite non couverte bloque l’étape
-avant le ledger. Les restrictions du profil de bac à sable restent applicables.
+accord pour cet accès. La commande doit alors être autorisée indépendamment. Une demande
+non couverte par le plan attend l’accord du propriétaire sur une carte, comme pour
+une étape `tool`. Un refus, un répertoire hors des workspaces ou une commande
+réécrite par un hook bloque l’étape avant le ledger. Un effet déjà terminé est
+rejoué depuis le ledger, sans nouvelle demande. Les restrictions du profil de
+bac à sable restent applicables.
 
 ## Autonomie
 
 Un run autonome, ses enfants et une mission peuvent poursuivre le travail déjà
 autorisé. Aucune conversion automatique de demande simple ou double en accord.
-Les règles explicites restent révocables. Un changement de mode ne tranche
-aucune carte, y compris sur les anciens runs. Le retour RPC liste les demandes
-d’outils du run ciblé et de ses descendants actifs dans `pending`. Les arguments
-masqués d’une demande ne permettent pas d’en déduire une nouvelle autorisation.
+Les règles explicites restent révocables.
+
+Le passage à `autonomous` réévalue les cartes d’outils du run ciblé, de ses
+descendants actifs et de leur mission. Une carte n’est levée que si la politique
+rend `auto` par une règle du propriétaire, avec le même outil, le même risque et
+la même empreinte d’arguments. Le mode de session, la déclaration MCP ou le
+défaut ne suffisent pas. Double confirmation, réglage sensible, hook et arguments
+masqués attendent le propriétaire. La levée est tracée `rule:<id>` et ne vaut pas
+accord : à la reprise, l’appel repasse la politique, et une règle révoquée
+entre-temps donne une nouvelle carte sans aucun effet. Le retour liste `released`
+et `pending`. `supervised` ne lève rien. Un run terminé refuse le changement.
 Le propriétaire peut examiner la carte et autoriser l’appel précis. Les effets
 incertains conservent leur procédure de résolution séparée.
 

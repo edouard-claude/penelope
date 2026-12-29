@@ -109,12 +109,11 @@ impl Rpc {
                     .await?;
                     return Ok(json!({"run": run, "answered": choice}));
                 }
-                // Changer le mode ne signe jamais une carte, même déjà affichée (#546).
+                // Changer le mode ne signe aucune carte : une règle déjà posée, si (#546).
                 if matches!(op.as_str(), "autonomous" | "supervised") {
-                    let pending = penelope_orchestrator::workflow::pending_for_run(s, &run).await?;
-                    penelope_app::autonomy::set(s, &run, op == "autonomous").await?;
-                    return Ok(json!({"run": run, "autonomous": op == "autonomous",
-                                     "released": [], "pending": pending}));
+                    let cx = context_of(&self.daemon);
+                    let on = op == "autonomous";
+                    return penelope_orchestrator::workflow::set_autonomy(&cx, &run, on).await;
                 }
                 // Nouvelle destination du run et de ses sous-runs (#346).
                 if op == "move" {
