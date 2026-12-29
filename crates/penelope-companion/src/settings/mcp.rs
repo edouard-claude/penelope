@@ -191,7 +191,7 @@ fn quick_drops_credentials_when_changing_hosts() {
 
 /// Seuls un code numérique et une catégorie fermée passent du diagnostic stdio à
 /// l'interface. Un ancien Core peut encore joindre des lignes de stderr au message.
-pub(super) fn exit_diagnostic(server: &Value) -> Option<String> {
+fn exit_diagnostic(server: &Value) -> Option<String> {
     if server["transport"] != "stdio" {
         return None;
     }
@@ -212,21 +212,30 @@ pub(super) fn exit_diagnostic(server: &Value) -> Option<String> {
 /// Les lignes de l'Atelier affichent `state`. Conserver l'état du protocole à part
 /// lorsqu'on lui substitue un libellé de présentation.
 pub(super) fn present_failures(data: &mut Value) {
-    for server in data["servers"].as_array_mut().into_iter().flatten() {
-        let state = match server["state"].as_str() {
-            Some("on_demand") => "Reprise à la demande",
-            Some("retry_scheduled") => "Reprise programmée",
-            Some("failed") => "Échec définitif",
-            _ => continue,
-        };
-        let diagnostic = exit_diagnostic(server);
-        server.as_object_mut().unwrap().remove("last_error");
-        server["status_code"] = server["state"].take();
-        server["state"] = match diagnostic {
-            Some(message) => json!(format!("{state} · {message}")),
-            None => json!(state),
-        };
+    if let Some(servers) = data.get_mut("servers").and_then(Value::as_array_mut) {
+        for server in servers {
+            present_status(server);
+        }
     }
+}
+
+pub(super) fn present_status(server: &mut Value) {
+    let diagnostic = exit_diagnostic(server);
+    let Some(fields) = server.as_object_mut() else {
+        return;
+    };
+    fields.remove("last_error");
+    let state = match server["state"].as_str() {
+        Some("on_demand") => "Reprise à la demande",
+        Some("retry_scheduled") => "Reprise programmée",
+        Some("failed") => "Échec définitif",
+        _ => return,
+    };
+    server["status_code"] = server["state"].take();
+    server["state"] = match diagnostic {
+        Some(message) => json!(format!("{state} · {message}")),
+        None => json!(state),
+    };
 }
 
 #[test]
