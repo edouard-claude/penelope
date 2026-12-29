@@ -38,6 +38,14 @@ réécrite par un hook bloque l’étape avant le ledger. Un effet déjà termin
 rejoué depuis le ledger, sans nouvelle demande. Les restrictions du profil de
 bac à sable restent applicables.
 
+## Accès prévus
+
+`Workflow::access` lit les accès écrits dans la définition, enfants, contrôles et
+sous-workflows compris. L’orchestrateur met en face la décision que la politique
+rendrait aujourd’hui, sans compter d’usage des règles. Cette liste informe le
+propriétaire au lancement. Aucun chemin d’autorisation ne la lit, et elle n’est
+pas enregistrée avec le run.
+
 ## Autonomie
 
 Un run autonome, ses enfants et une mission peuvent poursuivre le travail déjà

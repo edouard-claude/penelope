@@ -35,7 +35,10 @@ impl Rpc {
                     .workflows
                     .get(&id)
                     .ok_or_else(|| anyhow::anyhow!("workflow `{id}` introuvable"))?;
-                Ok(json!({"definition": w, "graph": w.render_graph()}))
+                let access =
+                    penelope_orchestrator::workflow::inventory(&context_of(&self.daemon), &w)
+                        .await?;
+                Ok(json!({"definition": w, "graph": w.render_graph(), "access": access}))
             }
             method::WF_VALIDATE => {
                 let raw = required_str(p, "json")?;
@@ -71,17 +74,12 @@ impl Rpc {
                 let id = required_str(p, "id")?;
                 let params = p.get("params").cloned().unwrap_or(json!({}));
                 let origin = penelope_app::helpers::owner_origin_of(&self.daemon.services);
-                let run = penelope_orchestrator::workflow::start_run(
-                    &context_of(&self.daemon),
-                    &id,
-                    params,
-                    &origin,
-                    None,
-                    0,
-                )
-                .await
-                .map_err(anyhow::Error::msg)?;
-                Ok(serde_json::to_value(run)?)
+                let cx = context_of(&self.daemon);
+                let run =
+                    penelope_orchestrator::workflow::start_run(&cx, &id, params, &origin, None, 0)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                penelope_orchestrator::workflow::started(&cx, &run).await
             }
             method::WF_CONTROL => {
                 let run = required_str(p, "run")?;

@@ -1,5 +1,5 @@
 //! #546 : passer un run en autonomie ne lève que ce qu'une règle du propriétaire autorise
-//! déjà.
+//! déjà, et l'inventaire montré au lancement n'autorise rien.
 
 use super::authorization::{decide, only_card, outcomes, rule};
 use super::delivery::restarted;
@@ -209,4 +209,84 @@ async fn what_a_rule_cannot_answer_stays_pending() {
     for (case, id) in left {
         assert_eq!(state_of(&e, &id).await, ApprovalState::Pending, "{case}");
     }
+}
+
+/// L'inventaire descend dans les sous-workflows, dit l'état de chaque accès, masque les
+/// secrets, et ne compte ni ne crée rien.
+#[tokio::test]
+async fn the_inventory_shows_every_access_and_grants_none() {
+    let e = env().await;
+    let s = &e.d.services;
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    install(
+        &e.d,
+        wf(
+            "petit",
+            "ecrit",
+            json!([{"id": "ecrit", "type": "tool", "tool": "fs_write",
+                "args": {"path": "piece", "content": secret}, "transitions": outcomes()}]),
+        ),
+    )
+    .await;
+    install(
+        &e.d,
+        wf(
+            "grand",
+            "ensemble",
+            json!([
+                {"id": "ensemble", "type": "parallel", "children": [
+                    {"id": "construit", "type": "shell", "command": "make", "network": true},
+                    {"id": "lit", "type": "tool", "tool": "fs_read", "args": {"path": "a"}}],
+                 "transitions": [{"goto": "controle"}]},
+                {"id": "controle", "type": "verify",
+                 "checks": [{"type": "shell", "command": "make test"}],
+                 "transitions": [{"goto": "delegue"}]},
+                {"id": "delegue", "type": "workflow", "workflowId": "petit",
+                 "transitions": outcomes()}
+            ]),
+        ),
+    )
+    .await;
+    let wf = s.workflows.get("grand").unwrap();
+    let state = |items: &[Declared], step: &str| {
+        items
+            .iter()
+            .find(|d| d.step == step)
+            .unwrap_or_else(|| panic!("{step} : {items:?}"))
+            .state
+            .clone()
+    };
+    let before = inventory(&e.d, &wf).await.unwrap();
+    let write = "delegue › ecrit";
+    assert_eq!(state(&before, write), "demandera ton accord");
+    assert_eq!(state(&before, "ensemble/lit"), "automatique");
+    let covered = "couvert par la validation du workflow";
+    assert_eq!(state(&before, "ensemble/construit"), covered);
+    assert_eq!(state(&before, "controle"), covered);
+    assert!(
+        before
+            .iter()
+            .any(|d| d.step == "ensemble/construit" && d.network)
+    );
+    assert!(!json!(before).to_string().contains(secret), "{before:?}");
+    assert!(!wf.render_graph().contains(secret));
+
+    let id = rule(s, "fs_write", PolicyDecision::Auto).await;
+    let after = inventory(&e.d, &wf).await.unwrap();
+    assert_eq!(state(&after, write), format!("autorisé par la règle {id}"));
+    let text = inventory_text(&after, 2);
+    assert!(text.contains("make") && text.contains("autre(s)"), "{text}");
+
+    // Rien n'a été compté ni accordé.
+    let rules = s.policies.active_rules().await.unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].hits, 0);
+    s.policies.revoke(&id).await.unwrap();
+    let run = start_run(&e.d, "petit", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let v = started(&e.d, &run).await.unwrap();
+    assert_eq!(v["access"][0]["state"], "demandera ton accord", "{v}");
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    assert!(!written(&run));
 }

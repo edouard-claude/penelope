@@ -121,6 +121,15 @@ décision. Les refus, les doubles confirmations et les hooks s’appliquent à l
 Une conversation en mode `auto` ne transmet pas ce mode : lancé ou passé en autonomie, un
 run peut donc demander davantage qu’un run supervisé dans la même conversation.
 
+**Accès prévus** (#545, #546). `penelope wf show`, la réponse de `penelope wf run`, l’écran
+Telegram du workflow, la carte de lancement et la carte du plan listent les commandes, les
+appels d’outils, le réseau et les sous-workflows déclarés, avec ce que la politique en dit
+aujourd’hui : automatique, autorisé par telle règle, couvert par la validation du workflow,
+à demander, refusé, ou selon les arguments. La liste est indicative : elle n’accorde rien,
+ne rend pas les gabarits, masque les secrets, et chaque appel est réévalué. Une étape dont
+le modèle choisit les outils ne peut rien annoncer de plus précis ; un plan qui n’a que de
+telles étapes n’affiche pas de liste.
+
 **Migration de `backlog` et des anciens runs.** Examiner le graphe avec
 `penelope wf show <id>`, puis les règles avec `penelope policies`. Valider chaque
 action manquante depuis sa carte ou créer une règle ciblée et révocable. Les

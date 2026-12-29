@@ -211,6 +211,7 @@ async fn with_brief(ctx: &StepCtx<'_>, prompt: String) -> String {
     format!("Brief de la conversation qui a lancé ce run :\n{brief}\n\n{prompt}")
 }
 
+mod access;
 mod budget;
 pub mod child;
 mod context;
@@ -235,6 +236,7 @@ pub(crate) mod vigilance;
 mod watch;
 pub mod worktree;
 
+pub use access::{Declared, inventory, inventory_text, started};
 pub use budget::{budget_view, effective_budget, raise_budget, runs_listing};
 use budget::{limit_reason, limits_now};
 pub use context::Context;
@@ -246,6 +248,7 @@ use foreach::foreach_step;
 pub use foreach::{list_of, position_of};
 pub use orchestrator::WorkflowOrchestrator;
 use orchestrator::progress;
+pub use plan_run::preview as plan_preview;
 pub use plan_run::{Launched, go as go_plan, plan_runs_of, workflow_of};
 use plan_run::{fresh_session, plan_link, prior_outputs};
 pub use release::set_autonomy;

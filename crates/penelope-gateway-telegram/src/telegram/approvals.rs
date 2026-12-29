@@ -3,6 +3,9 @@
 use super::*;
 use penelope_kernel::time::InstantExt as _;
 
+/// Accès montrés sur une carte ; la suite se lit par `penelope wf show`.
+const ACCESS_LINES: usize = 8;
+
 impl TelegramGateway {
     // ================================================================ cartes
 
@@ -362,6 +365,25 @@ impl TelegramGateway {
         )
         .await
     }
+    /// Ce qu'un workflow demandera à faire, pour sa carte de lancement et son écran. Une
+    /// information : aucun bouton ne s'y rattache (#546).
+    pub(super) async fn access_text(&self, wf: Option<&penelope_workflow::Workflow>) -> String {
+        use penelope_orchestrator::workflow::{inventory, inventory_text};
+        let Some(wf) = wf else {
+            return String::new();
+        };
+        let cx = penelope_daemon::workflow::context_of(&self.daemon);
+        match inventory(&cx, wf)
+            .await
+            .map(|items| inventory_text(&items, ACCESS_LINES))
+        {
+            Ok(text) if text.is_empty() => text,
+            Ok(text) => {
+                format!("\n\n**Accès prévus** (indicatif, chaque appel est réévalué)\n{text}")
+            }
+            Err(e) => format!("\n\n⚠️ Accès prévus illisibles : {e}"),
+        }
+    }
     /// Carte de lancement d'un workflow proposé en conversation (issue #35) : workflow,
     /// paramètres complétés et brief ; « Lancer » ou « Pas encore », sans « Toujours ».
     async fn send_launch_card(
@@ -373,7 +395,9 @@ impl TelegramGateway {
         let s = &self.daemon.services;
         let args = &a.payload["arguments"];
         let id = args["id"].as_str().unwrap_or("?");
-        let (name, description) = match s.workflows.get(id) {
+        let workflow = s.workflows.get(id);
+        let access = self.access_text(workflow.as_ref()).await;
+        let (name, description) = match workflow {
             Some(w) => (
                 if w.metadata.name.is_empty() {
                     id.to_string()
@@ -418,6 +442,7 @@ impl TelegramGateway {
             };
             text.push_str(&format!("\n\n**Brief**\n{short}{more}"));
         }
+        text.push_str(&access);
         let ttl = 24 * 3_600_000;
         let launch = self
             .actions

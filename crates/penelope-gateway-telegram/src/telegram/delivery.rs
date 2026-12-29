@@ -341,6 +341,11 @@ impl Messenger for TelegramGateway {
                 step.title
             ));
         }
+        let workflow = penelope_orchestrator::workflow::plan_preview(&self.daemon.services, draft);
+        let access = self.access_text(workflow.ok().as_ref()).await;
+        if !access.is_empty() {
+            lines.push(access.trim_start_matches('\n').to_string());
+        }
         lines.push(format!(
             "\nEmpreinte {} · une carte d'OK après la spécification, les tests et le code.\n\
              Réponds dans cette conversation pour corriger le plan, ou valide-le.",
