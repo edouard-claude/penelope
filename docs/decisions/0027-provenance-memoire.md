@@ -71,8 +71,9 @@ sous-agent exposé est encadré, ce qui expose le parent qui le lit.
 Dans un run, l'exposition est notée en base (`wf.external.<run>`) avant la sortie de
 l'étape. Elle vaut pour les étapes suivantes, pour les sous-workflows et pour le run
 parent. Une étape `shell` marque le run dès que le réseau lui est ouvert, par `network:
-true` ou par le réglage global `sandbox.shell_network`. Une étape `wait` sur une tâche MCP
-le marque aussi. Les sorties d'étapes ne sont pas modifiées. Les consignes que le moteur
+true` ou par le réglage global `sandbox.shell_network` ; `shell_exec` appelé dans un run,
+sous-agent compris, suit la même règle. Une étape `wait` sur une tâche MCP ou sur un
+événement le marque aussi. Les sorties d'étapes ne sont pas modifiées. Les consignes que le moteur
 écrit dans la session du run ne sont jamais prises pour la parole du propriétaire.
 
 L'exposition passe aussi entre un run et les conversations :
@@ -82,11 +83,17 @@ L'exposition passe aussi entre un run et les conversations :
   échouent, il n'existe pas ;
 - un run lancé par un webhook, un sondage ou un abonnement MCP, ou un événement interne
   naît marqué du nom de ce déclencheur ;
-- `workflow_start`, `workflow_status`, `workflow_control`, le refus qui cite l'état d'un
-  run et `artifact_read` sur l'artefact d'un run encadrent leur texte si le run est
+- `workflow_start`, `workflow_status`, `workflow_control` et le refus qui cite l'état d'un
+  run encadrent leur texte si le run est
   exposé. La marque est aussi dans la valeur structurée, celle que le ledger rejoue ;
 - une étape `mission` transmet les sources du run à la conversation de la mission, et
   celles de la mission au run.
+
+`artifact_read` encadre un artefact né dans une session ou un run exposé, quelle que soit
+la conversation qui le relit. Une origine inconnue ou illisible est tenue pour externe.
+
+Un run cité par un artefact mais absent de la base compte aussi comme une origine inconnue.
+La rétention garde les marques `wf.external.` : la ligne du run et ses artefacts restent.
 
 Un job d'arrière-plan partage les sources de l'exécuteur qui l'a lancé. Son résultat, lu
 par `job_status`, `job_wait` ou `job_list` depuis n'importe quelle conversation, est
@@ -99,13 +106,38 @@ devient incertain dans le ledger, à trancher par le propriétaire. La marque es
 
 Limites connues :
 
-- `shell_exec` n'est externe que si l'appel demande `network: true`. L'ouverture globale
+- en conversation, `shell_exec` n'est externe que si l'appel demande `network: true`. L'ouverture globale
   `sandbox.shell_network` ne compte pas : elle exposerait toutes les conversations de
   l'instance et bloquerait les écritures demandées par le propriétaire ;
 - `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
   session qu'ils relisent ;
-- une étape `wait` sur un événement interne ne marque pas le run ;
 - une planification créée par une conversation exposée n'en garde pas les sources.
+
+## Pièces jointes
+
+Le contenu d'un fichier reçu est celui d'un tiers. Le nom de fichier d'un artefact, posé à
+sa création par le canal qui le range, en est la marque : `artifact_read` l'encadre partout,
+y compris dans sa propre conversation. Aucun outil ne nomme ses artefacts. Les artefacts
+antérieurs sans nom ne sont pas exposés en masse, ils suivent leur session ou leur run ; les
+fichiers déjà reçus avaient un nom et sont couverts.
+
+Quand le texte du document, ou la description d'une image, est inséré dans le message, il y
+est encadré. La garde retire les blocs encadrés et les mentions qui citent un nom de
+fichier ; ce que le propriétaire a tapé à côté reste sa parole. Le contenu et les noms posés
+hors cadre perdent leurs `<<<` et `>>>`. Un cadre ne s'ouvre et ne se ferme qu'en ligne
+entière ; un marqueur ailleurs, un cadre sans fin ou l'ancien cadre des documents font
+écarter toute la suite. Une image montrée au modèle expose la session.
+
+La dictée reste la parole du propriétaire. Un fichier audio, la légende ou la voix d'un
+message transféré est celle d'un tiers, et `/mien` n'y a pas d'effet. `penelope mem reclaim`
+exige la même confirmation exacte dès que le message est encadré ou la session exposée.
+
+La synchronisation compose son message par `compose_request` : consignes, contexte et
+extrait de pièce jointe encadrés d'abord, puis la demande après une marque que rien de ce
+qui précède ne peut porter. Seule la demande, entière, est la parole du propriétaire.
+
+Une bulle de l'agent citée dans une réponse n'est pas la parole du propriétaire. La citer
+n'expose pas la session : le transcript suit déjà ce que l'agent a lu.
 
 ## Consolidation
 

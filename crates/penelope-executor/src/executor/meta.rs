@@ -71,6 +71,17 @@ impl NativeToolExecutor {
             .collect()
     }
 
+    /// Dans un run, le réseau ouvert par `sandbox.shell_network` compte comme celui que
+    /// l'appel demande, à l'égal d'une étape `shell`. En conversation, seul l'appel compte :
+    /// le réglage exposerait toutes les sessions de l'instance (ADR 0027).
+    pub(super) fn is_external(&self, tool: &str, args: &Value, text: &str) -> bool {
+        let network = wants_network(tool, args)
+            || (tool == "shell_exec"
+                && self.env.run_id.is_some()
+                && self.services.config.config().sandbox.shell_network);
+        penelope_vault::turn_trust::is_external(tool, network, text)
+    }
+
     /// Note une source externe. Un outil externe par nature est noté avant de partir, les
     /// autres à la lecture de leur texte, avant que le ledger ne le retienne : un effet
     /// rejoué après un arrêt trouve son run déjà marqué. La marque du run est réécrite à
@@ -81,7 +92,7 @@ impl NativeToolExecutor {
         args: &Value,
         text: &str,
     ) -> anyhow::Result<()> {
-        if !penelope_vault::turn_trust::is_external(tool, wants_network(tool, args), text) {
+        if !self.is_external(tool, args, text) {
             return Ok(());
         }
         self.external

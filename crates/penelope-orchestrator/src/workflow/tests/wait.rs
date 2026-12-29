@@ -52,6 +52,8 @@ async fn a_wait_step_fires_on_the_named_event() {
     let out = output(&e, &run).await;
     assert_eq!(out["event"], "essai.signal");
     assert_eq!(out["payload"], json!({"n": 1}));
+    let sources = penelope_vault::turn_trust::run_sources(s, &run.id).await;
+    assert_eq!(sources.unwrap(), ["event"]);
 }
 
 #[tokio::test]

@@ -82,6 +82,8 @@ impl Core {
             Ok(d) => d,
             Err(e) => format!("(description impossible : {e})"),
         };
+        // Le texte lu sur l'image n'est pas la parole du propriétaire (#542).
+        let description = penelope_observe::injection::wrap_untrusted("image", &description);
         ChatMessage::user(format!(
             "{request}
 

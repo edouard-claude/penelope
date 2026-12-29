@@ -184,9 +184,9 @@ fn content(text: &str) -> (BTreeSet<String>, bool) {
 /// passerelle met en tête d'un vocal transcrit (« (message vocal transcrit ; réponds en
 /// vocal…) », issue #285) : ses mots diluaient la première phrase dictée.
 fn owner_body(message: &str) -> &str {
-    let body = match message.find("</contexte>") {
-        Some(i) => &message[i + "</contexte>".len()..],
-        None => message,
+    let body = match message.split_once("</contexte>") {
+        Some((head, rest)) if head.starts_with("<contexte>") => rest,
+        _ => message,
     };
     let body = body.trim_start();
     match body.strip_prefix("(message vocal transcrit") {
