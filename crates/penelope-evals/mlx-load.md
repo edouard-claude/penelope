@@ -1,0 +1,88 @@
+# Mesurer la charge de MLX sur le Mac
+
+Le banc `mlx-load-1` compare le chat et un workflow à une étape, seuls puis
+ensemble sur le même Core et le même serveur local. Chaque essai part d'une base
+jetable. Le routage reste en `local_only`. Les seuls outils accessibles au modèle
+sont la lecture simulée du cas MCP et les deux outils de restitution du workflow.
+
+## Préparation
+
+À la racine, compiler une fois puis exécuter les contrôles hors réseau. Le chemin
+affiché par Cargo après `Executable tests/mlx_load.rs` est le binaire à conserver.
+
+```bash
+cargo test -p penelope-evals --test mlx_load --no-run
+cargo test -p penelope-evals --test mlx_load
+```
+
+Terminer les compilations et arrêter les autres charges avant les mesures. Dans
+un terminal séparé, démarrer MLX avec un modèle déjà en cache. Conserver la
+commande, la version de MLX, la quantification et les limites configurées avec
+le relevé. Aucune fenêtre de contexte n'est déduite d'une estimation du client.
+
+```bash
+mlx_lm.server --model mlx-community/Qwen3.5-9B-4bit --port 8080 --max-tokens 4096
+```
+
+## Essais
+
+Renseigner le chemin du binaire précompilé. `PENELOPE_MLX_PORT` vaut 8080 par
+défaut. `PENELOPE_MLX_REVISION` est facultative et doit désigner la révision
+exacte du modèle lorsqu'elle est connue.
+
+```bash
+export PENELOPE_LIVE_LOCAL_MODEL=local:mlx-community/Qwen3.5-9B-4bit
+export PENELOPE_MLX_REPEAT=4
+BANC="target/debug/deps/mlx_load-<empreinte>"
+PENELOPE_MLX_CASE=calcul PENELOPE_MLX_MODE=chat PENELOPE_MLX_START=cold \
+  "$BANC" --ignored --exact compare_local_load --nocapture
+```
+
+Pour chaque couple de scénario et de mode, redémarrer le serveur avant la
+première requête et rejouer cette commande. La première mesure à froid suppose
+que le cache de préfixes du serveur est vide. Les trois suivantes réutilisent
+le serveur. Répéter la série complète au moins trois fois, en variant l'ordre
+des modes. Le banc ne vide aucun cache système. L'étiquette `cold` est déclarée
+par l'opérateur. Vérifier les jetons servis depuis le cache dans les résultats.
+
+| Variable | Valeurs |
+| --- | --- |
+| `PENELOPE_MLX_CASE` | `calcul`, `mcp`, `code`, `all` |
+| `PENELOPE_MLX_MODE` | `chat`, `workflow`, `concurrent`, `all` |
+| `PENELOPE_MLX_START` | `cold`, `warm`, `unknown` |
+| `PENELOPE_MLX_REPEAT` | De 2 à 100 passages par couple |
+
+Sans filtre, les neuf couples se suivent. Seul le premier passage bénéficie
+de l'étiquette de départ. Le premier passage de chaque autre couple a un état
+de cache inconnu. Les passages répétés portent `warm`.
+
+## Lecture du relevé
+
+Chaque invocation produit un fichier distinct `target/mlx-*.jsonl`. Une ligne
+regroupe un essai et ses deux résultats en mode concurrent. Les horloges
+démarrent après la préparation de la session et du run. Les durées sont en
+millisecondes. Chaque branche dispose de 1 800 secondes au plus.
+
+- `first_token_ms` mesure le délai au premier fragment non vide de texte ou
+  de raisonnement, ou au premier appel d'outil complet. Le préremplissage
+  et les en-têtes sont exclus. Le délai par appel part de son propre départ.
+- `attempts` compte les appels au fournisseur, reprises comprises. Chaque
+  entrée de `calls` conserve le modèle demandé, les paramètres explicites,
+  la durée, la fin et les jetons reçus, dont `usage.cached`. Les valeurs
+  absentes restent nulles. Le banc ne conserve aucun texte produit.
+- `transport_ok` exige un flux terminé sans erreur pour chaque appel.
+  `finish` indique l'issue du chat ou du run. Une réponse fausse peut avoir
+  un transport réussi. `correct` vérifie séparément le résultat fonctionnel.
+- `calcul` attend `391 Iris`. `mcp` attend une lecture réussie et la valeur
+  synthétique tirée au sort à chaque essai. `code` demande un programme
+  arithmétique en notation polonaise inversée de 64 jetons au plus. Une
+  machine à pile bornée le compare à une référence indépendante sur 101 303
+  couples montant-remise, sans interpréteur externe.
+- `memory_before` et `memory_after` donnent la pression mémoire, le swap et
+  la RAM du Mac quand le système les expose. Ces deux points ignorent les
+  pics éventuels en cours d'essai.
+
+Comparer par corpus, modèle, révision, scénario, phase, mode et rôle. Donner les
+effectifs, les deux taux sur tous les essais et la médiane des durées en
+signalant les expirations et les valeurs manquantes séparément. La concurrence
+se mesure en comparant chaque rôle à son témoin isolé.

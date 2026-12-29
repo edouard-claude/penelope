@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 27 décembre 2026.
+Dernière mise à jour : 29 décembre 2026.
 
 ## Version 1
 
@@ -11,6 +11,30 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 [0015](decisions/0015-gel-0.17-et-branche-v1.md), épopée #208). Les versions `1.0.0-alpha.N`
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
+
+### 1.0.158
+
+Une lecture de fichier tiers ne suffit plus à faire passer une consigne pour un
+fait du propriétaire. La provenance reste attachée à la session après la réponse
+et les notes non confirmées restent à examiner, hors du tri automatique (#541 à
+#543). Voir la [décision 0027](decisions/0027-provenance-memoire.md).
+
+Les conversations et les étapes `tool` vérifient les mêmes arguments, y compris
+après réécriture ou reprise. **Le mode autonome ne lève plus les demandes
+d’accord**, même sur les anciens runs et dans `backlog` (#545, #546). Consulter
+la [migration](workflows.md) avant de lancer une série. Les workflows retirés
+disparaissent au rechargement. Une étape `verify` peut comparer des sorties JSON
+à des références fixes sans exécuter de code généré (#547, #550).
+
+Le chat du Mac distingue le silence initial, l’inactivité et le plafond de
+trente minutes (#548). Les échecs de démarrage MCP indiquent si une nouvelle
+tentative est prévue (#549). Le diagnostic du Mac attend jusqu’à soixante
+secondes et précise la phase de l’échec (#551). Le guide des hooks donne les
+deux profils acceptés par le parseur (#552).
+
+Deux [bancs d’évaluation](../crates/penelope-evals/README.md) mesurent les
+injections indirectes et la charge concurrente sur MLX (#544, #553). Les tests
+simulés ne constituent pas une mesure de performance sur un Mac en charge.
 
 ### 1.0.157
 
