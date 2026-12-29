@@ -15,10 +15,19 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     };
     let command = ctx.render_command(&raw).await;
     let workdir = ctx.workdir();
-    let mut roots = vec![workdir];
+    let mut roots = vec![workdir.clone()];
     roots.extend(penelope_executor::executor::default_workspaces(s));
     let cwd = match penelope_tools::fs::resolve(&ctx.render(&step.cwd).await, &roots) {
-        Ok(path) => path,
+        // Valider les liens sur le chemin réel, puis garder la racine du run
+        // pour le ledger et les exclusions du profil (/tmp, /private/tmp sur Mac).
+        Ok(path) => match penelope_tools::fs::resolve("", &roots)
+            .ok()
+            .and_then(|root| path.strip_prefix(root).ok())
+        {
+            Some(rel) if rel.as_os_str().is_empty() => workdir,
+            Some(rel) => workdir.join(rel),
+            None => path,
+        },
         Err(_) => {
             return Ok(done(
                 StepResult::Blocked,
