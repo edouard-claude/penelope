@@ -47,11 +47,48 @@ impl NativeToolExecutor {
         Ok(o)
     }
 
+    /// Ce que cet exécuteur a lu d'externe. Un sous-agent parle hors du transcript de sa
+    /// session : son exécuteur en est la seule trace.
+    pub fn external_sources(&self) -> Vec<String> {
+        self.external
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Note une source externe dès son résultat, avant que le ledger ne le retienne : un
+    /// effet rejoué après un arrêt trouve son run déjà marqué.
+    pub(super) async fn observe_source(&self, tool: &str, args: &Value, text: &str) {
+        if !penelope_vault::turn_trust::is_external(tool, wants_network(tool, args), text) {
+            return;
+        }
+        let new = self
+            .external
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(tool.to_string());
+        if let Some(run) = self.env.run_id.as_ref().filter(|_| new)
+            && let Err(error) =
+                penelope_vault::turn_trust::mark_run(&self.services, run, tool).await
+        {
+            tracing::error!(%error, run, tool, "provenance du run non enregistrée");
+        }
+    }
+
     pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {
+        let s = &self.services;
         let internal = matches!(self.env.origin, Origin::Internal { .. });
-        penelope_vault::turn_trust::load(&self.services, &self.env.session_id, internal)
-            .await
-            .map_err(|e| ToolError::Other(e.to_string()))
+        let mut trust = penelope_vault::turn_trust::load(s, &self.env.session_id, internal).await;
+        trust.expose(&self.external_sources());
+        if let Some(run) = &self.env.run_id {
+            let sources = penelope_vault::turn_trust::run_sources(s, run)
+                .await
+                .map_err(|e| ToolError::Other(e.to_string()))?;
+            trust.expose(&sources);
+        }
+        Ok(trust)
     }
 
     pub(super) async fn tool_search(&self, args: &Value) -> ToolResult<ToolOutcome> {

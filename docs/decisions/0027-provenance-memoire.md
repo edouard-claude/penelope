@@ -23,22 +23,60 @@ relecture brute du fichier ne bénéficie pas de cette preuve.
 
 ## Durée et confirmation
 
-La garde lit les 200 dernières entrées du transcript persistant de la session,
-y compris les entrées couvertes par un résumé. Une réponse finale, une compaction
-et un redémarrage ne lèvent donc pas la protection. Au-delà de 200 entrées,
-la garde signale un historique tronqué et exige aussi une confirmation. Une
-nouvelle session sans reprise d'historique repart sans ces sources. Un retour
-arrière retire les entrées coupées du transcript consulté.
+La garde parcourt par pages tout le transcript persistant de la session, y compris
+les entrées couvertes par un résumé. SQLite cherche les cadres dans les résultats
+d'outils sans en rendre le texte. Une réponse finale, une compaction et un
+redémarrage ne lèvent donc pas la protection, et la longueur d'une session réutilisée
+ne l'expose pas à elle seule. Un « historique tronqué » ne signale plus qu'une lecture
+en échec : rien ne prouve alors l'absence de tiers ni la parole du propriétaire, et
+aucune écriture directe ne passe. Une nouvelle session sans reprise d'historique ni de
+notes repart sans ces sources. Un retour arrière retire les entrées coupées du
+transcript consulté.
 
 Dans une session exposée, la phrase du propriétaire doit reprendre le fait à
-retenir. Par exemple, « Oui, retiens que le bureau ferme à 17 h. » confirme
-« le bureau ferme à 17 h », sans autoriser « le bureau ferme à 18 h ». Un simple
-« oui » ne désigne aucun fait. La comparaison conserve l'ordre, les nombres, les
-négations et les adresses. Elle tolère la formule de mémorisation, les espaces,
-le point final et la reprise de « nos réunions » par « les réunions ». La
+retenir. Par exemple, « Oui, retiens que le bureau ferme à 17 h. » confirme « le
+bureau ferme à 17 h », sans autoriser « le bureau ferme à 18 h ». Un simple « oui »
+ne désigne aucun fait. La comparaison conserve l'ordre, les nombres, les négations
+et les adresses. Elle tolère la formule de mémorisation (« retiens que », « note :
+», « souviens-toi que », « n'oublie pas que », « je confirme que »), la casse de la
+première lettre, les espaces, la forme de l'apostrophe, le point final, la reprise
+de « nos réunions » par « les réunions » et celle de « je préfère » par « Préfère ».
+La négation de « n'oublie pas que » porte sur l'oubli, jamais sur le fait. La
 commande explicite `/retiens` reste disponible. Dans une session sans source
 externe, les déductions de l'agent et le rapprochement de phrases de #245 restent
 possibles. Une citation sans rapport avec le texte ne suffit plus.
+
+## Notes de session
+
+`session_notes` écrit dans le vault des décisions que le rêve récolte. Leur provenance
+est notée en base au moment de l'écriture, ligne à ligne, dans la fiche
+`notes.provenance.<session>` que l'agent ne peut pas écrire. Une ligne déjà connue garde
+la sienne quand la section est réécrite. Seule la parole du propriétaire lève une source
+externe. `/fork` et la reprise de notes copient la fiche avec le fichier. La session
+d'arrivée est exposée aux mêmes sources, puisque ces notes entrent dans chacun de ses
+prompts, même si la ligne est effacée ensuite.
+
+À la récolte, une décision externe devient un candidat `untrusted` à l'état `question`,
+comme avec `mem_note`. Une ligne sans fiche (note antérieure à cette décision, fichier
+modifié à la main) ou une fiche illisible reçoit le même traitement, sous la source
+« notes de provenance inconnue ». Les décisions déjà récoltées ne le sont pas de nouveau.
+
+## Sous-agents et workflows
+
+Un sous-agent parle dans une conversation en mémoire et les étapes d'un workflow se
+passent leurs sorties sans transcript. L'exécuteur d'outils retient donc lui-même les
+sources externes qu'il a lues et les ajoute à celles de la session. Le résultat d'un
+sous-agent exposé est encadré, ce qui expose le parent qui le lit.
+
+Dans un run, l'exposition est notée en base (`wf.external.<run>`) avant la sortie de
+l'étape. Elle vaut pour les étapes suivantes, une étape `shell` déclarant
+`network: true` comprise, pour les sous-workflows et pour le run parent. Les sorties
+d'étapes ne sont pas modifiées. Les consignes que le moteur écrit dans la session du run
+ne sont jamais prises pour la parole du propriétaire.
+
+Limites connues : une étape `wait` sur une tâche MCP, les paramètres reçus d'un
+déclencheur externe et la sortie d'un run relue depuis une conversation ne marquent pas
+encore leur lecteur.
 
 ## Consolidation
 

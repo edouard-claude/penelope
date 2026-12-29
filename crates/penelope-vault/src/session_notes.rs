@@ -5,8 +5,14 @@
 //! chaque tour ─────────────────► bloc borné en fin de prompt (T4) : survit aux compactions
 //! /fork ───────────────────────► notes recopiées pour le fork
 //! rêve ────────────────────────► décisions nouvelles en candidats, jamais réécrites
+//! provenance ──────────────────► en base, ligne à ligne ([`provenance`], #543)
 //! ```
 
+mod provenance;
+
+pub use provenance::{exposure, external_sources};
+
+use crate::turn_trust::TurnTrust;
 use penelope_app::services::Services;
 use penelope_kernel::session::MetadataOp;
 use serde_json::{Value, json};
@@ -33,6 +39,11 @@ fn section_of(name: &str) -> Option<&'static str> {
         .iter()
         .find(|s| s.to_lowercase() == wanted)
         .copied()
+}
+
+/// Texte d'une ligne de notes, sans sa puce.
+fn item(line: &str) -> &str {
+    line.trim().trim_start_matches(['-', '*']).trim()
 }
 
 /// Sections d'un fichier de notes, contenu sans les titres.
@@ -114,7 +125,8 @@ pub async fn read(s: &Services, session_id: &str) -> anyhow::Result<Option<Strin
     Ok(std::fs::read_to_string(vault.join(rel)).ok())
 }
 
-/// Remplace (ou complète) une section ; le fichier est créé au premier appel.
+/// Remplace (ou complète) une section ; le fichier est créé au premier appel. La
+/// provenance se lit dans la session : personne n'y parle pour le propriétaire.
 pub async fn update(
     s: &Services,
     session_id: &str,
@@ -122,9 +134,37 @@ pub async fn update(
     content: &str,
     append: bool,
 ) -> Result<String, String> {
+    let trust = crate::turn_trust::load(s, session_id, true).await;
+    update_in(s, session_id, section, content, append, &trust).await
+}
+
+async fn update_in(
+    s: &Services,
+    session_id: &str,
+    section: &str,
+    content: &str,
+    append: bool,
+    trust: &TurnTrust,
+) -> Result<String, String> {
     let sec = section_of(section)
         .ok_or_else(|| format!("section inconnue `{section}` : {}", SECTIONS.join(", ")))?;
     crate::vault_ops::write_filter_block(content)?;
+    let before = read(s, session_id).await.map_err(|e| e.to_string())?;
+    // La provenance d'abord : un arrêt avant l'écriture du fichier laisse une trace sans
+    // ligne, jamais une ligne sans trace.
+    provenance::record(s, session_id, before.as_deref(), content, trust)
+        .await
+        .map_err(|e| e.to_string())?;
+    write_section(s, session_id, sec, content, append).await
+}
+
+async fn write_section(
+    s: &Services,
+    session_id: &str,
+    sec: &'static str,
+    content: &str,
+    append: bool,
+) -> Result<String, String> {
     let vault = penelope_app::helpers::vault_dir(s);
     let (rel, title) = match file_of(s, session_id).await.map_err(|e| e.to_string())? {
         Some(rel) => {
@@ -217,9 +257,10 @@ pub async fn copy(s: &Services, from: &str, to: &str) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let sections = parse(&raw);
+    provenance::inherit(s, from, to, &raw).await?;
     for sec in SECTIONS {
         if let Some(c) = sections.get(sec).filter(|c| !c.is_empty()) {
-            update(s, to, sec, c, false)
+            write_section(s, to, sec, c, false)
                 .await
                 .map_err(anyhow::Error::msg)?;
         }
@@ -258,11 +299,12 @@ pub async fn similar(s: &Services, session_id: &str, title: &str) -> Vec<(String
         .collect()
 }
 
-/// Décisions des notes modifiées depuis `since`, pas encore relevées : candidats du rêve.
 /// Marque une décision comme récoltée : à appeler seulement quand son candidat a été
-/// enregistré (issue #61).
+/// enregistré (issue #61). Une décision externe porte une marque à part : confirmée plus
+/// tard par le propriétaire, elle se récolte de nouveau (#543).
 pub async fn mark_harvested(s: &Services, session: &str, text: &str) -> anyhow::Result<()> {
-    let key = harvest_key(session, text);
+    let external = external_sources(s, session, text).await?.is_some();
+    let key = harvest_key(session, text, external);
     s.store
         .write(move |tx| {
             tx.execute(
@@ -276,13 +318,15 @@ pub async fn mark_harvested(s: &Services, session: &str, text: &str) -> anyhow::
     Ok(())
 }
 
-fn harvest_key(session: &str, text: &str) -> String {
+fn harvest_key(session: &str, text: &str, external: bool) -> String {
     format!(
-        "notes.harvested.{}",
+        "notes.harvested.{}{}",
+        if external { "externe." } else { "" },
         penelope_kernel::canonical::sha256_hex(format!("{session}|{text}").as_bytes())
     )
 }
 
+/// Décisions des notes pas encore relevées : (session, texte), candidats du rêve.
 pub async fn harvest(s: &Services) -> anyhow::Result<Vec<(String, String)>> {
     let vault = penelope_app::helpers::vault_dir(s);
     let mut out = Vec::new();
@@ -304,24 +348,21 @@ pub async fn harvest(s: &Services) -> anyhow::Result<Vec<(String, String)>> {
             continue;
         };
         for line in decisions.lines() {
-            let text = line.trim().trim_start_matches(['-', '*']).trim();
+            let text = item(line);
             if text.chars().count() < 8 {
                 continue;
             }
-            let key = harvest_key(&session, text);
-            let seen = s
-                .store
-                .read({
-                    let key = key.clone();
-                    move |c| {
-                        Ok(
-                            c.query_row("SELECT 1 FROM kv WHERE k = ?1", [key], |_| Ok(()))
-                                .is_ok(),
-                        )
-                    }
-                })
-                .await?;
-            if seen {
+            if s.kv_get(&harvest_key(&session, text, false))
+                .await?
+                .is_some()
+            {
+                continue;
+            }
+            if external_sources(s, &session, text).await?.is_some()
+                && s.kv_get(&harvest_key(&session, text, true))
+                    .await?
+                    .is_some()
+            {
                 continue;
             }
             // Le marqueur « récoltée » est posé par l'appelant, une fois le candidat
@@ -333,8 +374,19 @@ pub async fn harvest(s: &Services) -> anyhow::Result<Vec<(String, String)>> {
     Ok(out)
 }
 
-/// Réponse de l'outil `session_notes`.
+/// Réponse de l'outil `session_notes`, sans autre provenance que celle de la session.
 pub async fn tool(s: &Services, session_id: &str, args: &Value) -> Result<Value, String> {
+    let trust = crate::turn_trust::load(s, session_id, true).await;
+    tool_in(s, session_id, args, &trust).await
+}
+
+/// Réponse de l'outil `session_notes`, avec ce que son appelant a lu.
+pub async fn tool_in(
+    s: &Services,
+    session_id: &str,
+    args: &Value,
+    trust: &TurnTrust,
+) -> Result<Value, String> {
     match args["action"].as_str().unwrap_or("read") {
         "read" => {
             let raw = read(s, session_id).await.map_err(|e| e.to_string())?;
@@ -351,7 +403,7 @@ pub async fn tool(s: &Services, session_id: &str, args: &Value) -> Result<Value,
             let section = args["section"].as_str().ok_or("`section` manquant")?;
             let content = args["content"].as_str().ok_or("`content` manquant")?;
             let append = args["mode"].as_str() == Some("append");
-            let rel = update(s, session_id, section, content, append).await?;
+            let rel = update_in(s, session_id, section, content, append, trust).await?;
             Ok(
                 json!({"file": rel, "section": section, "mode": if append { "append" } else { "replace" }}),
             )

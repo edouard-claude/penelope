@@ -533,13 +533,20 @@ pub async fn run_sub_agent(
             _ => break outcome,
         }
     };
+    // Le parent ne voit que ce texte : il garde la trace des sources lues ici. Dans un run,
+    // c'est le run qui la porte, et la sortie de l'étape reste telle quelle.
+    let sources = exec.external_sources();
+    let shown = |text: String| match run_id {
+        None if !sources.is_empty() => penelope_vault::turn_trust::frame_result(&text, &sources),
+        _ => text,
+    };
     match outcome {
-        TurnOutcome::Answered { text, .. } => Ok(text),
+        TurnOutcome::Answered { text, .. } => Ok(shown(text)),
         TurnOutcome::AwaitingApproval { .. } => {
             Err("le sous-agent a demandé un outil soumis à approbation".into())
         }
         TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => Err(error),
-        TurnOutcome::LoopAborted { report, .. } => Err(report),
+        TurnOutcome::LoopAborted { report, .. } => Err(shown(report)),
         TurnOutcome::BudgetExceeded { scope, .. } => Err(format!("budget {scope} atteint")),
         TurnOutcome::Cancelled => Err("sous-agent interrompu".into()),
     }

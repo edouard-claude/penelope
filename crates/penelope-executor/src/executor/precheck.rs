@@ -40,6 +40,8 @@ impl NativeToolExecutor {
         } else {
             (name, args.clone())
         };
+        let text = result.as_ref().map_or("", |o| o.text.as_str());
+        self.observe_source(tool, &effective_args, text).await;
         let (ok, output) = match &result {
             Ok(outcome) => (!outcome.is_error, outcome.value.clone()),
             Err(error) => (false, json!({"error": error.to_string()})),

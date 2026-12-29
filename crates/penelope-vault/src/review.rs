@@ -411,7 +411,7 @@ async fn record_reviewed(
     owner: Option<&str>,
 ) -> anyhow::Result<usize> {
     let now = s.clock.now_rfc3339();
-    let trust = crate::turn_trust::load(s, session_id, true).await?;
+    let trust = crate::turn_trust::load(s, session_id, true).await;
     // Le plafond s'applique après classement par provenance : un tiers
     // ne peut occuper la dernière place au détriment d'un fait confirmé.
     let mut notes: Vec<_> = parse_candidates(raw, usize::MAX, correction)
