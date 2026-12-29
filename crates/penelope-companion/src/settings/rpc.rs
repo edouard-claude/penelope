@@ -1,13 +1,13 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
         net::UnixStream,
     },
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) use super::Reply;
@@ -75,30 +75,112 @@ fn exchange(method: &str, params: Value) -> Reply {
             return Err("Accès refusé. Vérifie les permissions de la socket et du jeton.");
         }
     }
-    let mut socket = UnixStream::connect(state.join("rpc.sock")).map_err(|_| offline)?;
-    let limit = Some(Duration::from_secs(if method == "mem.document" {
-        750
-    } else {
-        30
-    }));
-    socket.set_read_timeout(limit).map_err(|_| offline)?;
-    socket.set_write_timeout(limit).map_err(|_| offline)?;
+    let started = Instant::now();
+    let socket = UnixStream::connect(state.join("rpc.sock")).map_err(|_| {
+        log_fault(method, started, "connexion", offline);
+        offline
+    })?;
     let auth = fs::read_to_string(state.join("rpc.token")).map_err(|_| offline)?;
     if auth.trim().is_empty() {
         return Err(offline);
     }
     let packet = json!({"jsonrpc":"2.0","id":1,"auth":auth.trim(),"method":method,"params":params});
-    let unknown = "Réponse manquante. Actualise avant de réessayer.";
-    serde_json::to_writer(&mut socket, &packet).map_err(|_| unknown)?;
-    socket.write_all(b"\n").map_err(|_| unknown)?;
+    send(socket, method, &packet, read_limit(method), started)
+}
+
+fn read_limit(method: &str) -> Duration {
+    Duration::from_secs(match method {
+        "mem.document" => 750,
+        "doctor" => 60,
+        _ => 30,
+    })
+}
+
+const DEADLINE: &str = "Délai du diagnostic dépassé (60 s). Réessaie dans un instant.";
+const DISCONNECTED: &str = "Connexion au moteur interrompue pendant le diagnostic.";
+const INVALID: &str = "Réponse de diagnostic invalide.";
+
+fn log_fault(method: &str, started: Instant, phase: &str, reason: &str) {
+    if method == "doctor" {
+        // Champs fermés uniquement. Ne jamais journaliser la réponse, même invalide.
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "rpc doctor phase={phase} durée_ms={} erreur={reason}",
+            started.elapsed().as_millis()
+        );
+    }
+}
+
+/// Une socket par appel. Sa fermeture à la sortie isole un nouvel essai
+/// d'une éventuelle réponse tardive.
+fn send(
+    mut socket: UnixStream,
+    method: &str,
+    packet: &Value,
+    limit: Duration,
+    started: Instant,
+) -> Reply {
+    let fault = |phase, reason| {
+        log_fault(method, started, phase, reason);
+        if method == "doctor" {
+            reason
+        } else {
+            super::phone::UNKNOWN
+        }
+    };
+    let transport = |phase, error: std::io::Error| {
+        let reason = match error.kind() {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => DEADLINE,
+            _ => DISCONNECTED,
+        };
+        fault(phase, reason)
+    };
+    let mut request = serde_json::to_vec(packet).map_err(|_| fault("encodage", INVALID))?;
+    request.push(b'\n');
+    socket
+        .set_write_timeout(Some(limit))
+        .and_then(|_| socket.write_all(&request))
+        .map_err(|e| transport("écriture", e))?;
+
+    // Même plafond de lecture que la CLI pour le diagnostic. Une réponse
+    // fragmentée ne renouvelle pas le délai à chaque lecture.
+    let deadline = Instant::now() + limit;
     let mut line = Vec::new();
-    BufReader::new(socket)
-        .take(8 * 1024 * 1024)
-        .read_until(b'\n', &mut line)
-        .map_err(|_| unknown)?;
-    let reply: Value = serde_json::from_slice(&line).map_err(|_| unknown)?;
-    if reply["id"] != 1 || reply["jsonrpc"] != "2.0" {
-        return Err(unknown);
+    let mut buf = [0; 8192];
+    loop {
+        let remaining = if method == "doctor" {
+            deadline.saturating_duration_since(Instant::now())
+        } else {
+            limit
+        };
+        if remaining.is_zero() {
+            return Err(fault("lecture", DEADLINE));
+        }
+        let count = socket
+            .set_read_timeout(Some(remaining))
+            .and_then(|_| socket.read(&mut buf))
+            .map_err(|e| transport("lecture", e))?;
+        if count == 0 {
+            return Err(fault("lecture", DISCONNECTED));
+        }
+        let end = buf[..count].iter().position(|b| *b == b'\n');
+        line.extend_from_slice(&buf[..end.unwrap_or(count)]);
+        if line.len() > 8 * 1024 * 1024 {
+            return Err(fault("taille", INVALID));
+        }
+        if end.is_some() {
+            break;
+        }
+    }
+    let reply: Value = serde_json::from_slice(&line).map_err(|_| fault("décodage", INVALID))?;
+    if reply["id"] != 1
+        || reply["jsonrpc"] != "2.0"
+        || reply.get("result").is_some() == reply.get("error").is_some()
+        || (method == "doctor" && reply.get("result").is_some_and(|v| !v.is_array()))
+        || (reply.get("error").is_some()
+            && (!reply["error"]["code"].is_number() || !reply["error"]["message"].is_string()))
+    {
+        return Err(fault("enveloppe", INVALID));
     }
     Ok(reply)
 }
@@ -632,4 +714,52 @@ fn only_a_confirmed_daemon_rejection_allows_credential_cleanup() {
         Err(Failure::DeclarationRejected)
     );
     assert!(decode("mcp.add", json!({"result":{}})).is_ok());
+}
+
+#[test]
+fn doctor_has_a_bounded_independent_exchange() {
+    assert_eq!(read_limit("doctor"), Duration::from_secs(60));
+    assert_eq!(read_limit("mem.document"), Duration::from_secs(750));
+    assert_eq!(read_limit("status"), Duration::from_secs(30));
+    // 10 ms pour une seconde. L'ancien daemon peut encore émettre sa réponse
+    // alors que la seconde connexion a déjà donné un résultat valide.
+    let exchange = |seconds: u64, reply: &'static [u8]| {
+        let (client, mut host) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut request = [0; 3];
+            host.read_exact(&mut request).unwrap();
+            std::thread::sleep(Duration::from_millis(seconds * 10));
+            let _ = host.write_all(reply);
+        });
+        let result = send(
+            client,
+            "doctor",
+            &json!({}),
+            read_limit("doctor") / 100,
+            Instant::now(),
+        );
+        (server, result)
+    };
+    let valid = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}\n";
+    for seconds in [5, 35] {
+        let (job, result) = exchange(seconds, valid);
+        assert_eq!(result.unwrap()["result"], json!([]));
+        job.join().unwrap();
+    }
+    let (late, failure) = exchange(65, valid);
+    assert_eq!(failure, Err(DEADLINE));
+    for (response, reason) in [
+        (b"".as_slice(), DISCONNECTED),
+        (b"{secret}\n", INVALID),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n", INVALID),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1}\n", INVALID),
+    ] {
+        let (job, result) = exchange(0, response);
+        assert_eq!(result, Err(reason));
+        job.join().unwrap();
+    }
+    let (retry, result) = exchange(0, valid);
+    assert_eq!(result.unwrap()["result"], json!([]));
+    retry.join().unwrap();
+    late.join().unwrap();
 }

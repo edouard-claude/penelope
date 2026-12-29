@@ -21,7 +21,7 @@ command = "cargo"
 args    = ["fmt", "--check", "--", "{file}"]
 cwd     = "{workspace}"
 timeout = "90s"
-sandbox = "workspace-write"   # readonly | workspace-write
+sandbox = "workspace-write"   # read-only | workspace-write
 on_failure = "continue"       # continue | block
 deliver = "note"              # note | card | silent
 env     = { TOKEN = "${SECRET:mon_jeton}" }

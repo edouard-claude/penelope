@@ -150,7 +150,7 @@ async fn a_broken_server_backs_off_then_fails_until_restarted() {
     sup.reload().await;
 
     let st = &sup.statuses().await[0];
-    assert_eq!((st.state, st.failures), (ServerState::Connecting, 1));
+    assert_eq!((st.state, st.failures), (ServerState::OnDemand, 1));
     assert!(st.last_error.as_deref().unwrap().contains("introuvable"));
 
     let slot = sup.slot("forge").await.unwrap();
@@ -396,7 +396,7 @@ async fn a_lost_connection_is_counted_and_the_next_call_reconnects() {
     let st = &sup.statuses().await[0];
     assert_eq!(
         (st.state, st.failures, st.running),
-        (ServerState::Connecting, 1, false)
+        (ServerState::OnDemand, 1, false)
     );
 
     clock.advance_ms(5_000);

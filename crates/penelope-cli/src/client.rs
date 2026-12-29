@@ -352,6 +352,46 @@ mod tests {
         hold.abort();
     }
 
+    /// #551. Même simulation que dans le compagnon, 10 ms par seconde.
+    #[tokio::test]
+    async fn doctor_deadline_and_bad_responses() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let sock = dir.path().join("rpc.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let valid = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}\n";
+        let server = tokio::spawn(async move {
+            for (seconds, reply) in [
+                (5, valid),
+                (35, valid),
+                (65, valid),
+                (0, ""),
+                (0, "{secret}\n"),
+                (0, valid),
+            ] {
+                let (mut peer, _) = listener.accept().await.unwrap();
+                BufReader::new(&mut peer)
+                    .read_line(&mut String::new())
+                    .await
+                    .unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(seconds * 10)).await;
+                let _ = peer.write_all(reply.as_bytes()).await;
+            }
+        });
+        let limit = limit_of(None, "doctor").unwrap() / 100;
+        let probe = || call_limited(&sock, "doctor", serde_json::json!({}), Some(limit));
+        assert_eq!(probe().await.unwrap(), serde_json::json!([]));
+        assert_eq!(probe().await.unwrap(), serde_json::json!([]));
+        assert!(matches!(
+            probe().await,
+            Err(CliError::DaemonUnresponsive(_))
+        ));
+        assert!(matches!(probe().await, Err(CliError::DaemonUnreachable(_))));
+        assert!(matches!(probe().await, Err(CliError::Io(_))));
+        assert_eq!(probe().await.unwrap(), serde_json::json!([]));
+        server.await.unwrap();
+    }
+
     #[test]
     fn unreachable_daemon_suggests_how_to_start_it() {
         let h = CliError::DaemonUnreachable("pas de socket".into())

@@ -131,8 +131,9 @@ pub async fn health(ports: &Ports) -> Value {
             // Un serveur paresseux au repos n'a rien à rattraper ; un serveur qui a échoué
             // attendrait son délai de reprise, jusqu'à cinq minutes.
             let stuck = match status.state {
-                ServerState::Degraded | ServerState::Failed => true,
-                ServerState::Configured | ServerState::Connecting => status.failures > 0,
+                ServerState::Degraded | ServerState::Failed | ServerState::RetryScheduled => true,
+                ServerState::Configured => status.failures > 0,
+                ServerState::Connecting | ServerState::OnDemand => false,
                 ServerState::Ready | ServerState::Disabled | ServerState::AuthRequired => false,
             };
             if !stuck {

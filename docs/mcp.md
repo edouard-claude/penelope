@@ -599,8 +599,16 @@ Un jeton rendu sous `authed_user` (réponse de `oauth.v2.access`) est lu là.
   en cours n'est ni sondé ni arrêté, quelle que soit la durée de l'appel : le délai de
   l'appel (`timeout`) dit la panne. Les sondes partent ensemble, un serveur muet ne
   retarde pas l'entretien des autres.
-- Backoff exponentiel borné après un échec, avec un plafond de tentatives : un serveur
-  cassé ne mange pas la machine.
+- `connecting` ne dure que pendant une tentative. Après un échec, le délai de reprise
+  augmente de façon exponentielle. Avec `lazy_start = false` ou `eager_schemas = true`,
+  l'état `retry_scheduled` annonce une reprise au premier passage de l'entretien après
+  ce délai (un passage toutes les quinze secondes). En `on_demand`, seul un nouvel usage
+  relance la connexion après le délai. Si aucun outil n'a encore été découvert, corriger
+  la configuration ou lancer `penelope mcp restart <nom>` pour relire les outils sans
+  attendre. Un succès efface l'erreur et remet le compteur à zéro.
+- Pour une sortie précoce en stdio, les réglages de l'Atelier affichent le code de sortie
+  et une catégorie d'erreur. Le détail de la sortie d'erreur reste accessible localement
+  avec `penelope mcp logs <nom>`. Il peut contenir des secrets.
 - Un serveur hors d'usage se sait (1.0.120, #466). À son passage en `auth_required`
   (jeton révoqué, autorisation jamais donnée) ou en `failed` (plafond de tentatives
   atteint), le propriétaire reçoit **un** message : le serveur, le nombre d'outils perdus,

@@ -516,6 +516,7 @@ mod revisions {
                 fence: events.len() as u64,
                 answer: Some(answer.into()),
                 metrics: None,
+                timeout: None,
             });
             events.push(Event::Note {
                 id: format!("{id}-publish"),

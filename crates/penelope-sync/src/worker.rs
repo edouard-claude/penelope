@@ -180,13 +180,22 @@ async fn run_claim(
     tokio::pin!(call);
     let mut tick = tokio::time::interval(RENEW);
     tick.tick().await;
+    let mut timeout = None;
     let answer = loop {
         tokio::select! {
             result=&mut call=>break match result{
                 Ok(Ok(text))=>Some(text),
-                Err(_)=>{eprintln!("Sync : délai dépassé au tour {fence}");None},
-                Ok(Err(e)) if e.is::<tokio::time::error::Elapsed>()=>{
-                    eprintln!("Sync : flux sans progression au tour {fence}");
+                Err(_)=>{
+                    if streaming {
+                        timeout = Some(penelope_companion::chat_status::ChatTimeout::Limit);
+                    }
+                    eprintln!("Sync : plafond de {} s atteint au tour {fence}", limit.as_secs());
+                    None
+                },
+                Ok(Err(e)) if e.is::<super::activity::StreamTimeout>()=>{
+                    let stopped = e.downcast::<super::activity::StreamTimeout>()?;
+                    timeout = Some(stopped.reason);
+                    eprintln!("Sync : tour {fence}, {stopped}");
                     None
                 },
                 Ok(Err(e))=>{let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
@@ -221,6 +230,7 @@ async fn run_claim(
             fence,
             answer,
             metrics,
+            timeout,
         },
     )?;
     Ok(())
@@ -280,6 +290,7 @@ pub async fn serve(host: Host) -> Result<()> {
                     fence: active.fence,
                     answer: None,
                     metrics: None,
+                    timeout: None,
                 })
                 .await?;
             } else {

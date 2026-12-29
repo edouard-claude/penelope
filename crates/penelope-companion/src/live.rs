@@ -203,9 +203,11 @@ impl Workspace {
                 Some("expired") => {
                     "Demande expirée ou accès révoqué. Aucun envoi automatique. Vérifie le message avant de le renvoyer."
                 }
-                Some("uncertain") => {
+                Some("uncertain") => serde_json::from_value::<crate::chat_status::ChatTimeout>(
+                    result["timeout"].clone(),
+                ).map(|reason| reason.message()).unwrap_or(
                     "Tour interrompu sans réponse confirmée. Vérifie les actions avant de réessayer. Aucun renvoi automatique."
-                }
+                ),
                 Some("started") => {
                     status = "En cours";
                     "En cours…"
@@ -413,5 +415,32 @@ impl Link {
     }
     pub fn fallback_ready(&self) -> bool {
         self.routing && !self.presence.is_null()
+    }
+}
+
+#[test]
+fn an_interrupted_turn_keeps_its_reason_and_draft_without_a_retry() {
+    for (reason, phrase) in [
+        ("first_progress", "délai initial"),
+        ("idle", "sans progression"),
+        ("limit", "trente minutes"),
+        ("inconnu", "sans réponse confirmée"),
+    ] {
+        let mut w = Workspace::new();
+        w.threads[0].draft = "brouillon".into();
+        w.receive(
+            json!({"seq":1,"turns":[{"id":"one","session":"ui-main",
+            "question":"calcul","result":{"host":"mac","state":"uncertain","timeout":reason,
+            "text":"fragment"}}]}),
+            false,
+        );
+        let reopened: Workspace = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+        let thread = &reopened.threads[0];
+        let post = &thread.posts[0];
+        assert_eq!(post.delivery, crate::chat_status::Delivery::Uncertain);
+        assert!(post.answer.contains(phrase));
+        assert!(!post.answer.contains("fragment"));
+        assert_eq!(thread.draft, "brouillon");
+        assert!(reopened.link.queue.is_empty());
     }
 }

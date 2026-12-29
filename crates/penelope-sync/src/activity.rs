@@ -1,5 +1,6 @@
 //! Flux du tour courant. Seule une catégorie fermée accompagne la sonde de présence.
 use anyhow::{Result, ensure};
+use penelope_companion::chat_status::ChatTimeout;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -13,7 +14,31 @@ use tokio::time::{Instant, timeout_at};
 // MLX peut reconstruire un long contexte avant le premier événement du flux.
 const FIRST_PROGRESS: Duration = Duration::from_secs(300);
 pub const IDLE: Duration = Duration::from_secs(180);
-pub const LIMIT: Duration = Duration::from_secs(600);
+// Laisser finir un tour MLX actif sans monopoliser indéfiniment la file partagée.
+pub const LIMIT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug)]
+pub struct StreamTimeout {
+    pub reason: ChatTimeout,
+    last: Option<Phase>,
+    mcp_calls: usize,
+    elapsed: Duration,
+}
+
+impl std::fmt::Display for StreamTimeout {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "délai {:?} après {} s, dernière progression {:?}, appels MCP {}",
+            self.reason,
+            self.elapsed.as_secs(),
+            self.last,
+            self.mcp_calls
+        )
+    }
+}
+
+impl std::error::Error for StreamTimeout {}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -98,14 +123,32 @@ async fn read_reply(
     let mut bytes = Vec::new();
     let mut input = BufReader::new(socket);
     let mut deadline = start + FIRST_PROGRESS;
-    let mut last = Phase::Thinking;
+    let mut last = None;
+    let mut mcp_calls = 0;
     loop {
         bytes.clear();
-        timeout_at(
+        let expired = || StreamTimeout {
+            reason: if deadline == start + LIMIT {
+                ChatTimeout::Limit
+            } else if last.is_none() {
+                ChatTimeout::FirstProgress
+            } else {
+                ChatTimeout::Idle
+            },
+            last,
+            mcp_calls,
+            elapsed: start.elapsed(),
+        };
+        // Un flux toujours lisible ne doit pas gagner la course contre l’échéance.
+        let line = timeout_at(
             deadline,
             (&mut input).take(2_097_152).read_until(b'\n', &mut bytes),
         )
-        .await??;
+        .await;
+        if Instant::now() >= deadline {
+            return Err(expired().into());
+        }
+        line.map_err(|_| expired())??;
         ensure!(bytes.last() == Some(&b'\n'), "flux incomplet");
         let packet: Value = serde_json::from_slice(&bytes)?;
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
@@ -129,10 +172,13 @@ async fn read_reply(
                 } else {
                     renewed
                 };
-            }
-            if last != next {
-                update(next);
-                last = next;
+                if next == Phase::Mcp {
+                    mcp_calls += 1;
+                }
+                if last.unwrap_or(Phase::Thinking) != next {
+                    update(next);
+                }
+                last = Some(next);
             }
         }
     }
@@ -185,6 +231,9 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(seconds)).await;
                 let packet = match kind {
                     "done" => json!({"jsonrpc":"2.0","id":1,"result":{"outcome":"answered"}}),
+                    "mcp" => {
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":"tool_call","name":"mcp__test__read"}})
+                    }
                     "empty" => {
                         json!({"jsonrpc":"2.0","method":"event","params":{"type":"delta","text":""}})
                     }
@@ -220,16 +269,48 @@ mod tests {
         for (expected, events) in [
             (300, vec![(15, "prefill")]),
             (450, vec![(270, "prefill")]),
-            (600, vec![(110, "prefill"); 6]),
+            (1800, vec![(110, "prefill"); 17]),
             (300, vec![(150, "heartbeat"), (105, "empty")]),
             (200, vec![(20, "delta")]),
             (450, vec![(270, "delta")]),
             (330, vec![(150, "delta")]),
-            (600, vec![(110, "reasoning"); 6]),
+            (1800, vec![(110, "reasoning"); 17]),
         ] {
             let (elapsed, reply) = replay(&events).await;
             assert_eq!(elapsed, expected);
-            assert!(reply.unwrap_err().is::<tokio::time::error::Elapsed>());
+            assert!(reply.unwrap_err().is::<StreamTimeout>());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_stream_distinguishes_first_idle_and_total_deadlines() {
+        for (mut events, remaining, reason, last) in [
+            (vec![], 300, ChatTimeout::FirstProgress, None),
+            (
+                vec![(30, "mcp"), (15, "tool_result")],
+                180,
+                ChatTimeout::Idle,
+                Some(Phase::Review),
+            ),
+            (
+                vec![(30, "delta"); 59],
+                30,
+                ChatTimeout::Limit,
+                Some(Phase::Writing),
+            ),
+        ] {
+            let at = events.iter().map(|(s, _)| s).sum::<u64>() + remaining;
+            events.push((remaining - 1, "done"));
+            assert!(replay(&events).await.1.is_ok());
+            for delay in [remaining, remaining + 1] {
+                *events.last_mut().unwrap() = (delay, "done");
+                let (elapsed, result) = replay(&events).await;
+                assert_eq!(elapsed, at);
+                let error = result.unwrap_err().downcast::<StreamTimeout>().unwrap();
+                assert_eq!(error.reason, reason);
+                assert_eq!(error.last, last);
+                assert_eq!(error.mcp_calls, usize::from(last == Some(Phase::Review)));
+            }
         }
     }
 }

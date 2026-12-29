@@ -47,7 +47,9 @@ impl McpSupervisor {
             let Some(client) = client else {
                 if c.enabled
                     && penelope_mcp::supervisor::should_start_eagerly(&c)
-                    && slot.info(|i| i.state == ServerState::Connecting && now >= i.next_attempt_ms)
+                    && slot.info(|i| {
+                        i.state == ServerState::RetryScheduled && now >= i.next_attempt_ms
+                    })
                 {
                     let _ = self.refresh_tools(slot).await;
                 }
@@ -128,7 +130,9 @@ impl McpSupervisor {
 
     async fn status_of(&self, slot: &Arc<Slot>) -> ServerStatus {
         let c = slot.config();
-        let running = slot.live.lock().await.is_some();
+        // La négociation tient le verrou jusqu'à sa fin. L'état doit rester
+        // consultable pendant cette attente, y compris si le serveur ne répond pas.
+        let running = slot.live.try_lock().ok().map(|live| live.is_some());
         slot.info(|i| ServerStatus {
             name: slot.name.clone(),
             state: i.state,
@@ -142,7 +146,7 @@ impl McpSupervisor {
             p95_ms: i.metrics.quantile(0.95),
             calls: i.metrics.calls,
             errors: i.metrics.errors,
-            running,
+            running: running.unwrap_or_else(|| i.state.is_usable()),
             lazy: c.lazy_start,
             keychain: keychain_open(&self.services, &c),
         })

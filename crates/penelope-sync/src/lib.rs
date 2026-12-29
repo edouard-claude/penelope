@@ -74,6 +74,9 @@ fn result(j: &Journal, id: &str) -> Value {
     }
     if let Some((host, answer)) = j.state.answers.get(id) {
         let mut row = json!({"id":id,"host":host,"state":if answer.is_some(){"answered"}else{"uncertain"},"text":answer});
+        if let Some(reason) = j.state.timeouts.get(id) {
+            row["timeout"] = json!(reason);
+        }
         if let Some(stats) = j.state.metrics.get(id) {
             row["metrics"] = json!(stats)
         }

@@ -150,6 +150,9 @@ pub async fn execute(
             )
         }
     };
+    if read == "mcp.list" && !data.is_null() {
+        mcp::present_failures(&mut data);
+    }
     if read == "model.list"
         && !data.is_null()
         && let Ok(config) = call("config.get", json!({})).await

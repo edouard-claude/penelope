@@ -198,6 +198,7 @@ impl Identity {
                     | Event::End {
                         answer: None,
                         metrics: None,
+                        timeout: None,
                         ..
                     } => {}
                     Event::Expired { .. } | Event::Renew { .. } | Event::End { .. }

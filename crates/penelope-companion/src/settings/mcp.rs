@@ -188,3 +188,67 @@ fn quick_drops_credentials_when_changing_hosts() {
     form.local = true;
     assert!(form.quick("demo").is_err());
 }
+
+/// Seuls un code numérique et une catégorie fermée passent du diagnostic stdio à
+/// l'interface. Un ancien Core peut encore joindre des lignes de stderr au message.
+pub(super) fn exit_diagnostic(server: &Value) -> Option<String> {
+    if server["transport"] != "stdio" {
+        return None;
+    }
+    let raw = server["last_error"].as_str()?;
+    let detail = raw.strip_prefix("transport : le serveur s'est arrêté : sorti avec le code ")?;
+    let (code, _) = detail.split_once(" après ")?;
+    let code = code.parse::<u8>().ok()?;
+    let reason = if detail.contains("variable d’environnement manquante") {
+        "variable d’environnement manquante"
+    } else if detail.contains("accès refusé") {
+        "accès refusé"
+    } else {
+        "vérifier le journal local"
+    };
+    Some(format!("code {code}, {reason}"))
+}
+
+/// Les lignes de l'Atelier affichent `state`. Conserver l'état du protocole à part
+/// lorsqu'on lui substitue un libellé de présentation.
+pub(super) fn present_failures(data: &mut Value) {
+    for server in data["servers"].as_array_mut().into_iter().flatten() {
+        let state = match server["state"].as_str() {
+            Some("on_demand") => "Reprise à la demande",
+            Some("retry_scheduled") => "Reprise programmée",
+            Some("failed") => "Échec définitif",
+            _ => continue,
+        };
+        let diagnostic = exit_diagnostic(server);
+        server.as_object_mut().unwrap().remove("last_error");
+        server["status_code"] = server["state"].take();
+        server["state"] = match diagnostic {
+            Some(message) => json!(format!("{state} · {message}")),
+            None => json!(state),
+        };
+    }
+}
+
+#[test]
+fn the_atelier_displays_only_exit_code_and_category() {
+    let mut list = json!({"servers":[
+        {"state":"on_demand","transport":"stdio","last_error":"transport : le serveur s'est arrêté : sorti avec le code 1 après 32 ms, variable d’environnement manquante ; stderr : Bearer secret"},
+        {"state":"retry_scheduled","transport":"stdio","last_error":"stderr : Bearer secret"},
+        {"state":"failed","transport":"stdio","last_error":"transport : le serveur s'est arrêté : sorti avec le code 7 après 32 ms, secret"},
+        {"state":"ready","transport":"stdio"}
+    ]});
+    present_failures(&mut list);
+    let rows = &list["servers"];
+    assert_eq!(
+        rows[0]["state"],
+        "Reprise à la demande · code 1, variable d’environnement manquante"
+    );
+    assert_eq!(rows[0]["status_code"], "on_demand");
+    assert_eq!(rows[1]["state"], "Reprise programmée");
+    assert_eq!(
+        rows[2]["state"],
+        "Échec définitif · code 7, vérifier le journal local"
+    );
+    assert_eq!(rows[3]["state"], "ready");
+    assert!(!list.to_string().contains("secret"));
+}

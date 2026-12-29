@@ -428,3 +428,121 @@ async fn a_revoked_token_is_told_once_and_cleared_by_reconnecting() {
     assert_eq!(mcp_watch::digest_line(&s).await, None);
     assert_eq!(rec.texts().len(), 1);
 }
+
+#[tokio::test]
+async fn connecting_is_observable_only_during_an_attempt() {
+    let (_d, _s, _clock, fake, sup) = setup().await;
+    fake.set_open_delay(Duration::from_secs(60));
+    declare(&sup, "lent", "");
+    let job = sup.boot();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fake.opened("lent") == 0 {
+            tokio::task::yield_now().await;
+        }
+        let current = status(&sup, "lent").await;
+        assert_eq!(current.state, ServerState::Connecting);
+        assert!(!current.running);
+    })
+    .await
+    .unwrap();
+    job.abort();
+    let _ = job.await;
+    assert_eq!(status(&sup, "lent").await.state, ServerState::Configured);
+}
+
+#[tokio::test]
+async fn only_scheduled_retries_are_started_by_maintenance() {
+    let (_d, _s, clock, fake, sup) = setup().await;
+    declare(&sup, "lazy", "");
+    declare(&sup, "eager", "lazy_start = false");
+    declare(&sup, "schemas", "eager_schemas = true");
+    sup.reload().await;
+    for name in ["lazy", "eager", "schemas"] {
+        let expected = if name == "lazy" {
+            ServerState::OnDemand
+        } else {
+            ServerState::RetryScheduled
+        };
+        assert_eq!(status(&sup, name).await.state, expected);
+        fake.serve(name, server(two_tools()));
+    }
+    sup.maintenance().await;
+    assert_eq!(fake.opened("eager"), 1);
+    tick(&clock, &sup, 15_000).await;
+    for name in ["eager", "schemas"] {
+        let st = status(&sup, name).await;
+        assert_eq!(
+            (st.state, st.tool_count, st.failures),
+            (ServerState::Ready, 2, 0)
+        );
+        assert!(st.last_error.is_none());
+    }
+    assert_eq!(fake.opened("lazy"), 1);
+    assert_eq!(status(&sup, "lazy").await.state, ServerState::OnDemand);
+}
+
+#[tokio::test]
+async fn early_exit_persists_only_a_diagnostic_then_restart_refreshes_tools() {
+    let (dir, services, clock, _fake, _) = setup().await;
+    services
+        .config
+        .mutate("test", |c| {
+            c.sandbox.allow_full_for = vec!["pont".into()];
+            Ok(vec!["sandbox.allow_full_for".into()])
+        })
+        .unwrap();
+    let sup = McpSupervisor::new(
+        services.clone(),
+        Arc::new(ProcessConnector::new(services.clone())),
+    );
+    let script = dir.path().join("serveur.sh");
+    std::fs::write(
+        &script,
+        "echo 'Bearer secret-synthetique' >&2\necho 'QA_URL is not set' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(sup.dir()).unwrap();
+    std::fs::write(sup.dir().join("pont.toml"), format!(
+        "command = \"/bin/sh\"\nargs = [\"{}\"]\nprotocol = \"2025-11-25\"\nsandbox_profile = \"full\"\n",script.display()
+    )).unwrap();
+    sup.reload().await;
+    let (state, error): (String, String) = services
+        .store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT state, last_error FROM mcp_servers WHERE name='pont'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(state, "on_demand");
+    assert!(
+        error.contains("code 1") && error.contains("variable d’environnement manquante"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("secret-synthetique") && !error.contains("QA_URL"),
+        "{error}"
+    );
+    tick(&clock, &sup, 60_000).await;
+    assert_eq!(status(&sup, "pont").await.failures, 1);
+    // Même déclaration, le programme a été corrigé sans redémarrage du Core.
+    std::fs::write(&script, r#"while IFS= read -r line; do
+        id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+        case "$line" in
+            *'"initialize"'*) result='{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"pont","version":"1"}}' ;;
+            *'"tools/list"'*) result='{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}' ;;
+            *) continue ;;
+        esac
+        printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+    done"#).unwrap();
+    let st = sup.restart("pont").await.unwrap();
+    assert_eq!(
+        (st.state, st.tool_count, st.failures),
+        (ServerState::Ready, 1, 0)
+    );
+    assert!(st.last_error.is_none());
+    sup.stop_all().await;
+}
