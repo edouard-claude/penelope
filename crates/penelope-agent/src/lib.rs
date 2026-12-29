@@ -74,6 +74,7 @@ use pipeline::Pending;
 pub use pipeline::effect_kind;
 pub use pipeline::server_of;
 pub use pipeline::{ApprovalMode, declared_allow, local_draft_allow};
+pub use pipeline::{BY_RULE, asked_by_hook};
 pub use pipeline::{CallContext, CallId, CallScope, Gated, Verdict, VerdictLayer, args_digest};
 pub use ports::{
     AgentServices, FallbackProviders, JobRequest, JobRunner, MemoryModes, NoAudit, NoJobs,

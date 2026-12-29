@@ -58,8 +58,8 @@ impl TelegramGateway {
     /// Écran `wf.detail`.
     pub(super) async fn screen_wf_detail(
         &self,
-        _chat_id: i64,
-        _topic_id: Option<i64>,
+        chat_id: i64,
+        topic_id: Option<i64>,
         name: &str,
         args: &Value,
     ) -> anyhow::Result<Screen> {
@@ -104,6 +104,7 @@ impl TelegramGateway {
                 steps.len(),
                 trunc(&steps.join(" → "), 600)
             ));
+            t.push_str(&self.access_text(chat_id, topic_id, Some(w)).await?);
             let mut sc = Screen::new(t);
             sc.rows.push(vec![
                 self.op("▶️ Lancer", "wf.run", json!({"id": id}), here.clone())

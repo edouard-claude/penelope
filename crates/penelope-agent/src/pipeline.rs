@@ -13,7 +13,7 @@ use decide::{
     DescribedCall, GuardContext, GuardStop, Refusal, Suspension, call_chain, nested_ask,
     run_call_guards,
 };
-pub use hooks::{CallScope, Gated, args_digest};
+pub use hooks::{BY_RULE, CallScope, Gated, args_digest, asked_by_hook};
 use judge::JudgeStep;
 use policy::PolicyStage;
 pub use policy::{ApprovalMode, declared_allow, local_draft_allow};

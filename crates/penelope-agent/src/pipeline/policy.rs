@@ -92,11 +92,10 @@ impl PolicyStage {
         info: &CallInfo,
         effective_args: &Value,
     ) -> anyhow::Result<Verdict> {
-        let cfg = s.config.config();
         let base = s
             .policies
             .evaluate_in(
-                &cfg.mcp.policy,
+                &s.config.config().mcp.policy,
                 &info.effective_name,
                 server_of(&info.effective_name).as_deref(),
                 effective_args,
@@ -106,6 +105,42 @@ impl PolicyStage {
                 workspace,
             )
             .await?;
+        Self::layers(s, scope, info, effective_args, base).await
+    }
+
+    /// La même décision pour un appel qui ne part pas : les règles ne comptent pas d'usage.
+    pub(crate) async fn preview(
+        s: &AgentServices,
+        scope: CallScope<'_>,
+        workspace: Option<&std::path::Path>,
+        info: &CallInfo,
+        effective_args: &Value,
+    ) -> anyhow::Result<Verdict> {
+        let base = s
+            .policies
+            .preview_in(
+                &s.config.config().mcp.policy,
+                &info.effective_name,
+                server_of(&info.effective_name).as_deref(),
+                effective_args,
+                info.risk,
+                scope.run,
+                Some(scope.session),
+                workspace,
+            )
+            .await?;
+        Self::layers(s, scope, info, effective_args, base).await
+    }
+
+    /// Les couches au-dessus des règles du propriétaire.
+    async fn layers(
+        s: &AgentServices,
+        scope: CallScope<'_>,
+        info: &CallInfo,
+        effective_args: &Value,
+        base: penelope_hitl::policy::Verdict,
+    ) -> anyhow::Result<Verdict> {
+        let cfg = s.config.config();
         let rule_id = base.rule_id;
         let mut verdict = Verdict {
             decision: base.decision,
@@ -246,7 +281,7 @@ impl ApprovalMode {
             ApprovalMode::Ask => "demander tout",
             ApprovalMode::Reads => "lectures sans demande",
             ApprovalMode::Auto => "tout sauf le destructif",
-            ApprovalMode::Unattended => "run autonome, droits inchangés",
+            ApprovalMode::Unattended => "run autonome, autorisations existantes seulement",
         }
     }
 }

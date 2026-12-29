@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod access;
 pub mod bundled;
 pub mod conditions;
 pub mod delivery;

@@ -148,3 +148,60 @@ async fn an_impossible_oauth_authorization_is_explained() {
         "{sent:?}"
     );
 }
+
+/// #546 : la carte de lancement montre les accès prévus, secrets masqués, sans bouton de
+/// plus ; un workflow sans outil nommé n'annonce rien.
+#[tokio::test]
+async fn a_launch_card_lists_the_declared_access() {
+    let (_d, g, t, _p) = gateway().await;
+    let one_step = |step: serde_json::Value| {
+        let raw = json!({"metadata": {"id": "essai", "name": "Essai"}, "entryStep": "a",
+                         "steps": [step]});
+        penelope_workflow::Workflow::from_json(&raw.to_string()).unwrap()
+    };
+    let shell = one_step(json!({
+        "id": "a", "type": "shell", "network": true,
+        "command": "make TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    }));
+    let text = g.access_text(OWNER, None, Some(&shell)).await.unwrap();
+    assert!(
+        text.contains("Accès prévus") && text.contains("make"),
+        "{text}"
+    );
+    assert!(
+        text.contains("réseau") && text.contains("couvert"),
+        "{text}"
+    );
+    assert!(!text.contains("ghp_"), "{text}");
+    assert!(t.calls_to(tg::SEND_DOCUMENT).await.is_empty());
+
+    // Une commande coupée le dit, et part entière en pièce jointe avant la carte.
+    let long = one_step(json!({
+        "id": "a", "type": "shell",
+        "command": format!("{}rm -rf cible", "echo rien; ".repeat(60))
+    }));
+    let text = g.access_text(OWNER, None, Some(&long)).await.unwrap();
+    assert!(!text.contains("rm -rf cible"), "{text}");
+    assert!(text.contains("caractères non affichés"), "{text}");
+    assert!(text.contains("pièce jointe"), "{text}");
+    assert_eq!(t.calls_to(tg::SEND_DOCUMENT).await.len(), 1);
+
+    let agent = one_step(json!({"id": "a", "type": "agent", "prompt": "va"}));
+    assert_eq!(g.access_text(OWNER, None, Some(&agent)).await.unwrap(), "");
+
+    let a = approval(
+        &g,
+        penelope_hitl::ApprovalKind::ToolCall,
+        "workflow_start",
+        json!({"arguments": {"id": "ticket-to-deploy", "params": {}}}),
+    )
+    .await;
+    let sent = card(&g, &t, &a).await;
+    let text = sent["text"].as_str().unwrap();
+    assert!(text.contains("Accès prévus"), "{text}");
+    let granting = inline_buttons(&sent)
+        .into_iter()
+        .filter(|(label, _)| label.contains("ccès") || label.contains("Toujours"))
+        .count();
+    assert_eq!(granting, 0, "{sent}");
+}

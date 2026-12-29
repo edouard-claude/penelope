@@ -14,18 +14,16 @@ fn key(session_id: &str) -> String {
     format!("session.approval_mode.{session_id}")
 }
 
-/// Mode d'une session : le sien s'il a été choisi, sinon `tools.approval_mode`.
+/// Mode d'une session : le sien s'il a été choisi, sinon `tools.approval_mode`. Un choix
+/// illisible redemande tout : la configuration peut être plus large que lui (#545).
 pub async fn of_session(s: &Services, session_id: &str) -> ApprovalMode {
     let k = key(session_id);
-    let own = s
-        .store
-        .read(move |c| penelope_store::kv_get(c, &k))
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| ApprovalMode::parse(&v));
-    own.or_else(|| ApprovalMode::parse(&s.config.config().tools.approval_mode))
-        .unwrap_or(ApprovalMode::Reads)
+    match s.store.read(move |c| penelope_store::kv_get(c, &k)).await {
+        Ok(Some(v)) => ApprovalMode::parse(&v).unwrap_or(ApprovalMode::Ask),
+        Ok(None) => ApprovalMode::parse(&s.config.config().tools.approval_mode)
+            .unwrap_or(ApprovalMode::Reads),
+        Err(_) => ApprovalMode::Ask,
+    }
 }
 
 /// Le port `SessionModes` de la boucle : le kv de la session (épopée #208, T09).
@@ -166,6 +164,20 @@ mod list_allow_tests {
     fn preparing_a_plan_needs_no_prior_approval_but_starting_does() {
         assert!(local_draft_allow("workflow_plan").is_some());
         assert!(local_draft_allow("workflow_start").is_none());
+    }
+
+    /// #545 : un choix de session illisible ne retombe pas sur une configuration plus large.
+    #[tokio::test]
+    async fn an_unreadable_session_mode_asks() {
+        use penelope_agent::ApprovalMode;
+        let dir = tempfile::tempdir().unwrap();
+        let clock = std::sync::Arc::new(penelope_kernel::clock::SystemClock);
+        let s = penelope_app::services::Services::for_tests(dir.path().to_path_buf(), clock)
+            .await
+            .unwrap();
+        s.kv_set(&super::key("s1"), "?").await.unwrap();
+        assert_eq!(super::of_session(&s, "s1").await, ApprovalMode::Ask);
+        assert_eq!(super::of_session(&s, "s2").await, ApprovalMode::Reads);
     }
 
     /// #364, #368 : une mission en cours active le mode autonome sans accorder de droits, le

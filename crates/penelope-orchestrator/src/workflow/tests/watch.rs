@@ -296,40 +296,36 @@ async fn a_sub_agent_cannot_inherit_unapproved_writes() {
             }],
         )
     };
-    e.p.push(write());
-    let _ = penelope_executor::executor::Orchestrator::spawn_sub_agent(
-        &o,
-        run.session_id.as_str(),
-        penelope_app::ports::SubAgentRequest {
-            prompt: "crée le fichier d'essai".into(),
-            tools: vec!["shell_exec".into()],
-            ..Default::default()
-        },
-        &owner(),
-        &penelope_llm::CancelToken::new(),
-    )
-    .await;
-    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 1);
-
     let chat = s
         .sessions
         .create(penelope_kernel::session::SessionKind::Chat, None)
         .await
         .unwrap();
-    e.p.push(write());
-    let _ = penelope_executor::executor::Orchestrator::spawn_sub_agent(
-        &o,
-        chat.id.as_str(),
-        penelope_app::ports::SubAgentRequest {
-            prompt: "crée le fichier d'essai".into(),
-            tools: vec!["shell_exec".into()],
-            ..Default::default()
-        },
-        &owner(),
-        &penelope_llm::CancelToken::new(),
-    )
-    .await;
-    assert_eq!(s.approvals.pending(10).await.unwrap().len(), 2);
+    for session in [run.session_id.as_str(), chat.id.as_str()] {
+        e.p.push(write());
+        let (origin, cancel) = (owner(), penelope_llm::CancelToken::new());
+        let sub = penelope_executor::executor::Orchestrator::spawn_sub_agent(
+            &o,
+            session,
+            penelope_app::ports::SubAgentRequest {
+                prompt: "crée le fichier d'essai".into(),
+                tools: vec!["shell_exec".into()],
+                ..Default::default()
+            },
+            &origin,
+            &cancel,
+        );
+        // Il attend sa carte (#545) : rien n'est écrit, il ne conclut pas sans elle.
+        tokio::select! {
+            out = sub => panic!("il devait attendre : {out:?}"),
+            a = super::authorization::sent_card(&e) => {
+                assert_eq!(a.session_id.as_deref(), Some(session));
+                s.approvals.withdraw(a.id.as_str(), "fin du cas").await.unwrap();
+            }
+        }
+        let done = penelope_kernel::effects::EffectState::Completed;
+        assert_eq!(s.effects.count_by_state(done).await.unwrap(), 0);
+    }
 }
 
 #[tokio::test]

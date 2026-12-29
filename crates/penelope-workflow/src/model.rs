@@ -660,6 +660,16 @@ impl Workflow {
                     "    outils proposés (soumis aux règles) : {}\n",
                     st.tools.join(", ")
                 )),
+                "parallel" | "verify" | "foreach" | "mission" => {
+                    for a in st.access(std::env::consts::OS) {
+                        let what = a.workflow.as_ref().unwrap_or(&a.tool);
+                        s.push_str(&format!(
+                            "    {} · {what} {}\n",
+                            a.step,
+                            penelope_observe::redact_json(&a.args)
+                        ));
+                    }
+                }
                 _ => {}
             }
             for t in &st.transitions {

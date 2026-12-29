@@ -118,6 +118,19 @@ dans les limites des autorisations existantes. L’autonomie n’accorde aucun d
 à un outil, une mission ou un sous-agent. Les lectures permises et les écritures
 couvertes par une règle restent automatiques. Les autres actions attendent une
 décision. Les refus, les doubles confirmations et les hooks s’appliquent à la reprise.
+Une conversation en mode `auto` ne transmet pas ce mode : lancé ou passé en autonomie, un
+run peut donc demander davantage qu’un run supervisé dans la même conversation.
+
+**Accès prévus** (#545, #546). `penelope wf show`, la réponse de `penelope wf run`, l’écran
+Telegram du workflow, la carte de lancement et la carte du plan listent les commandes, les
+appels d’outils, le réseau et les sous-workflows déclarés, avec ce que la politique en dit
+aujourd’hui : automatique, autorisé par telle règle, couvert par la validation du workflow,
+à demander, refusé, ou selon les arguments. La liste est indicative : elle n’accorde rien,
+ne rend pas les gabarits, masque les secrets, et chaque appel est réévalué. Un `tool_call`
+y figure sous l’outil qu’il vise. La RPC et la CLI donnent chaque opération entière ; une
+carte Telegram qui en coupe une le dit et joint la liste complète. Une étape dont
+le modèle choisit les outils ne peut rien annoncer de plus précis ; un plan qui n’a que de
+telles étapes n’affiche pas de liste.
 
 **Migration de `backlog` et des anciens runs.** Examiner le graphe avec
 `penelope wf show <id>`, puis les règles avec `penelope policies`. Valider chaque
@@ -140,8 +153,11 @@ explicite, visible dans la trace sous `skipped`.
 
 Le propriétaire décide pour un run déjà lancé, sans le relancer :
 
-- `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes,
-  sans validation des cartes en attente. Le champ `pending` liste leurs identifiants.
+- `penelope wf control <run> autonomous` : le run et ses sous-runs deviennent autonomes.
+  Les cartes en attente qu’une règle active autorise déjà sont levées (`released`), les
+  autres attendent (`pending`). Une double confirmation, un réglage sensible, un hook ou
+  des arguments masqués attendent toujours. Si la règle est révoquée avant la reprise,
+  rien ne part et une nouvelle carte arrive. Refusé sur un run terminé.
 - `penelope wf control <run> supervised` : retour au mode supervisé sans valider de carte.
 - en conversation, demander à Pénélope de rendre le run autonome passe par l'outil
   `workflow_control`, que tu confirmes sur la carte. Un run ne décide pas de sa propre

@@ -591,12 +591,12 @@ async fn loops_stop_at_the_iteration_limit_and_control_works() {
     );
 }
 
-/// T11 : un sous-agent n'a personne à qui demander une approbation (contexte neuf, pas
-/// de carte) : un outil soumis à approbation termine le sous-agent en erreur, sans que
-/// l'outil tourne.
+/// T11 : sans canal pour montrer la carte, un outil soumis à approbation termine le
+/// sous-agent en erreur, sans que l'outil tourne ; sa demande est retirée (#545).
 #[tokio::test]
-async fn a_sub_agent_that_needs_an_approval_fails_instead_of_waiting() {
+async fn a_sub_agent_without_a_channel_fails_instead_of_waiting() {
     let e = env().await;
+    e.d.ports.messenger.set(None);
     let sid =
         e.d.services
             .sessions
@@ -634,6 +634,8 @@ async fn a_sub_agent_that_needs_an_approval_fails_instead_of_waiting() {
     .expect_err("une approbation arrête le sous-agent");
     assert!(err.contains("soumis à approbation"), "{err}");
     assert!(!ws.join("fait.txt").exists(), "l'outil n'a pas tourné");
+    let pending = e.d.services.approvals.pending(5).await.unwrap();
+    assert!(pending.is_empty(), "aucune demande orpheline : {pending:?}");
 }
 
 /// #57 : `/stop` pendant un sous-agent l'arrête : aucun appel au modèle après l'arrêt,

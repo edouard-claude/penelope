@@ -171,7 +171,16 @@
           }
         ]
       },
-      "graph": "string"
+      "graph": "string",
+      "access": [
+        {
+          "step": "string",
+          "tool": "string",
+          "operation": "string",
+          "network": "bool",
+          "state": "string"
+        }
+      ]
     }
   }
 }

@@ -208,18 +208,7 @@ impl penelope_executor::executor::Orchestrator for WorkflowOrchestrator {
         // Lancé depuis l'étape d'un run : le sous-agent travaille pour ce run, son
         // autonomie et son budget compris (#358). Le 12/10, un sous-agent d'une story
         // autonome a attendu 1 h 30 une approbation que personne n'a vue.
-        let run_id = self
-            .context
-            .services
-            .runs
-            .list(None, 500)
-            .await
-            .ok()
-            .and_then(|runs| {
-                runs.into_iter()
-                    .find(|r| r.session_id == session_id && !r.state.is_terminal())
-            })
-            .map(|r| r.id);
+        let run_id = super::watch::run_of_session(&self.context.services, session_id).await;
         let in_child = cfg.runners.sub_agents_in_child;
         let task = SubAgentTask {
             session_id,
@@ -280,11 +269,9 @@ impl penelope_executor::executor::Orchestrator for WorkflowOrchestrator {
         // Autonomie demandée en conversation (#346) : l'outil `workflow_control` est une
         // écriture, la carte d'approbation la fait trancher par le propriétaire.
         if matches!(op, "autonomous" | "supervised") {
-            let on = op == "autonomous";
-            penelope_app::autonomy::set(&self.context.services, run_id, on)
+            return super::set_autonomy(&self.context, run_id, op == "autonomous")
                 .await
-                .map_err(|e| e.to_string())?;
-            return Ok(json!({"run": run_id, "autonomous": on}));
+                .map_err(|e| e.to_string());
         }
         let parsed = penelope_workflow::Control::parse(op)
             .ok_or_else(|| format!("opération inconnue : {op}"))?;

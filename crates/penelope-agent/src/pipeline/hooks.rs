@@ -38,6 +38,16 @@ pub fn args_digest(args: &Value) -> String {
     penelope_kernel::canonical::canonical_hash(args)
 }
 
+/// Début de la raison d'une carte forcée par un hook.
+const HOOK_REASON: &str = "hook `";
+
+/// La carte vient-elle d'un hook ? Une règle « Toujours » n'y répond pas (#384).
+pub fn asked_by_hook(a: &penelope_hitl::ApprovalRequest) -> bool {
+    a.payload["reason"]
+        .as_str()
+        .is_none_or(|r| r.starts_with(HOOK_REASON))
+}
+
 /// Portée commune aux deux adaptateurs (#545).
 #[derive(Clone, Copy)]
 pub struct CallScope<'a> {
@@ -54,7 +64,23 @@ impl<'a> From<&'a TurnSpec> for CallScope<'a> {
     }
 }
 
+/// Canal (`decided_via`) d'une carte levée par une règle, devant l'identifiant de la règle.
+pub const BY_RULE: &str = "rule:";
+
 impl CallScope<'_> {
+    /// Ce que la politique dirait de cet appel maintenant, hooks non consultés. Ne décide
+    /// de rien : [`Self::authorize`] reste le seul chemin d'un appel qui part.
+    pub async fn preview(
+        self,
+        s: &AgentServices,
+        execute: &(dyn ToolExecutor + Send + Sync),
+        info: &CallInfo,
+        args: &Value,
+    ) -> anyhow::Result<policy::Verdict> {
+        let root = execute.policy_workspace();
+        PolicyStage::preview(s, self, root.as_deref(), info, args).await
+    }
+
     /// L’accord ne dispense jamais de réévaluer les refus et les hooks à la reprise.
     pub fn covers(
         self,
@@ -69,6 +95,9 @@ impl CallScope<'_> {
             || a.run_id.as_deref() != self.run
             || a.subject != info.effective_name
             || verdict.decision == PolicyDecision::Deny
+            // Levée par une règle : seule la règle répond, encore active à la reprise. Une
+            // demande qui subsiste revient au propriétaire (#546).
+            || a.decided_via.as_deref().is_some_and(|v| v.starts_with(BY_RULE))
         {
             return false;
         }
@@ -148,10 +177,12 @@ impl CallScope<'_> {
                 ))
             }
             PreToolGate::Ask { hook, reason } => {
-                let unattended =
-                    s.modes.of_turn(self.session, self.run).await == ApprovalMode::Unattended;
-                if unattended {
-                    // Personne pour répondre à la carte : la mission le dit et s'arrête.
+                // Une mission s'arrête en le disant (#368). Un run, lui, sait attendre : sa
+                // demande part au propriétaire, sans quoi l'appel était refusé en silence
+                // (#545).
+                let mission = self.run.is_none()
+                    && s.modes.of_turn(self.session, None).await == ApprovalMode::Unattended;
+                if mission {
                     let why = format!("le hook `{hook}` demande l'avis du propriétaire : {reason}");
                     s.hooks.blocked(self.session, self.run, &why).await;
                     return Ok(Gated::Refused(
@@ -174,7 +205,7 @@ impl CallScope<'_> {
                         } else {
                             VerdictLayer::Hook { name: hook.clone() }
                         },
-                        reason: format!("hook `{hook}` : {reason}"),
+                        reason: format!("{HOOK_REASON}{hook}` : {reason}"),
                     },
                     rewritten_by: None,
                 })
@@ -235,7 +266,7 @@ impl CallScope<'_> {
                             VerdictLayer::Hook { name: hook.clone() }
                         },
                         reason: format!(
-                            "hook `{hook}` : arguments modifiés (avant : {}) ; {}",
+                            "{HOOK_REASON}{hook}` : arguments modifiés (avant : {}) ; {}",
                             penelope_observe::redact_json(&effective_args),
                             again.reason
                         ),
