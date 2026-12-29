@@ -3,6 +3,7 @@ use super::{
     state::{Event, Host, Metrics, Tokens},
 };
 use anyhow::{Context, Result, ensure};
+use penelope_companion::chat_status::ChatTimeout;
 use penelope_llm::{
     CancelToken, Catalog, ChatMessage, ChatRequest, FinishReason, OpenAiCompatProvider,
     OpenRouterProvider, Provider, collect_stream,
@@ -93,6 +94,7 @@ impl Engine {
         &self,
         messages: Vec<ChatMessage>,
         selected: Option<&str>,
+        design: bool,
     ) -> Result<(String, Metrics)> {
         let model = selected.unwrap_or(&self.model);
         let req = ChatRequest {
@@ -105,13 +107,17 @@ impl Engine {
         let start = Instant::now();
         let rx = self.provider.chat_stream(req, CancelToken::new()).await?;
         let answer = collect_stream(rx, model, self.provider.name(), &self.catalog).await?;
-        let text = answer.message.text();
+        let mut text = answer.message.text();
         ensure!(
             matches!(answer.finish, FinishReason::Stop | FinishReason::Length)
                 && !text.is_empty()
                 && text.len() <= 96_000,
             "réponse incomplète"
         );
+        // La définition d'un widget est relue par le moteur : une coupure s'y voit déjà.
+        if !design && let Some(note) = answer.finish.cut_note() {
+            text.push_str(note);
+        }
         let u = answer.usage;
         let tokens = (u.prompt > 0 || u.completion > 0).then_some(Tokens {
             input: u.prompt,
@@ -175,7 +181,7 @@ async fn run_claim(
             Event::Ask { model, .. } if engine.probe.is_none() => model.as_deref(),
             _ => None,
         };
-        engine.answer(messages, selected).await
+        engine.answer(messages, selected, design).await
     });
     tokio::pin!(call);
     let mut tick = tokio::time::interval(RENEW);
@@ -187,18 +193,16 @@ async fn run_claim(
                 Ok(Ok(text))=>Some(text),
                 Err(_)=>{
                     if streaming {
-                        timeout = Some(penelope_companion::chat_status::ChatTimeout::Limit);
+                        timeout = Some(ChatTimeout::Limit);
                     }
                     eprintln!("Sync : plafond de {} s atteint au tour {fence}", limit.as_secs());
                     None
                 },
-                Ok(Err(e)) if e.is::<super::activity::StreamTimeout>()=>{
-                    let stopped = e.downcast::<super::activity::StreamTimeout>()?;
-                    timeout = Some(stopped.reason);
-                    eprintln!("Sync : tour {fence}, {stopped}");
+                Ok(Err(e))=>if let Some((reason, line)) = stopped(fence, &e) {
+                    timeout = Some(reason);
+                    eprintln!("{line}");
                     None
-                },
-                Ok(Err(e))=>{let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
+                } else {let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
             },
             _=tick.tick()=>{
                 // Une perte du lien n'autorise pas de seconde inférence. La
@@ -222,18 +226,32 @@ async fn run_claim(
             };
         (output, m)
     });
-    let (answer, metrics) = answer.map_or((None, None), |(text, stats)| (Some(text), Some(stats)));
-    j.save(
-        fence,
-        &Event::End {
-            id,
-            fence,
-            answer,
-            metrics,
-            timeout,
-        },
-    )?;
+    j.save(fence, &closing(id, fence, answer, timeout))?;
     Ok(())
+}
+
+/// Motif d'un flux coupé et ligne du journal local : motif, durée, dernière phase et
+/// nombre d'appels MCP, jamais le contenu du tour.
+pub(super) fn stopped(fence: u64, error: &anyhow::Error) -> Option<(ChatTimeout, String)> {
+    let stop = error.downcast_ref::<super::activity::StreamTimeout>()?;
+    Some((stop.reason, format!("Sync : tour {fence}, {stop}")))
+}
+
+/// Clôture d'une prise, avec sa réponse ou le motif de son arrêt.
+pub(super) fn closing(
+    id: String,
+    fence: u64,
+    answer: Option<(String, Metrics)>,
+    timeout: Option<ChatTimeout>,
+) -> Event {
+    let (answer, metrics) = answer.unzip();
+    Event::End {
+        id,
+        fence,
+        answer,
+        metrics,
+        timeout,
+    }
 }
 
 async fn shutdown() -> std::io::Result<()> {
@@ -347,14 +365,14 @@ async fn real_widget() {
     let mut book = Book::default();
     let brief=json!({"brief":"Crée une carte OpenStreetMap pour situer plusieurs restaurants avec des points nommés, champ lieux."}).to_string();
     let (answer, _) = engine
-        .answer(book.prompt("ui-atlas", &brief), None)
+        .answer(book.prompt("ui-atlas", &brief), None, true)
         .await
         .unwrap();
     book.start("ui-atlas", &brief);
     book.finish("ui-atlas", Some(&answer));
     book.change("publish", "ui-atlas", Some("ui-atlas"));
     assert_eq!(book.published.len(), 1, "{answer}");
-    let (response,_)=engine.answer(vec![ChatMessage::system(book.guide()),ChatMessage::user("Montre-moi mes deux restaurants à Chiang Mai, A (18.789,98.97), B (18.797,98.98).")],None).await.unwrap();
+    let (response,_)=engine.answer(vec![ChatMessage::system(book.guide()),ChatMessage::user("Montre-moi mes deux restaurants à Chiang Mai, A (18.789,98.97), B (18.797,98.98).")],None,false).await.unwrap();
     assert!(
         book.materialize(&response)
             .is_some_and(|s| s.contains("presentation")),
@@ -375,7 +393,7 @@ async fn real_widget_patch() {
     let brief=json!({"brief":"Ajoute à la fin une jauge de progression du budget avec une valeur d’exemple de 60. Garde le prix et le nom.","base":"ui-first","patch":true}).to_string();
     book.start("ui-next", &brief);
     let (answer, _) = engine
-        .answer(book.prompt("ui-next", &brief), None)
+        .answer(book.prompt("ui-next", &brief), None, true)
         .await
         .unwrap();
     book.finish("ui-next", Some(&answer));

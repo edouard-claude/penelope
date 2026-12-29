@@ -14,7 +14,7 @@ mod worker;
 use anyhow::{Context, Result, ensure};
 use journal::Journal;
 use serde_json::{Value, json};
-use state::{Event, Host};
+use state::{Event, Host, State};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
@@ -68,29 +68,29 @@ fn valid(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
-fn result(j: &Journal, id: &str) -> Value {
-    if j.state.expired.contains(id) {
+fn result(state: &State, id: &str) -> Value {
+    if state.expired.contains(id) {
         return json!({"id":id,"state":"expired"});
     }
-    if let Some((host, answer)) = j.state.answers.get(id) {
+    if let Some((host, answer)) = state.answers.get(id) {
         let mut row = json!({"id":id,"host":host,"state":if answer.is_some(){"answered"}else{"uncertain"},"text":answer});
-        if let Some(reason) = j.state.timeouts.get(id) {
+        if let Some(reason) = state.timeouts.get(id) {
             row["timeout"] = json!(reason);
         }
-        if let Some(stats) = j.state.metrics.get(id) {
+        if let Some(stats) = state.metrics.get(id) {
             row["metrics"] = json!(stats)
         }
         return row;
     }
-    let state = match j.state.requests.get(id) {
+    let label = match state.requests.get(id) {
         Some(Event::Note { .. }) => "saved",
-        Some(_) if j.state.active.is_some() && j.state.pending.front().is_some_and(|k| k == id) => {
-            return json!({"id":id,"state":"started","host":j.state.active.as_ref().map(|c|c.host)});
+        Some(_) if state.active.is_some() && state.pending.front().is_some_and(|k| k == id) => {
+            return json!({"id":id,"state":"started","host":state.active.as_ref().map(|c|c.host)});
         }
         Some(_) => "pending",
         None => "unknown",
     };
-    json!({"id":id,"state":state})
+    json!({"id":id,"state":label})
 }
 async fn send(j: &mut Journal, id: String, session: String, text: String) -> Result<Value> {
     ensure!(
@@ -113,7 +113,7 @@ async fn send(j: &mut Journal, id: String, session: String, text: String) -> Res
         loop {
             j.refresh().await?;
             if j.state.answers.contains_key(&id) {
-                return Ok(result(j, &id));
+                return Ok(result(&j.state, &id));
             }
             sleep(Duration::from_millis(350)).await
         }
@@ -173,7 +173,7 @@ pub async fn run(cmd: Command) -> Result<()> {
             .await?;
             json!({"id":id,"state":"saved"})
         }
-        Command::Result { id } => result(&j, &id),
+        Command::Result { id } => result(&j.state, &id),
         Command::History { session } => {
             let notes = j
                 .state
