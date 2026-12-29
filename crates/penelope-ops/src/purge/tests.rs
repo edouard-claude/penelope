@@ -414,6 +414,42 @@ async fn retention_purges_old_attempts_by_payload() {
 }
 
 /// #46 : la rétention efface ce qui a passé l'âge, et rien d'autre.
+/// La rétention garde ce qui dit d'où vient un texte tant qu'il peut être relu : marques
+/// d'un run, fiche des notes, nom d'un fichier reçu (#542).
+#[tokio::test]
+async fn retention_keeps_the_provenance_of_what_remains() {
+    let (_dir, s, clock) = services().await;
+    clock.advance_ms(91 * 86_400_000);
+    s.store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO workflow_runs(id, workflow_id, session_id, state, started_at, updated_at,
+                    finished_at)
+                 VALUES('w1','wf','sr','done','2026-01-01','2026-01-01','2026-01-01');
+                 INSERT INTO kv(k, v, ts) VALUES
+                    ('wf.checkpoint.w1','1','2026-01-01'),
+                    ('wf.external.w1.http_fetch','1','2026-01-01'),
+                    ('notes.provenance.s','{}','2026-01-01');
+                 INSERT INTO artifacts(id, session_id, run_id, kind, filename, bytes, head, tail, summary, sha256,
+                    created_at)
+                 VALUES('a1','s','w1','text','devis.csv',1,'','','','h','2026-01-01');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    retention(&s).await.unwrap();
+    let kept = |k: &'static str| {
+        let s = &s;
+        async move { s.kv_get(k).await.unwrap().is_some() }
+    };
+    assert!(!kept("wf.checkpoint.w1").await);
+    assert!(kept("wf.external.w1.http_fetch").await);
+    assert!(kept("notes.provenance.s").await);
+    let artifact = s.context.history.get_artifact("a1").await.unwrap().unwrap();
+    assert_eq!(artifact.filename.as_deref(), Some("devis.csv"));
+}
+
 #[tokio::test]
 async fn retention_removes_what_is_past_its_age_only() {
     let (_dir, s, clock) = services().await;

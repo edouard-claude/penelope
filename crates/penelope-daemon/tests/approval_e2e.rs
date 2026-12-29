@@ -249,6 +249,7 @@ async fn ca_9_6_a_session_window_lets_the_same_call_pass_without_a_new_request()
     let rules = d.services.policies.active_rules().await.unwrap();
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(rules[0].tool.as_deref(), Some("fs_write"));
+    assert_eq!(rules[0].hits, 1, "la reprise réévalue la règle créée");
     assert_eq!(rules[0].window, PolicyWindow::Session);
     assert_eq!(rules[0].window_ref.as_deref(), Some(sid.as_str()));
     assert_eq!(
@@ -295,7 +296,10 @@ async fn ca_9_6_a_session_window_lets_the_same_call_pass_without_a_new_request()
     );
     let rules = d.services.policies.active_rules().await.unwrap();
     assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].hits, 1, "la règle a servi une fois : {rules:?}");
+    assert_eq!(
+        rules[0].hits, 2,
+        "une reprise puis un nouvel appel : {rules:?}"
+    );
 
     // Une autre session n'hérite pas de la fenêtre : la même écriture redemande.
     let other = d

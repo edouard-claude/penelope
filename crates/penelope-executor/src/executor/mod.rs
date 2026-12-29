@@ -41,6 +41,8 @@ pub struct NativeToolExecutor {
     pub mcp: Option<Arc<dyn McpGateway>>,
     pub orchestrator: Option<Arc<dyn Orchestrator>>,
     pub admin: Option<Arc<dyn crate::selfknow::Admin>>,
+    /// Outils qui ont rendu un contenu externe à cet exécuteur (#542).
+    external: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 pub use penelope_app::helpers::{canonical_workspace, default_workspaces, denied_reads};
@@ -220,6 +222,7 @@ impl NativeToolExecutor {
             mcp: None,
             orchestrator: None,
             admin: None,
+            external: Default::default(),
         }
     }
 
@@ -357,7 +360,6 @@ mod meta;
 mod post_hooks;
 mod precheck;
 mod tools;
-mod turn_trust;
 
 use args::{
     FS_LIST_INLINE_CHARS, b_arg, new_workflow_plan, render_listing, str_arg, summarise_listing,

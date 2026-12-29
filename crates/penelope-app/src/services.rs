@@ -60,7 +60,7 @@ pub struct Services {
 
 impl Services {
     /// Recharge les définitions déposées par le compagnon, sans bloquer la boucle RPC.
-    pub async fn refresh_user_workflows(&self) -> std::result::Result<(), tokio::task::JoinError> {
+    pub async fn refresh_user_workflows(&self) -> anyhow::Result<()> {
         let known = workflow_known_with(
             &self.config.config(),
             &self.mcp_tools,
@@ -71,9 +71,12 @@ impl Services {
         let registry = self.workflows.clone();
         let dir = self.platform.dirs.workflows();
         tokio::task::spawn_blocking(move || {
-            registry.load_dir(&dir, penelope_workflow::registry::Scope::User, &known)
+            registry.try_load_dir(&dir, penelope_workflow::registry::Scope::User, &known)
         })
-        .await?;
+        .await?
+        .map_err(|e| {
+            anyhow::anyhow!("relecture des workflows impossible, registre conservé : {e}")
+        })?;
         Ok(())
     }
 

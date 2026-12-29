@@ -364,3 +364,39 @@ fn wait_steps_need_a_trigger() {
     w.steps[1].on = json!({"cron":"*/15 * * * *"});
     assert!(validate(&w, Some("demo"), &known()).is_valid());
 }
+
+#[test]
+fn an_output_gate_requires_literal_checks_and_a_distinct_passed_branch() {
+    let mut w = base();
+    w.steps[1] = Step {
+        id: "deux".into(),
+        kind: "verify".into(),
+        checks: vec![json!({"type":"output_equals","case":"prix","expected":169})],
+        transitions: vec![
+            Transition::on_result(DONE, "passed"),
+            Transition::always(BLOCKED),
+        ],
+        ..Default::default()
+    };
+    let report = validate(&w, None, &known());
+    assert!(report.is_valid(), "{}", report.render());
+    for bad in [
+        json!({"type":"shell","command":"echo 1"}),
+        json!({"type":"output_equals","case":"prix"}),
+        json!({"type":"output_equals","case":"prix","expected":null}),
+        json!({"type":"output_equals","case":"prix","expected":1,"pointer":"prix"}),
+        json!({"type":"output_equals","case":"prix","expected":1,"command":"echo 1"}),
+    ] {
+        let mut bad_w = w.clone();
+        bad_w.steps[1].checks.push(bad);
+        assert!(
+            validate(&bad_w, None, &known())
+                .render()
+                .contains("/steps/1/checks")
+        );
+    }
+    w.steps[1].transitions[1] = Transition::always(DONE);
+    assert!(!validate(&w, None, &known()).is_valid());
+    w.steps[1].transitions.remove(0);
+    assert!(!validate(&w, None, &known()).is_valid());
+}

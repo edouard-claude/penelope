@@ -1,7 +1,7 @@
 //! Cycle de vie et supervision des serveurs MCP (§8.6).
 //!
-//! États : `configured → connecting → ready → degraded → failed → disabled`, plus
-//! `auth_required`. Redémarrage à backoff exponentiel (1 s à 5 min, jitter), passage en
+//! Connexion en cours (`connecting`), reprise automatique (`retry_scheduled`) ou
+//! à la demande (`on_demand`). Redémarrage à backoff exponentiel (1 s à 5 min, jitter), passage en
 //! `failed` après 8 échecs, **démarrage paresseux** et éviction LRU sous plafond de
 //! processus : indispensable avec 80 serveurs.
 
@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 pub enum ServerState {
     Configured,
     Connecting,
+    RetryScheduled,
+    OnDemand,
     Ready,
     Degraded,
     Failed,
@@ -26,6 +28,8 @@ impl ServerState {
         match self {
             ServerState::Configured => "configured",
             ServerState::Connecting => "connecting",
+            ServerState::RetryScheduled => "retry_scheduled",
+            ServerState::OnDemand => "on_demand",
             ServerState::Ready => "ready",
             ServerState::Degraded => "degraded",
             ServerState::Failed => "failed",
@@ -37,6 +41,8 @@ impl ServerState {
         Some(match s {
             "configured" => ServerState::Configured,
             "connecting" => ServerState::Connecting,
+            "retry_scheduled" => ServerState::RetryScheduled,
+            "on_demand" => ServerState::OnDemand,
             "ready" => ServerState::Ready,
             "degraded" => ServerState::Degraded,
             "failed" => ServerState::Failed,
@@ -199,13 +205,19 @@ pub fn next_state(current: ServerState, event: LifecycleEvent) -> ServerState {
         (_, Disable) => Disabled,
         (Disabled, Enable) => Configured,
         (_, AuthNeeded) => AuthRequired,
-        (AuthRequired, Authorised) => Connecting,
+        (AuthRequired, Authorised) => Configured,
         (_, ConnectStarted) => Connecting,
         // `Connected` mène toujours à `Ready`, y compris depuis `Degraded`.
         (_, Connected) => Ready,
         (Ready, PartialFailure) => Degraded,
-        (_, ConnectFailed { exhausted: true }) => Failed,
-        (_, ConnectFailed { exhausted: false }) => Connecting,
+        (
+            _,
+            ConnectFailed {
+                exhausted: true, ..
+            },
+        ) => Failed,
+        (_, ConnectFailed { eager: true, .. }) => RetryScheduled,
+        (_, ConnectFailed { eager: false, .. }) => OnDemand,
         (_, Stopped) => Configured,
         (s, _) => s,
     }
@@ -216,7 +228,7 @@ pub enum LifecycleEvent {
     ConnectStarted,
     Connected,
     PartialFailure,
-    ConnectFailed { exhausted: bool },
+    ConnectFailed { exhausted: bool, eager: bool },
     AuthNeeded,
     Authorised,
     Stopped,
@@ -320,15 +332,37 @@ mod tests {
         assert_eq!(next_state(Ready, PartialFailure), Degraded);
         assert_eq!(next_state(Degraded, Connected), Ready);
         assert_eq!(
-            next_state(Connecting, ConnectFailed { exhausted: false }),
-            Connecting
+            next_state(
+                Connecting,
+                ConnectFailed {
+                    exhausted: false,
+                    eager: true
+                }
+            ),
+            RetryScheduled
         );
         assert_eq!(
-            next_state(Connecting, ConnectFailed { exhausted: true }),
+            next_state(
+                Connecting,
+                ConnectFailed {
+                    exhausted: false,
+                    eager: false
+                }
+            ),
+            OnDemand
+        );
+        assert_eq!(
+            next_state(
+                Connecting,
+                ConnectFailed {
+                    exhausted: true,
+                    eager: false
+                }
+            ),
             Failed
         );
         assert_eq!(next_state(Ready, AuthNeeded), AuthRequired);
-        assert_eq!(next_state(AuthRequired, Authorised), Connecting);
+        assert_eq!(next_state(AuthRequired, Authorised), Configured);
         assert_eq!(next_state(Ready, Disable), Disabled);
         assert_eq!(next_state(Disabled, Enable), Configured);
         // Un serveur désactivé ne se reconnecte pas tout seul.
@@ -362,6 +396,8 @@ mod tests {
         assert!(!status(ServerState::Configured, 0).available());
         for down in [
             ServerState::Connecting,
+            ServerState::RetryScheduled,
+            ServerState::OnDemand,
             ServerState::Failed,
             ServerState::Disabled,
             ServerState::AuthRequired,
@@ -379,6 +415,8 @@ mod tests {
             ServerState::Disabled,
             ServerState::AuthRequired,
             ServerState::Connecting,
+            ServerState::RetryScheduled,
+            ServerState::OnDemand,
             ServerState::Configured,
         ] {
             assert!(!s.is_usable(), "{s:?}");

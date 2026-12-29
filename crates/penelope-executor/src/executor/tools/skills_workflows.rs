@@ -19,7 +19,31 @@ impl NativeToolExecutor {
         if !self.env.origin.is_channel() || self.env.in_workflow {
             return Ok(());
         }
-        Err(ToolError::Denied(self.plan_gate().await?.refusal()))
+        Err(ToolError::Denied(self.plan_refusal().await?))
+    }
+
+    /// Le refus dit l'état du run du plan, erreur comprise : encadré si ce run a lu une
+    /// source externe.
+    async fn plan_refusal(&self) -> ToolResult<String> {
+        use penelope_workflow::plan::gate::Gate;
+        let gate = self.plan_gate().await?;
+        let run = match &gate {
+            Gate::Launched(p) => Some(&p.run.id),
+            Gate::InReview {
+                previous: Some(p), ..
+            } => Some(&p.run.id),
+            _ => None,
+        };
+        let refusal = gate.refusal();
+        let Some(run) = run else {
+            return Ok(refusal);
+        };
+        let sources = penelope_vault::turn_trust::shown_run_sources(&self.services, run).await;
+        Ok(if sources.is_empty() {
+            refusal
+        } else {
+            penelope_vault::turn_trust::frame_result(&refusal, &format!("run {run}"), &sources)
+        })
     }
 
     /// Skills.
@@ -289,7 +313,7 @@ impl NativeToolExecutor {
                                 // Un plan approuvé ne se révise plus : le refus dit aussi où
                                 // en est son run (#302), pas seulement « déjà approuvé ».
                                 let state = if old.plan.can_execute() {
-                                    Some(self.plan_gate().await?.refusal())
+                                    Some(self.plan_refusal().await?)
                                 } else {
                                     None
                                 };
@@ -343,17 +367,26 @@ impl NativeToolExecutor {
                     let o = self.orchestrator.as_ref().ok_or_else(|| {
                         ToolError::Other("moteur de workflows indisponible".into())
                     })?;
-                    o.start_workflow(
-                        &str_arg(args, "id")?,
-                        args.get("params").cloned().unwrap_or(json!({})),
-                        args.get("brief").and_then(|v| v.as_str()),
-                        &self.env.origin,
-                    )
-                    .await
-                    .map_err(ToolError::Other)?
+                    // Paramètres et brief viennent de ce tour : ses sources suivent le run.
+                    let trust = self.turn_trust().await?;
+                    let started = o
+                        .start_workflow(
+                            &str_arg(args, "id")?,
+                            args.get("params").cloned().unwrap_or(json!({})),
+                            args.get("brief").and_then(|v| v.as_str()),
+                            &self.env.origin,
+                            trust.external(),
+                        )
+                        .await
+                        .map_err(ToolError::Other)?;
+                    let run = started["run_id"].as_str().unwrap_or_default().to_string();
+                    return Ok(self.run_outcome(&run, started).await);
                 }
                 // Avec le moteur : liste, attente et autonomie en plus du run (#346).
-                "workflow_status" | "workflow_control" => self.run_tool(name, args).await?,
+                "workflow_status" | "workflow_control" => {
+                    let state = self.run_tool(name, args).await?;
+                    return Ok(self.run_outcome(&str_arg(args, "run_id")?, state).await);
+                }
                 "workflow_author" => {
                     let draft = args.get("draft").cloned().unwrap_or(Value::Null);
                     let raw = match &draft {

@@ -91,7 +91,7 @@ impl Harness {
 
 /// Les registres de la boucle sur ces services, ports en mémoire (mode d'approbation de
 /// la configuration, ni instantanés, ni audit de cache, ni jobs).
-/// Modes du harnais : ceux des sessions, et un run autonome n'en demande aucun, comme
+/// Modes du harnais : ceux des sessions, et le mode autonome vient du run, comme
 /// dans le daemon (`KvModes`, #346).
 struct RunModes {
     services: Arc<Services>,
@@ -108,12 +108,14 @@ impl penelope_agent::SessionModes for RunModes {
         session_id: &str,
         run_id: Option<&str>,
     ) -> penelope_agent::ApprovalMode {
-        match run_id {
-            Some(r) if penelope_app::autonomy::is_autonomous(&self.services, r).await => {
-                penelope_agent::ApprovalMode::Unattended
+        if let Some(r) = run_id {
+            match penelope_app::autonomy::checked(&self.services, r).await {
+                Some(true) => return penelope_agent::ApprovalMode::Unattended,
+                None => return penelope_agent::ApprovalMode::Ask,
+                Some(false) => {}
             }
-            _ => self.sessions.of_session(session_id).await,
         }
+        self.sessions.of_session(session_id).await
     }
 }
 

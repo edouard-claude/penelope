@@ -182,7 +182,7 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
             && session != super::widgets::STUDIO
             && session != "ui-runtime-v1"
         {
-            turns.push(json!({"id":id,"session":session,"question":text,"model":model,"result":super::reply::project(result(j,id))}));
+            turns.push(json!({"id":id,"session":session,"question":text,"model":model,"result":super::reply::project(result(&j.state,id))}));
             if turns.len() == 100 {
                 break;
             }

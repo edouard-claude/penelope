@@ -105,6 +105,10 @@ pub struct Quoted {
     pub excerpt: Option<String>,
 }
 
+/// Première ligne d'une réponse à une bulle de Pénélope. La citation s'arrête à la première
+/// ligne vide : ses lignes portent `> `, le passage surligné tient sur la sienne.
+pub const AGENT_QUOTE: &str = "[Le propriétaire répond à ton message :]";
+
 /// Taille du message cité reprise dans le tour, en caractères.
 const QUOTED_MAX: usize = 2_000;
 
@@ -152,17 +156,18 @@ pub fn with_quote(message: &str, q: &Quoted) -> String {
         }
         author => {
             let head = if *author == QuotedAuthor::Agent {
-                "Le propriétaire répond à ton message"
+                AGENT_QUOTE
             } else {
-                "Le propriétaire répond à l'un de ses messages"
+                "[Le propriétaire répond à l'un de ses messages :]"
             };
             let block = cited
                 .lines()
                 .map(|l| format!("> {l}"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let mut out = format!("[{head} :]\n{block}\n");
+            let mut out = format!("{head}\n{block}\n");
             if let Some(e) = excerpt {
+                let e = e.split_whitespace().collect::<Vec<_>>().join(" ");
                 out.push_str(&format!("[Passage qu'il a surligné : « {e} »]\n"));
             }
             out

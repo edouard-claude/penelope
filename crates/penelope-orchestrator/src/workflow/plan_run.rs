@@ -145,6 +145,39 @@ fn stale(version: u64, active: &PlanDraft) -> String {
     }
 }
 
+/// Le workflow que lance un plan approuvé, et ses paramètres.
+fn plan_workflow(s: &Services, draft: &PlanDraft) -> Result<(Workflow, Value), String> {
+    let registered = s.workflows.get(&draft.workflow_id);
+    Ok(match registered.filter(execution::runs_as_is) {
+        // Un workflow qui déroule sa liste part tel quel, avec les paramètres du plan
+        // (#343) ; un paramètre manquant ou inconnu est dit ici, avant tout run.
+        Some(wf) => {
+            let params = super::resolve_params(&wf, draft.params.clone())?;
+            (wf, params)
+        }
+        None => {
+            let limits = s
+                .workflows
+                .get(&draft.workflow_id)
+                .map(|w| Limits::of(&w.settings))
+                .unwrap_or_default();
+            let wf = execution::compile(draft, &limits).map_err(|e| e.to_string())?;
+            (wf, draft.params.clone())
+        }
+    })
+}
+
+/// Le workflow que « vas-y » lancerait, pour en montrer les accès avant l'accord. Rien
+/// n'est approuvé : la copie seule l'est.
+pub fn preview(s: &Services, draft: &PlanDraft) -> Result<Workflow, String> {
+    let mut copy = draft.clone();
+    if !copy.plan.can_execute() {
+        let version = copy.plan.version();
+        copy.approve(version).map_err(|e| e.to_string())?;
+    }
+    plan_workflow(s, &copy).map(|(wf, _)| wf)
+}
+
 /// Crée le run d'un plan approuvé, ou rend celui qui existe.
 async fn launch(
     d: &Context,
@@ -163,24 +196,7 @@ async fn launch(
     if let Some(run) = s.runs.get(&id).await.map_err(|e| e.to_string())? {
         return Ok((run, false));
     }
-    let registered = s.workflows.get(&draft.workflow_id);
-    let (mut wf, params) = match registered.filter(execution::runs_as_is) {
-        // Un workflow qui déroule sa liste part tel quel, avec les paramètres du plan
-        // (#343) ; un paramètre manquant ou inconnu est dit ici, avant tout run.
-        Some(wf) => {
-            let params = super::resolve_params(&wf, draft.params.clone())?;
-            (wf, params)
-        }
-        None => {
-            let limits = s
-                .workflows
-                .get(&draft.workflow_id)
-                .map(|w| Limits::of(&w.settings))
-                .unwrap_or_default();
-            let wf = execution::compile(draft, &limits).map_err(|e| e.to_string())?;
-            (wf, draft.params.clone())
-        }
-    };
+    let (mut wf, params) = plan_workflow(s, draft)?;
     resolve_models(&mut wf, &s.config.config());
     // La définition, le contexte et le répertoire deviennent visibles ensemble.
     let link = json!({
@@ -193,6 +209,9 @@ async fn launch(
         (link_key(&id), link.to_string()),
         (origin_key(&id), origin.to_value().to_string()),
     ];
+    // Le plan a été écrit dans cette conversation : ses sources externes suivent le run (#542).
+    let trust = penelope_vault::turn_trust::load(s, session, false).await;
+    metadata.extend(penelope_vault::turn_trust::run_marks(&id, trust.external()));
     if let Some(brief) = draft
         .brief
         .as_deref()

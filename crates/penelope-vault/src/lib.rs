@@ -21,6 +21,7 @@ pub mod session_notes;
 pub mod session_project;
 pub mod snapshot;
 pub mod tiers;
+pub mod turn_trust;
 pub mod usage_feedback;
 pub mod vault_git;
 pub mod vault_inventory;

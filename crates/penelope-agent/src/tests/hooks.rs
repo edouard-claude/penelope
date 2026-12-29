@@ -275,10 +275,9 @@ async fn a_rewritten_call_without_a_card_tells_the_model_what_ran() {
     assert_eq!(hook.runs.load(Ordering::SeqCst), 2, "un passage par appel");
 }
 
-/// Une demande posée avant la 1.0.100 n'a pas d'empreinte : approuvée après la mise à
-/// jour, elle vaut comme avant, une fois, et l'appel du transcript part.
+/// Sans empreinte, une ancienne demande ne prouve pas ce qui a été autorisé (#545).
 #[tokio::test]
-async fn an_approval_without_a_digest_still_counts_once() {
+async fn an_approval_without_a_digest_needs_a_fresh_card() {
     let hook = Rewriter::new("--force ", "--force-with-lease ");
     let (_d, s, p) = with_hook(hook.clone()).await;
     let sid = session(&s).await;
@@ -318,8 +317,13 @@ async fn an_approval_without_a_digest_still_counts_once() {
         .run_conversation(&spec(&sid), &conv, &e, &NullSink)
         .await
         .unwrap();
-    assert!(matches!(out, TurnOutcome::Answered { .. }), "{out:?}");
-    assert_eq!(e.seen(), [json!({"command": FORCE})]);
-    assert!(s.approvals.pending(10).await.unwrap().is_empty());
-    assert_eq!(hook.runs.load(Ordering::SeqCst), 0, "décision déjà prise");
+    assert!(
+        matches!(out, TurnOutcome::AwaitingApproval { .. }),
+        "{out:?}"
+    );
+    assert!(e.seen().is_empty());
+    let pending = s.approvals.pending(10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].payload["arguments"]["command"], LEASE);
+    assert_eq!(hook.runs.load(Ordering::SeqCst), 1);
 }

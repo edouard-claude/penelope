@@ -292,6 +292,31 @@ fn check_delivery(r: &mut Report, s: &Step, path: &str) {
     }
 }
 
+/// Un succès déclaré ne doit pas permettre d'atteindre la branche validée (#550).
+fn check_output_gate(r: &mut Report, step: &Step, path: &str) {
+    match step.output_checks() {
+        Ok(None) => return,
+        Err(message) => return r.error(format!("{path}/checks"), message),
+        Ok(Some(_)) => {}
+    }
+    let passed =
+        |t: &Transition| t.condition["type"] == "step_result" && t.condition["result"] == "passed";
+    let Some(target) = step.transitions.iter().find(|t| passed(t)) else {
+        return r.error(
+            format!("{path}/transitions"),
+            "attendu une branche explicite `passed`",
+        );
+    };
+    for (i, t) in step.transitions.iter().enumerate() {
+        if !passed(t) && (t.goto == DONE || t.goto == target.goto) {
+            r.error(
+                format!("{path}/transitions/{i}"),
+                "seul le résultat `passed` peut valider la sortie",
+            );
+        }
+    }
+}
+
 fn validate_step(
     r: &mut Report,
     s: &Step,
@@ -472,6 +497,7 @@ fn validate_step(
         _ => {}
     }
 
+    check_output_gate(r, s, path);
     check_context(r, s, path);
     check_delivery(r, s, path);
 

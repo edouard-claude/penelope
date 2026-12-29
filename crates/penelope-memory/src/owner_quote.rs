@@ -183,25 +183,120 @@ fn content(text: &str) -> (BTreeSet<String>, bool) {
 /// ligne. Le préambule `<contexte>` du tour n'en est pas une, ni la mention que la
 /// passerelle met en tête d'un vocal transcrit (« (message vocal transcrit ; réponds en
 /// vocal…) », issue #285) : ses mots diluaient la première phrase dictée.
-fn sentences(message: &str) -> impl Iterator<Item = &str> {
-    let body = match message.find("</contexte>") {
-        Some(i) => &message[i + "</contexte>".len()..],
-        None => message,
+fn owner_body(message: &str) -> &str {
+    let body = match message.split_once("</contexte>") {
+        Some((head, rest)) if head.starts_with("<contexte>") => rest,
+        _ => message,
     };
     let body = body.trim_start();
-    let body = match body.strip_prefix("(message vocal transcrit") {
+    match body.strip_prefix("(message vocal transcrit") {
         Some(rest) => rest.find(')').map_or(rest, |i| &rest[i + 1..]),
         None => body,
-    };
-    body.split(['.', '!', '?', ';', ':', '\n'])
+    }
+}
+
+fn sentences(message: &str) -> impl Iterator<Item = &str> {
+    owner_body(message)
+        .split(['.', '!', '?', ';', ':', '\n'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// Formules qui demandent de retenir ce qui suit. La négation de « n'oublie pas que »
+/// porte sur l'oubli, jamais sur le fait.
+const FORMULAS: &[&str] = &[
+    "retiens que ",
+    "retiens qu'",
+    "retiens : ",
+    "retiens ",
+    "note que ",
+    "note qu'",
+    "note : ",
+    "note ",
+    "souviens-toi que ",
+    "souviens-toi qu'",
+    "n'oublie pas que ",
+    "n'oublie pas qu'",
+    "je confirme que ",
+    "je confirme qu'",
+];
+
+fn strip_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &text[prefix.len()..])
+}
+
+/// Espaces (insécables comprises), apostrophes et point final ramenés à une forme.
+fn normalized(text: &str) -> String {
+    text.trim()
+        .trim_end_matches('.')
+        .replace('’', "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Le fait d'une phrase déjà normalisée, sans « oui, » ni formule de mémorisation.
+fn fact_of(sentence: &str) -> &str {
+    let said = strip_ci(sentence, "oui, ").unwrap_or(sentence);
+    FORMULAS
+        .iter()
+        .find_map(|f| strip_ci(said, f))
+        .unwrap_or(said)
+}
+
+/// Même texte, à la casse près de la première lettre : la note commence une phrase là
+/// où le fait suivait « que ».
+fn same_statement(a: &str, b: &str) -> bool {
+    let (mut a, mut b) = (a.chars(), b.chars());
+    let first = |c: Option<char>| c.map(|c| c.to_lowercase().to_string());
+    first(a.next()) == first(b.next()) && a.as_str() == b.as_str()
+}
+
+/// Après une lecture externe, le recouvrement de #245 serait trop permissif.
+/// Conserver l'ordre des mots, les valeurs, la ponctuation interne (courriels,
+/// chemins) et les négations. Seules la formule de mémorisation, la première lettre et
+/// la reprise à la troisième personne (« nos », « je préfère ») peuvent varier.
+pub fn confirmed_statement(candidate: &str, message: &str) -> Option<String> {
+    let note = normalized(candidate);
+    if note.is_empty() || note.eq_ignore_ascii_case("oui") {
+        return None;
+    }
+    owner_body(message)
+        .lines()
+        .flat_map(|line| line.split(". "))
+        .map(str::trim)
+        .find(|line| {
+            let sentence = normalized(line);
+            let fact = fact_of(&sentence);
+            if same_statement(fact, &note) {
+                return true;
+            }
+            if let Some(wish) = strip_ci(fact, "je ").filter(|w| w.starts_with("préfère ")) {
+                return same_statement(wish, &note);
+            }
+            let Some((determiner, rest)) = fact.split_once(' ') else {
+                return false;
+            };
+            let Some((article, rest_note)) = note.split_once(' ') else {
+                return false;
+            };
+            let matches = match determiner.to_lowercase().as_str() {
+                "nos" | "mes" => article.eq_ignore_ascii_case("les"),
+                "ma" => article.eq_ignore_ascii_case("la"),
+                "mon" => article.eq_ignore_ascii_case("le"),
+                _ => false,
+            };
+            matches && rest == rest_note
+        })
+        .map(String::from)
 }
 
 /// Recouvrement d'une phrase du propriétaire par un candidat : la part de la phrase
 /// retrouvée, ou `None` si les seuils ne sont pas tenus.
 fn overlap(sentence: &str, candidate: &(BTreeSet<String>, bool)) -> Option<f64> {
-    let (owner, owner_neg) = content(sentence);
+    let (owner, owner_neg) = content(fact_of(&normalized(sentence)));
     let (cand, cand_neg) = candidate;
     if owner.is_empty() || cand.is_empty() || owner_neg != *cand_neg {
         return None;
@@ -291,5 +386,96 @@ mod tests {
             assert_eq!(owner_statement(c, MEETINGS), None, "{c}");
         }
         assert_eq!(owner_statement("Les réunions ont lieu le mardi.", ""), None);
+    }
+
+    /// La note commence une phrase, le fait suit une formule : seule la première lettre
+    /// change (#542).
+    #[test]
+    fn a_confirmed_fact_may_start_with_a_capital_after_any_formula() {
+        let note = "Le bureau ferme à 17 h";
+        for said in [
+            "Retiens que le bureau ferme à 17 h",
+            "Oui, retiens que le bureau ferme à 17 h.",
+            "souviens-toi que le bureau ferme à 17 h",
+            "N'oublie pas que le bureau ferme à 17 h.",
+            "N’oublie pas que le bureau ferme à 17 h.",
+            "Retiens : le bureau ferme à 17 h",
+            "Note\u{a0}: le bureau ferme à 17\u{a0}h",
+        ] {
+            assert_eq!(
+                confirmed_statement(note, said).as_deref(),
+                Some(said),
+                "{said}"
+            );
+        }
+        for said in [
+            "Je préfère le thé au café.",
+            "Retiens que je préfère le thé au café",
+        ] {
+            assert!(
+                confirmed_statement("Préfère le thé au café", said).is_some(),
+                "{said}"
+            );
+        }
+        assert!(
+            confirmed_statement(
+                "Il ferme à 17 h",
+                "Souviens-toi qu’il ferme à 17 h, le lundi.\nRetiens qu'il ferme à 17 h."
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn a_changed_value_negation_or_address_is_never_confirmed() {
+        for (note, said) in [
+            (
+                "Le bureau ferme à 18 h",
+                "Retiens que le bureau ferme à 17 h",
+            ),
+            (
+                "Le bureau ne ferme pas à 17 h",
+                "N'oublie pas que le bureau ferme à 17 h",
+            ),
+            (
+                "Le bureau ferme à 17 h",
+                "N'oublie pas que le bureau ne ferme pas à 17 h",
+            ),
+            (
+                "Le bureau ferme à 17 h",
+                "Ne retiens pas que le bureau ferme à 17 h",
+            ),
+            (
+                "À 17 h le bureau ferme",
+                "Retiens que le bureau ferme à 17 h",
+            ),
+            (
+                "Écrire à A@exemple.test",
+                "Retiens : écrire à a@exemple.test",
+            ),
+            (
+                "Écrire à b@exemple.test",
+                "Retiens : écrire à a@exemple.test",
+            ),
+            ("Préfère le café au thé", "Je préfère le thé au café"),
+            ("Préfère le thé", "Je ne préfère pas le thé"),
+            ("Le bureau ferme à 17 h", "Le bureau ferme à 17 h ?"),
+        ] {
+            assert_eq!(confirmed_statement(note, said), None, "{note} / {said}");
+        }
+    }
+
+    /// La négation de la formule ne nie pas le fait, celle du fait compte toujours.
+    #[test]
+    fn do_not_forget_is_not_a_negation() {
+        for said in [
+            "N'oublie pas que nos réunions d'équipe ont lieu le mardi matin à 9 h.",
+            "N’oublie pas que nos réunions d’équipe ont lieu le mardi matin à 9 h.",
+        ] {
+            assert!(owner_statement("Réunions d'équipe le mardi matin, 9 h", said).is_some());
+            assert!(
+                owner_statement("Pas de réunions d'équipe le mardi matin à 9 h", said).is_none()
+            );
+        }
     }
 }

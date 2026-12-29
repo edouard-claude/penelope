@@ -122,6 +122,68 @@ async fn parameters_are_checked_before_anything_starts() {
     );
 }
 
+/// #547 : le registre gouverne les nouveaux départs, le snapshot gouverne le run en cours.
+#[tokio::test]
+async fn removal_prevents_new_manual_and_scheduled_runs_but_keeps_the_snapshot() {
+    let e = env().await;
+    let s = &e.d.services;
+    install(
+        &e.d,
+        wf(
+            "archive",
+            "choix",
+            json!([{
+                "id":"choix", "type":"user", "template":"question", "choices":["A","B"],
+                "transitions":[{"goto":"$done"}]
+            }]),
+        ),
+    )
+    .await;
+    let run = start_run(&e.d, "archive", json!({}), &owner(), None, 0)
+        .await
+        .unwrap();
+    let schedule = s
+        .schedules
+        .create(
+            penelope_workflow::TriggerKind::Interval,
+            json!({"every_ms":3600000}),
+            json!({"type":"workflow","workflowId":"archive","params":{}}),
+            json!({}),
+        )
+        .await
+        .unwrap();
+    let dir = s.platform.dirs.workflows();
+    let isolated = dir.with_extension("archive");
+    std::fs::rename(&dir, &isolated).unwrap();
+    assert!(s.refresh_user_workflows().await.is_err());
+    assert!(s.workflows.get("archive").is_some());
+    std::fs::rename(&isolated, &dir).unwrap();
+    std::fs::remove_file(dir.join("archive.workflow.json")).unwrap();
+    s.refresh_user_workflows().await.unwrap();
+
+    assert!(!s.workflows.ids().iter().any(|id| id == "archive"));
+    assert!(
+        start_run(&e.d, "archive", json!({}), &owner(), None, 0)
+            .await
+            .unwrap_err()
+            .contains("introuvable")
+    );
+    let report = crate::scheduler::run_now(&e.d, &e.d.scheduler(), &schedule.id)
+        .await
+        .unwrap();
+    assert!(
+        report["errors"][0][1]
+            .as_str()
+            .unwrap()
+            .contains("introuvable"),
+        "{report}"
+    );
+    assert_eq!(s.runs.list(None, 10).await.unwrap().len(), 1);
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Running);
+    answer(&e.d, &run.id, "choix.0", "A", None).await.unwrap();
+    assert_eq!(drive(&e.d, &run.id).await.unwrap(), RunState::Done);
+}
+
 #[tokio::test]
 async fn a_question_waits_for_the_owner_then_follows_the_choice() {
     let e = env().await;
@@ -273,6 +335,7 @@ async fn a_brief_reaches_the_first_agent_step_and_the_progress_card() {
         json!({}),
         Some(brief),
         &owner(),
+        &[],
     )
     .await
     .unwrap();
@@ -528,12 +591,12 @@ async fn loops_stop_at_the_iteration_limit_and_control_works() {
     );
 }
 
-/// T11 : un sous-agent n'a personne à qui demander une approbation (contexte neuf, pas
-/// de carte) : un outil soumis à approbation termine le sous-agent en erreur, sans que
-/// l'outil tourne.
+/// T11 : sans canal pour montrer la carte, un outil soumis à approbation termine le
+/// sous-agent en erreur, sans que l'outil tourne ; sa demande est retirée (#545).
 #[tokio::test]
-async fn a_sub_agent_that_needs_an_approval_fails_instead_of_waiting() {
+async fn a_sub_agent_without_a_channel_fails_instead_of_waiting() {
     let e = env().await;
+    e.d.ports.messenger.set(None);
     let sid =
         e.d.services
             .sessions
@@ -571,6 +634,8 @@ async fn a_sub_agent_that_needs_an_approval_fails_instead_of_waiting() {
     .expect_err("une approbation arrête le sous-agent");
     assert!(err.contains("soumis à approbation"), "{err}");
     assert!(!ws.join("fait.txt").exists(), "l'outil n'a pas tourné");
+    let pending = e.d.services.approvals.pending(5).await.unwrap();
+    assert!(pending.is_empty(), "aucune demande orpheline : {pending:?}");
 }
 
 /// #57 : `/stop` pendant un sous-agent l'arrête : aucun appel au modèle après l'arrêt,
@@ -733,7 +798,7 @@ async fn the_orchestrator_starts_runs_for_tools_and_schedules() {
     .await;
     let o = e.d.orchestrator().unwrap();
     let v = o
-        .start_workflow("rapide", json!({}), None, &owner())
+        .start_workflow("rapide", json!({}), None, &owner(), &[])
         .await
         .unwrap();
     let run_id = v["run_id"].as_str().unwrap().to_string();

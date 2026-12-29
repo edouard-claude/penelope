@@ -119,7 +119,7 @@ pub async fn execute(
 ) -> Result<Outcome, &'static str> {
     let read = *READS.get(tab).ok_or("Rubrique inconnue.")?;
     let (action, params) = request.unwrap_or_else(|| (read, json!({})));
-    let value = call(action, params).await?;
+    let mut value = call(action, params).await?;
     let mut backend = None;
     let (mut data, warnings) = match action {
         method if method == read => {
@@ -130,7 +130,15 @@ pub async fn execute(
             }
             (value, None)
         }
-        "mcp.show" => return Ok(Outcome::Edit(string(&value["config"]["name"]), value)),
+        "mcp.show" => {
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("logs");
+                if let Some(status) = fields.get_mut("status") {
+                    mcp::present_status(status);
+                }
+            }
+            return Ok(Outcome::Edit(string(&value["config"]["name"]), value));
+        }
         "mcp.auth" if value["url"].is_string() => {
             return Ok(Outcome::Edit(string(&value["server"]), value));
         }
@@ -150,6 +158,9 @@ pub async fn execute(
             )
         }
     };
+    if read == "mcp.list" && !data.is_null() {
+        mcp::present_failures(&mut data);
+    }
     if read == "model.list"
         && !data.is_null()
         && let Ok(config) = call("config.get", json!({})).await

@@ -45,8 +45,10 @@ async fn a_three_hour_sleep_is_noticed_and_each_schedule_catches_up_once_late() 
         .unwrap()
         .insert("agenda".into(), "réseau coupé".into());
     let sup = penelope_mcp_host::testing::supervisor(s.clone(), fake.clone());
-    declare(&sup, "agenda", "");
+    declare(&sup, "agenda", "lazy_start = false");
+    declare(&sup, "ponctuel", "");
     sup.reload().await;
+    assert_eq!(fake.opened("ponctuel"), 1);
     d.set_mcp(sup.clone());
 
     // 04:00 à La Réunion : veille toutes les demi-heures, eau toutes les heures.
@@ -81,6 +83,7 @@ async fn a_three_hour_sleep_is_noticed_and_each_schedule_catches_up_once_late() 
 
     // La veille coupe le réseau ; il revient au réveil.
     fake.fail_open.lock().unwrap().clear();
+    fake.serve("ponctuel", server(Arc::new(Mutex::new(Vec::new()))));
     clock.advance_ms(3 * 3_600_000 + 2 * 60_000);
     let wake = wake_check(&d, &ports, &mut watch)
         .await
@@ -106,6 +109,8 @@ async fn a_three_hour_sleep_is_noticed_and_each_schedule_catches_up_once_late() 
         "le serveur tombé pendant la veille est relancé : {health}"
     );
     assert_eq!(health["mcp_restarted"][0]["state"], "ready", "{health}");
+    assert_eq!(health["mcp_restarted"].as_array().unwrap().len(), 1);
+    assert_eq!(fake.opened("ponctuel"), 1, "à la demande même au réveil");
 
     let report = tick_after(&d, &ports, watch.last()).await.unwrap();
     assert_eq!(

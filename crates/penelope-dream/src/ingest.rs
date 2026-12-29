@@ -130,6 +130,7 @@ impl Ingested {
 
     /// Texte joint à un tour : le contenu, borné et encadré s'il n'est pas fiable.
     pub fn turn_text(&self, request: &str) -> String {
+        use penelope_observe::injection::{single_line, wrap_untrusted};
         let n = self.text.chars().count();
         let mut body: String = self.text.chars().take(TURN_TEXT_CHARS).collect();
         if n > TURN_TEXT_CHARS {
@@ -141,12 +142,12 @@ impl Ingested {
         }
         let block = match self.origin {
             Origin::Owner => body,
-            _ => penelope_memory::provenance::frame_untrusted(&body, &self.file),
+            _ => wrap_untrusted(&self.file, &body),
         };
         format!(
             "{}\n\n[Document joint : `{}`, fiche `{}`]\n{block}",
             request.trim(),
-            self.name,
+            single_line(&self.name),
             self.file
         )
     }

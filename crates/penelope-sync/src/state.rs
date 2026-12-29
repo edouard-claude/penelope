@@ -1,6 +1,7 @@
 //! Un ordre global de publication. Le numéro de séquence de la prise est le
 //! jeton de clôture. Une prise publiée n'autorise jamais un second appel.
 use anyhow::{Context, Result, ensure};
+use penelope_companion::chat_status::ChatTimeout;
 use penelope_llm::ChatMessage;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,6 +64,8 @@ pub enum Event {
         answer: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         metrics: Option<Metrics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<ChatTimeout>,
     },
 }
 impl Event {
@@ -95,6 +98,7 @@ pub struct State {
     pub seq: u64,
     pub order: Vec<String>,
     pub requests: HashMap<String, Event>,
+    pub timeouts: HashMap<String, ChatTimeout>,
     pub metrics: HashMap<String, Metrics>,
     pub answers: HashMap<String, (Host, Option<String>)>,
     pub pending: std::collections::VecDeque<String>,
@@ -166,6 +170,7 @@ impl State {
                         fence,
                         answer: None,
                         metrics: None,
+                        timeout: None,
                     },
                 );
             }
@@ -173,9 +178,18 @@ impl State {
                 fence,
                 answer,
                 metrics,
+                timeout,
                 ..
             } => {
                 ensure!(self.owns(&id, fence), "résultat périmé");
+                if let Some(reason) = timeout {
+                    ensure!(
+                        answer.is_none()
+                            && self.active.as_ref().is_some_and(|c| c.host == Host::Mac),
+                        "motif d’arrêt invalide"
+                    );
+                    self.timeouts.insert(id.clone(), reason);
+                }
                 let claim = self.active.take().context("bail absent")?;
                 if let (Some(response), Some(Event::Ask { session, text, .. })) =
                     (&answer, self.requests.get(&id))
@@ -342,6 +356,7 @@ mod tests {
                 id: "a".into(),
                 fence: 2,
                 metrics: None,
+                timeout: None,
                 answer: None,
             },
         )
@@ -362,6 +377,7 @@ mod tests {
                         id: id.into(),
                         fence: 2,
                         metrics: None,
+                        timeout: None,
                         answer: Some("retard".into())
                     }
                 )

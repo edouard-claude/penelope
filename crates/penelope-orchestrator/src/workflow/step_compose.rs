@@ -139,6 +139,9 @@ pub(super) async fn wait_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
         let cursor = state["cursor"].as_i64().unwrap_or(0);
         for e in s.events.range(cursor, 500).await? {
             if e.kind == name {
+                // La charge utile peut citer un contenu tiers, comme les paramètres d'un
+                // déclencheur sur événement (#542).
+                penelope_vault::turn_trust::mark_run(s, &run.id, "event").await?;
                 return Ok(done(
                     StepResult::Fired,
                     json!({"event": e.kind, "payload": e.payload, "waited_ms": elapsed}),
@@ -213,6 +216,8 @@ async fn mcp_task_wait(
             json!({"error": "mcp_task : serveur ou tâche absent (\"serveur:tâche\")"}),
         ));
     }
+    // Le résultat de la tâche vient du serveur et passe aux étapes suivantes (#542).
+    penelope_vault::turn_trust::mark_run(s, &run.id, "mcp_task").await?;
     let tasks = TaskStore::new(s.store.clone(), s.clock.clone());
     let key = visit_key("mcp_task", run, &step.id);
     let task_id = match s.kv_get(&key).await? {

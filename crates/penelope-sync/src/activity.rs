@@ -1,5 +1,6 @@
 //! Flux du tour courant. Seule une catégorie fermée accompagne la sonde de présence.
 use anyhow::{Result, ensure};
+use penelope_companion::chat_status::ChatTimeout;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -13,7 +14,31 @@ use tokio::time::{Instant, timeout_at};
 // MLX peut reconstruire un long contexte avant le premier événement du flux.
 const FIRST_PROGRESS: Duration = Duration::from_secs(300);
 pub const IDLE: Duration = Duration::from_secs(180);
-pub const LIMIT: Duration = Duration::from_secs(600);
+// Laisser finir un tour MLX actif sans monopoliser indéfiniment la file partagée.
+pub const LIMIT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug)]
+pub struct StreamTimeout {
+    pub reason: ChatTimeout,
+    last: Option<Phase>,
+    mcp_calls: usize,
+    elapsed: Duration,
+}
+
+impl std::fmt::Display for StreamTimeout {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "délai {:?} après {} s, dernière progression {:?}, appels MCP {}",
+            self.reason,
+            self.elapsed.as_secs(),
+            self.last,
+            self.mcp_calls
+        )
+    }
+}
+
+impl std::error::Error for StreamTimeout {}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -39,7 +64,7 @@ fn phase(event: &Value) -> Option<Phase> {
         "delta" => Writing,
         "reasoning" => Thinking,
         "tool_result" => Review,
-        "tool_call" => match event["name"].as_str()? {
+        "tool_call" => match called(event)? {
             "http_fetch" => Web,
             "shell_exec" | "read_terminal" => Shell,
             n if n.starts_with("mcp__") => Mcp,
@@ -49,6 +74,16 @@ fn phase(event: &Value) -> Option<Phase> {
             _ => Tool,
         },
         _ => return None,
+    })
+}
+
+/// Un outil MCP passe par le méta-outil `tool_call`, qui le nomme dans ses arguments.
+/// Seul ce nom est lu, pour choisir une catégorie fermée.
+fn called(event: &Value) -> Option<&str> {
+    let name = event["name"].as_str()?;
+    Some(match name {
+        "tool_call" => event["args"]["name"].as_str().unwrap_or(name),
+        _ => name,
     })
 }
 
@@ -98,14 +133,32 @@ async fn read_reply(
     let mut bytes = Vec::new();
     let mut input = BufReader::new(socket);
     let mut deadline = start + FIRST_PROGRESS;
-    let mut last = Phase::Thinking;
+    let mut last = None;
+    let mut mcp_calls = 0;
     loop {
         bytes.clear();
-        timeout_at(
+        let expired = || StreamTimeout {
+            reason: if deadline == start + LIMIT {
+                ChatTimeout::Limit
+            } else if last.is_none() {
+                ChatTimeout::FirstProgress
+            } else {
+                ChatTimeout::Idle
+            },
+            last,
+            mcp_calls,
+            elapsed: start.elapsed(),
+        };
+        // Un flux toujours lisible ne doit pas gagner la course contre l’échéance.
+        let line = timeout_at(
             deadline,
             (&mut input).take(2_097_152).read_until(b'\n', &mut bytes),
         )
-        .await??;
+        .await;
+        if Instant::now() >= deadline {
+            return Err(expired().into());
+        }
+        line.map_err(|_| expired())??;
         ensure!(bytes.last() == Some(&b'\n'), "flux incomplet");
         let packet: Value = serde_json::from_slice(&bytes)?;
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
@@ -129,10 +182,13 @@ async fn read_reply(
                 } else {
                     renewed
                 };
-            }
-            if last != next {
-                update(next);
-                last = next;
+                if next == Phase::Mcp {
+                    mcp_calls += 1;
+                }
+                if last.unwrap_or(Phase::Thinking) != next {
+                    update(next);
+                }
+                last = Some(next);
             }
         }
     }
@@ -147,6 +203,29 @@ fn no_tool_arguments_or_reasoning_in_presence() {
         "thinking"
     );
     assert!(phase(&json!({"type":"unknown"})).is_none());
+    // Le méta-outil porte le vrai nom dans ses arguments (#548).
+    for (args, expected) in [
+        (
+            json!({"name":"mcp__test__read","arguments":{"secret":"secret"}}),
+            Phase::Mcp,
+        ),
+        (json!({"name":"fs_read"}), Phase::Files),
+        (json!({"arguments":{"name":"mcp__test__read"}}), Phase::Tool),
+        (json!({"name":{"secret":"secret"}}), Phase::Tool),
+    ] {
+        let event = json!({"type":"tool_call","name":"tool_call","args":args});
+        assert_eq!(phase(&event), Some(expected));
+    }
+}
+
+// L'arrêt demandé finit la prise en cours : launchd doit laisser au worker le tour le
+// plus long, plus la publication du résultat, avant de le tuer.
+#[test]
+fn launchd_leaves_the_longest_turn_time_to_finish() {
+    let script = include_str!("../../../deploy/sync/agent.py");
+    let (_, rest) = script.split_once("\"ExitTimeOut\": ").unwrap();
+    let delay: u64 = rest.split_once('}').unwrap().0.parse().unwrap();
+    assert!(delay >= LIMIT.as_secs() + 30, "{delay} s");
 }
 
 #[tokio::test]
@@ -185,11 +264,18 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(seconds)).await;
                 let packet = match kind {
                     "done" => json!({"jsonrpc":"2.0","id":1,"result":{"outcome":"answered"}}),
+                    "mcp" => {
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":"tool_call","name":"mcp__test__read"}})
+                    }
+                    "meta" => {
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":"tool_call","name":"tool_call",
+                            "args":{"name":"mcp__test__read","arguments":{"path":"argument-prive"}}}})
+                    }
                     "empty" => {
                         json!({"jsonrpc":"2.0","method":"event","params":{"type":"delta","text":""}})
                     }
                     _ => {
-                        json!({"jsonrpc":"2.0","method":"event","params":{"type":kind,"text":"x"}})
+                        json!({"jsonrpc":"2.0","method":"event","params":{"type":kind,"text":"fragment-prive"}})
                     }
                 };
                 writer
@@ -220,16 +306,127 @@ mod tests {
         for (expected, events) in [
             (300, vec![(15, "prefill")]),
             (450, vec![(270, "prefill")]),
-            (600, vec![(110, "prefill"); 6]),
+            (1800, vec![(110, "prefill"); 17]),
             (300, vec![(150, "heartbeat"), (105, "empty")]),
             (200, vec![(20, "delta")]),
             (450, vec![(270, "delta")]),
             (330, vec![(150, "delta")]),
-            (600, vec![(110, "reasoning"); 6]),
+            (1800, vec![(110, "reasoning"); 17]),
         ] {
             let (elapsed, reply) = replay(&events).await;
             assert_eq!(elapsed, expected);
-            assert!(reply.unwrap_err().is::<tokio::time::error::Elapsed>());
+            assert!(reply.unwrap_err().is::<StreamTimeout>());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_stream_distinguishes_first_idle_and_total_deadlines() {
+        for (mut events, remaining, reason, last) in [
+            (vec![], 300, ChatTimeout::FirstProgress, None),
+            (
+                vec![(30, "meta"), (15, "tool_result")],
+                180,
+                ChatTimeout::Idle,
+                Some(Phase::Review),
+            ),
+            (
+                vec![(30, "delta"); 59],
+                30,
+                ChatTimeout::Limit,
+                Some(Phase::Writing),
+            ),
+        ] {
+            let at = events.iter().map(|(s, _)| s).sum::<u64>() + remaining;
+            events.push((remaining - 1, "done"));
+            assert!(replay(&events).await.1.is_ok());
+            for delay in [remaining, remaining + 1] {
+                *events.last_mut().unwrap() = (delay, "done");
+                let (elapsed, result) = replay(&events).await;
+                assert_eq!(elapsed, at);
+                let error = result.unwrap_err().downcast::<StreamTimeout>().unwrap();
+                assert_eq!(error.reason, reason);
+                assert_eq!(error.last, last);
+                assert_eq!(error.mcp_calls, usize::from(last == Some(Phase::Review)));
+            }
+        }
+    }
+
+    /// Du flux coupé au message affiché, pour chaque motif (#548).
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_is_told_from_the_log_to_the_companion() {
+        use crate::{
+            state::{Event, Host, State},
+            worker::{closing, stopped},
+        };
+        use penelope_companion::{Workspace, chat_status::*};
+        for (events, reason, phrase, log) in [
+            (
+                vec![],
+                ChatTimeout::FirstProgress,
+                "délai initial",
+                "Sync : tour 2, délai FirstProgress après 300 s, dernière progression None, appels MCP 0",
+            ),
+            (
+                vec![(30, "meta"), (15, "delta")],
+                ChatTimeout::Idle,
+                "trois minutes sans progression",
+                "Sync : tour 2, délai Idle après 225 s, dernière progression Some(Writing), appels MCP 1",
+            ),
+            (
+                [
+                    vec![(30, "mcp"), (30, "meta")],
+                    vec![(100, "reasoning"); 18],
+                ]
+                .concat(),
+                ChatTimeout::Limit,
+                "trente minutes",
+                "Sync : tour 2, délai Limit après 1800 s, dernière progression Some(Thinking), appels MCP 2",
+            ),
+        ] {
+            let error = replay(&events).await.1.unwrap_err();
+            let (motif, line) = stopped(2, &error).unwrap();
+            assert_eq!(motif, reason);
+            assert_eq!(line, log);
+
+            let id = String::from("ui-one");
+            let mut state = State::default();
+            let ask = Event::Ask {
+                id: id.clone(),
+                session: "ui-main".into(),
+                text: "calcul".into(),
+                model: None,
+            };
+            state.apply(1, ask).unwrap();
+            let start = Event::Start {
+                id: id.clone(),
+                host: Host::Mac,
+            };
+            state.apply(2, start).unwrap();
+            let end = closing(id.clone(), 2, None, Some(motif));
+            let saved = serde_json::to_string(&end).unwrap();
+            state
+                .apply(3, serde_json::from_str(&saved).unwrap())
+                .unwrap();
+            assert!(state.pending.is_empty() && state.history.is_empty());
+
+            let row = crate::result(&state, &id);
+            assert_eq!(row["state"], "uncertain");
+            assert_eq!(row["timeout"], json!(reason));
+            for text in [&line, &saved, &row.to_string()] {
+                assert!(!text.contains("prive"), "{text}");
+            }
+
+            let mut app = Workspace::new();
+            app.receive(
+                json!({"seq":3,"presence":{"state":"mac"},"turns":[{"id":id,"session":"ui-main",
+                    "question":"calcul","result":crate::reply::project(row)}]}),
+                false,
+            );
+            let post = app.threads[0].posts.last().unwrap();
+            assert!(post.answer.contains(phrase), "{}", post.answer);
+            assert_eq!(post.delivery, Delivery::Uncertain);
+            assert_eq!(app.chat_status(0), ChatStatus::Unconfirmed);
+        }
+        assert!(stopped(2, &anyhow::anyhow!("autre")).is_none());
     }
 }

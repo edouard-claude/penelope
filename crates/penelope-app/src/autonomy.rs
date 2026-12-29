@@ -1,5 +1,4 @@
-//! Runs autonomes (#346) : une série lancée le matin pour la semaine ne s'arrête sur
-//! aucune approbation.
+//! Autonomie d’un run (#346, #546). Aucun droit supplémentaire sur les outils.
 //!
 //! ```text
 //!  run ──► wf.autonomous.<run> = 1 | 0 ?   le propriétaire l'a décidé (`wf control`)
@@ -9,9 +8,7 @@
 //!   └──► même question pour le parent        un sous-run `tache` suit sa série
 //! ```
 //!
-//! Relu à chaque appel d'outil : un run déjà lancé le devient sans relance. Le cœur ne
-//! fait qu'en décider ; la politique (`penelope-agent`) et l'étape `tool` (orchestrateur)
-//! en tirent `auto` à la place de `ask`.
+//! Le mode ne remplace jamais une approbation explicite.
 
 use crate::services::Services;
 
@@ -27,28 +24,33 @@ pub fn key(run_id: &str) -> String {
 /// Le run `run_id` est-il autonome : par décision du propriétaire, par son workflow, ou
 /// par celui d'un parent. Une lecture qui échoue vaut « non » : le doute demande.
 pub async fn is_autonomous(s: &Services, run_id: &str) -> bool {
-    let mut current = Some(run_id.to_string());
+    checked(s, run_id).await.unwrap_or(false)
+}
+
+/// Un état illisible exige de demander, même si la session est en mode auto.
+pub async fn checked(s: &Services, run_id: &str) -> Option<bool> {
+    let mut current = run_id.to_owned();
     for _ in 0..MAX_CHAIN {
-        let Some(id) = current.take() else {
-            return false;
-        };
-        match s.kv_get(&key(&id)).await.ok().flatten().as_deref() {
-            Some("1") => return true,
-            Some("0") => return false,
-            _ => {}
+        match s.kv_get(&key(&current)).await.ok()?.as_deref() {
+            Some("1") => return Some(true),
+            Some("0") => return Some(false),
+            Some(_) => return None,
+            None => {}
         }
-        let Ok(Some(run)) = s.runs.get(&id).await else {
-            return false;
-        };
-        if s.workflows
-            .get(&run.workflow_id)
-            .is_some_and(|w| w.settings.autonomous)
-        {
-            return true;
+        let run = s.runs.get(&current).await.ok()??;
+        // Un rechargement du registre ne change pas le mode d'un run lancé.
+        if let Some(raw) = &run.definition {
+            let wf = penelope_workflow::Workflow::from_json(raw).ok()?;
+            if wf.settings.autonomous {
+                return Some(true);
+            }
         }
-        current = run.parent_run;
+        let Some(parent) = run.parent_run else {
+            return Some(false);
+        };
+        current = parent;
     }
-    false
+    None
 }
 
 /// Fixe le choix du propriétaire pour un run (et, par la chaîne, ses sous-runs).

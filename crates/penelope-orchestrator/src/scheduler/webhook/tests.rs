@@ -831,3 +831,47 @@ async fn no_entropy_means_no_webhook() {
     assert_eq!(s.platform.secrets.list().unwrap().len(), before);
     assert!(s.schedules.list().await.unwrap().is_empty());
 }
+
+/// #542 : un run lancé par un webhook naît marqué, ses paramètres viennent de l'appelant.
+#[tokio::test]
+async fn a_run_started_by_a_webhook_is_marked_external() {
+    let b = bench().await;
+    let s = &b.d.services;
+    let dir = s.platform.dirs.workflows();
+    std::fs::create_dir_all(&dir).unwrap();
+    let wf = json!({
+        "metadata": {"id": "recu", "name": "Reçu",
+                     "parameters": [{"id": "titre", "label": "Titre", "type": "string"}]},
+        "entryStep": "fin",
+        "steps": [{"id": "fin", "type": "wait", "on": {"duration_ms": 0},
+                   "transitions": [{"goto": "$done"}]}],
+    });
+    let wf = penelope_workflow::Workflow::from_json(&wf.to_string()).unwrap();
+    let known = penelope_app::services::workflow_known_with(
+        &s.config.config(),
+        &s.mcp_tools,
+        &s.workflows,
+        &s.channel,
+    )
+    .await;
+    s.workflows.write(&dir, &wf, &known).unwrap();
+    s.workflows
+        .load_dir(&dir, penelope_workflow::registry::Scope::User, &known);
+    let target =
+        json!({"type": "workflow", "workflowId": "recu", "params": {"titre": "{{title}}"}});
+    let (created, secret) = b.hook(json!({}), target).await;
+    let body = br#"{"title": "ouvert"}"#;
+    let path = created["spec"]["path"].as_str().unwrap();
+    let signed = b.sign(&secret, body);
+    assert_eq!(b.post(path, body, Some(&signed)).await.0, 202);
+    let mut runs = Vec::new();
+    for _ in 0..100 {
+        runs = s.runs.list(None, 5).await.unwrap();
+        if !runs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let sources = penelope_vault::turn_trust::run_sources(s, &runs[0].id).await;
+    assert_eq!(sources.unwrap(), ["webhook"]);
+}

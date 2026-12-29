@@ -211,6 +211,7 @@ async fn with_brief(ctx: &StepCtx<'_>, prompt: String) -> String {
     format!("Brief de la conversation qui a lancé ce run :\n{brief}\n\n{prompt}")
 }
 
+mod access;
 mod budget;
 pub mod child;
 mod context;
@@ -221,6 +222,7 @@ mod driver;
 mod foreach;
 mod orchestrator;
 mod plan_run;
+mod release;
 mod start;
 mod step_agent;
 mod step_compose;
@@ -229,11 +231,12 @@ mod step_mission;
 mod step_shell_tool;
 mod step_user;
 mod step_verify;
-mod sub_agent_wait;
+pub(crate) mod sub_agent_wait;
 pub(crate) mod vigilance;
 mod watch;
 pub mod worktree;
 
+pub use access::{Declared, inventory, inventory_summary, started};
 pub use budget::{budget_view, effective_budget, raise_budget, runs_listing};
 use budget::{limit_reason, limits_now};
 pub use context::Context;
@@ -245,8 +248,10 @@ use foreach::foreach_step;
 pub use foreach::{list_of, position_of};
 pub use orchestrator::WorkflowOrchestrator;
 use orchestrator::progress;
+pub use plan_run::preview as plan_preview;
 pub use plan_run::{Launched, go as go_plan, plan_runs_of, workflow_of};
 use plan_run::{fresh_session, plan_link, prior_outputs};
+pub use release::set_autonomy;
 use start::{first_verdict, workdir_for};
 pub use start::{resolve_params, start_run, start_run_briefed};
 pub use step_agent::{CallLimits, SubAgentTask, run_sub_agent};
@@ -261,7 +266,7 @@ use step_verify::{
     classify_project_test, evidence_matches_head, project_test_spec, repository_rules,
     requires_current_sha, verifier_prompt,
 };
-pub use watch::{pending_of_autonomous, relocate, retarget, run_status};
+pub use watch::{pending_for_run, relocate, retarget, run_status};
 
 #[cfg(test)]
 pub(crate) mod harness;

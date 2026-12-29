@@ -86,6 +86,9 @@ async fn a_long_mcp_task_is_awaited_until_it_completes() {
             .await
             .unwrap();
     assert!(task_id.is_some(), "tâche suivie dans mcp_tasks");
+    // #542 : le résultat vient du serveur, le run le porte.
+    let sources = penelope_vault::turn_trust::run_sources(&e.d.services, &run.id);
+    assert_eq!(sources.await.unwrap(), vec!["mcp_task".to_string()]);
 }
 
 /// #137 : le cas du constat, rejoué sur le `build-verify` livré. Le plan déclare le
@@ -350,4 +353,71 @@ fn a_failed_result_s_content_becomes_the_reason() {
     );
     assert_eq!(reason_of(&json!({"error": "boum", "content": "x"})), "boum");
     assert_eq!(reason_of(&json!({"result": "passed", "content": "ok"})), "");
+}
+
+/// #550 : même déclaration de succès, mais preuve, contre-exemple et prérequis
+/// absent doivent suivre trois branches distinctes. Les sorties restent des données.
+#[tokio::test]
+async fn an_agent_claim_does_not_replace_an_output_check() {
+    let cases = [
+        ("prix_net(199, 15)", json!(169), json!(170)),
+        (
+            "ordre des champs",
+            json!(["telephone", "recompenses"]),
+            json!("TypeError: b['type']"),
+        ),
+    ];
+    for (name, expected, wrong) in cases {
+        for (content, verdict, state) in [
+            (json!({"valeur":wrong}), "failed", RunState::Running),
+            (json!({"valeur":expected}), "passed", RunState::Done),
+            (
+                json!({"result":"passed","verification":"passed"}),
+                "unavailable",
+                RunState::Blocked,
+            ),
+        ] {
+            let e = env().await;
+            install(&e.d, wf("preuve","calcul",json!([
+                {"id":"calcul","type":"agent","prompt":"Restitue le résultat.",
+                 "transitions":[{"goto":"controle"}]},
+                {"id":"controle","type":"verify",
+                 "checks":[{"type":"output_equals","pointer":"/valeur","case":name,"expected":expected}],
+                 "transitions":[
+                    {"goto":"$done","condition":{"type":"step_result","result":"passed"}},
+                    {"goto":"correction","condition":{"type":"step_result","result":"failed"}},
+                    {"goto":"$blocked"}
+                 ]},
+                {"id":"correction","type":"user","name":"Corriger {{reason}}","template":"question","choices":["Revoir","Arrêter"],
+                 "transitions":[{"goto":"$blocked"}]}
+            ]))).await;
+            e.p.push(Scripted::ToolCalls(
+                String::new(),
+                vec![
+                    ToolCall {
+                        id: "valeur".into(),
+                        name: "return_value".into(),
+                        arguments: json!({"result":"success","content":content}),
+                    },
+                    ToolCall {
+                        id: "fin".into(),
+                        name: "step_done".into(),
+                        arguments: json!({}),
+                    },
+                ],
+            ));
+            e.p.reply("Terminé.");
+            let run = start_run(&e.d, "preuve", json!({}), &owner(), None, 0)
+                .await
+                .unwrap();
+            assert_eq!(drive(&e.d, &run.id).await.unwrap(), state);
+            let trace = e.d.services.runs.trace(&run.id).await.unwrap();
+            assert_eq!(trace[0]["output"]["verification"], "reported");
+            assert_eq!(trace[1]["output"]["verification"], verdict, "{trace:?}");
+            if verdict == "failed" {
+                assert_eq!(trace[1]["output"]["counterexample"]["expected"], expected);
+                assert!(e.r.questions()[0].1.contains(name));
+            }
+        }
+    }
 }

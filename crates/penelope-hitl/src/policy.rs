@@ -450,6 +450,47 @@ impl PolicyEngine {
         session_id: Option<&str>,
         workspace: Option<&Path>,
     ) -> penelope_store::Result<Verdict> {
+        let (verdict, used) = self
+            .decide_in(cfg, tool, server, args, risk, run_id, session_id, workspace)
+            .await?;
+        for id in &used {
+            self.bump(id).await?;
+        }
+        Ok(verdict)
+    }
+
+    /// Même décision que [`Self::evaluate_in`], sans compter un usage des règles : pour
+    /// montrer ce qui se passerait, pas pour un appel (#546).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn preview_in(
+        &self,
+        cfg: &penelope_kernel::config::McpPolicy,
+        tool: &str,
+        server: Option<&str>,
+        args: &Value,
+        risk: RiskClass,
+        run_id: Option<&str>,
+        session_id: Option<&str>,
+        workspace: Option<&Path>,
+    ) -> penelope_store::Result<Verdict> {
+        self.decide_in(cfg, tool, server, args, risk, run_id, session_id, workspace)
+            .await
+            .map(|(verdict, _)| verdict)
+    }
+
+    /// La décision, et les règles qui l'ont donnée.
+    #[allow(clippy::too_many_arguments)]
+    async fn decide_in(
+        &self,
+        cfg: &penelope_kernel::config::McpPolicy,
+        tool: &str,
+        server: Option<&str>,
+        args: &Value,
+        risk: RiskClass,
+        run_id: Option<&str>,
+        session_id: Option<&str>,
+        workspace: Option<&Path>,
+    ) -> penelope_store::Result<(Verdict, Vec<String>)> {
         let rules = self.active_rules().await?;
         let scope = self.session_scope(session_id).await?;
         let scope = scope.as_deref();
@@ -510,8 +551,7 @@ impl PolicyEngine {
 
         if let Some(r) = best {
             let id = r.id.clone();
-            self.bump(&id).await?;
-            return Ok(Verdict {
+            let verdict = Verdict {
                 decision: r.decision,
                 risk,
                 reason: format!(
@@ -520,8 +560,9 @@ impl PolicyEngine {
                     r.scope.as_str(),
                     r.window.as_str()
                 ),
-                rule_id: Some(id),
-            });
+                rule_id: Some(id.clone()),
+            };
+            return Ok((verdict, vec![id]));
         }
 
         let mut reason = format!("politique par défaut pour la classe `{}`", risk.as_str());
@@ -531,12 +572,13 @@ impl PolicyEngine {
                 r.id
             ));
         }
-        Ok(Verdict {
+        let verdict = Verdict {
             decision: Self::default_for(cfg, risk),
             risk,
             reason,
             rule_id: None,
-        })
+        };
+        Ok((verdict, Vec::new()))
     }
 
     /// Vrai quand la politique fait confirmer cette classe deux fois : seule une règle
@@ -558,7 +600,7 @@ impl PolicyEngine {
         risk: RiskClass,
         run_id: Option<&str>,
         session_id: Option<&str>,
-    ) -> penelope_store::Result<Option<Verdict>> {
+    ) -> penelope_store::Result<Option<(Verdict, Vec<String>)>> {
         let network = args.get("network") == Some(&Value::Bool(true));
         let scope = self.session_scope(session_id).await?;
         let mut used: Vec<String> = Vec::new();
@@ -609,15 +651,13 @@ impl PolicyEngine {
         if used.is_empty() {
             return Ok(None);
         }
-        for id in &used {
-            self.bump(id).await?;
-        }
-        Ok(Some(Verdict {
+        let verdict = Verdict {
             decision: PolicyDecision::Auto,
             risk,
             reason: format!("règles {} (chaque étape de la liste)", used.join(", ")),
             rule_id: used.first().cloned(),
-        }))
+        };
+        Ok(Some((verdict, used)))
     }
 
     /// Règles de pouvoirs `Auto` actives dans ce contexte (issue #203), avec ce qu'elles

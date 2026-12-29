@@ -568,18 +568,20 @@ réclame un `client_secret`), `is_mcp_enabled` (sinon `HTTP 400 — App is not e
 Slack MCP server access`), et le bot user (sinon « doesn't have a bot user to install »).
 Si l'espace de travail restreint les installations, un administrateur doit approuver l'app.
 
-**Sélecteur d'espace de travail (1.0.76, #378).** Slack annonce `/oauth/v2_user/authorize`.
-Ce point d'entrée passe par un sélecteur d'espace de travail qui reconstruit l'URL sans
-`code_challenge_method` ni `state`, et sans les portées : « code_challenge and
-code_challenge_method must be provided together ». Deux réglages génériques ouvrent à la
-place le parcours standard, avec les portées utilisateur dans `user_scope` :
+**Sélecteur d’espace de travail Slack** ([#378](https://github.com/edouard-claude/penelope/issues/378)).
+Sur le workspace testé, le passage par le sélecteur a abouti à une demande
+sans méthode PKCE et sans portées. Le parcours standard avec
+`oauth_authorize_endpoint` réglé sur `/oauth/v2/authorize`, `scope` vide et
+`oauth_scope_param` réglé sur `user_scope` a également échoué. Ces réglages
+ne constituent donc pas un correctif validé.
 
-```bash
-penelope mcp edit slack oauth_authorize_endpoint https://slack.com/oauth/v2/authorize
-penelope mcp edit slack oauth_scope_param user_scope
-```
-
-Un jeton rendu sous `authed_user` (réponse de `oauth.v2.access`) est lu là.
+Le 23 décembre, le test public avec une application fictive conservait le
+challenge, sa méthode, les portées et `state` jusqu’au formulaire de connexion.
+Seul `resource` disparaissait de la destination imbriquée. La cause de la perte
+du PKCE après sélection du workspace reste à établir avec l’application interne.
+Pour le diagnostic, comparer uniquement la présence, la longueur et l’égalité
+des champs entre le formulaire et les redirections. Ne pas enregistrer d’URL
+complète, de capture ni d’export HAR.
 
 ## Supervision
 
@@ -599,8 +601,16 @@ Un jeton rendu sous `authed_user` (réponse de `oauth.v2.access`) est lu là.
   en cours n'est ni sondé ni arrêté, quelle que soit la durée de l'appel : le délai de
   l'appel (`timeout`) dit la panne. Les sondes partent ensemble, un serveur muet ne
   retarde pas l'entretien des autres.
-- Backoff exponentiel borné après un échec, avec un plafond de tentatives : un serveur
-  cassé ne mange pas la machine.
+- `connecting` ne dure que pendant une tentative. Après un échec, le délai de reprise
+  augmente de façon exponentielle. Avec `lazy_start = false` ou `eager_schemas = true`,
+  l'état `retry_scheduled` annonce une reprise au premier passage de l'entretien après
+  ce délai (un passage toutes les quinze secondes). En `on_demand`, seul un nouvel usage
+  relance la connexion après le délai. Si aucun outil n'a encore été découvert, corriger
+  la configuration ou lancer `penelope mcp restart <nom>` pour relire les outils sans
+  attendre. Un succès efface l'erreur et remet le compteur à zéro.
+- Pour une sortie précoce en stdio, les réglages de l'Atelier affichent le code de sortie
+  et une catégorie d'erreur. Le détail de la sortie d'erreur reste accessible localement
+  avec `penelope mcp logs <nom>`. Il peut contenir des secrets.
 - Un serveur hors d'usage se sait (1.0.120, #466). À son passage en `auth_required`
   (jeton révoqué, autorisation jamais donnée) ou en `failed` (plafond de tentatives
   atteint), le propriétaire reçoit **un** message : le serveur, le nombre d'outils perdus,

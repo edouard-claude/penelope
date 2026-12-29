@@ -37,7 +37,7 @@ pub(super) const PER_PAGE: usize = 10;
 const WEEK_MS: i64 = 7 * 24 * 3_600_000;
 const DAY_MS: i64 = 24 * 3_600_000;
 /// Au-delà, le texte d'un écran est coupé : un message Telegram tient en 4 096 caractères.
-const SCREEN_CHARS: usize = 3_500;
+pub(super) const SCREEN_CHARS: usize = 3_500;
 
 /// Écran : texte Markdown et lignes de boutons.
 #[derive(Default)]

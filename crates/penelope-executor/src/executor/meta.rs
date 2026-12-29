@@ -1,6 +1,19 @@
 //! Méta-outils (`tool_search`, `tool_describe`, `tool_call`, MCP) et réponses web.
 
 use super::*;
+use penelope_vault::turn_trust::{frame_result, label_value};
+
+/// Un résultat qui porte ses sources externes dans son texte, que le modèle lit, et dans sa
+/// valeur, que le ledger rejoue.
+pub(super) fn exposed_outcome(value: Value, from: &str, sources: &[String]) -> ToolOutcome {
+    if sources.is_empty() {
+        return ToolOutcome::ok(value);
+    }
+    let text = frame_result(&penelope_tools::render(&value), from, sources);
+    let mut out = ToolOutcome::ok(label_value(value, from, sources));
+    out.text = text;
+    out
+}
 
 impl NativeToolExecutor {
     /// Réponse de `http_fetch` telle que le modèle la lit : une page HTML devient du texte
@@ -47,64 +60,74 @@ impl NativeToolExecutor {
         Ok(o)
     }
 
-    /// Le tour en cours, relu dans le transcript : ce que le propriétaire y a dit et ce
-    /// qui y est entré d'ailleurs ([`turn_trust`]).
-    pub(super) async fn turn_trust(&self) -> ToolResult<turn_trust::TurnTrust> {
-        /// Un tour de plus de deux cents messages n'est pas relu en entier : il est alors
-        /// tenu pour contaminé.
-        const WINDOW: i64 = 200;
-        let s = &self.services;
-        let sid = self.env.session_id.clone();
-        let last: i64 = s
-            .store
-            .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1 AND sealed IS NOT 2",
-                    [sid],
-                    |r| r.get(0),
-                )?)
-            })
-            .await
-            .map_err(|e| ToolError::Other(e.to_string()))?;
-        let from = (last - WINDOW).max(0);
-        let messages: Vec<_> = s
-            .context
-            .history
-            .load(&self.env.session_id, from)
-            .await
-            .map_err(|e| ToolError::Other(e.to_string()))?
-            .into_iter()
-            .map(|e| e.message)
-            .collect();
-        let internal = matches!(self.env.origin, Origin::Internal { .. });
-        Ok(turn_trust::read(&messages, internal, from == 0))
-    }
-
-    /// Vrai si `citation` figure mot pour mot (espaces et casse près) dans un message du
-    /// propriétaire du tour en cours.
-    pub(super) async fn cited_by_owner(&self, citation: &str) -> ToolResult<bool> {
-        let norm = |t: &str| {
-            t.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        let needle = norm(citation);
-        if needle.chars().count() < 8 {
-            return Ok(false);
-        }
-        Ok(self
-            .turn_trust()
-            .await?
-            .owner
+    /// Ce que cet exécuteur a lu d'externe. Un sous-agent parle hors du transcript de sa
+    /// session : son exécuteur en est la seule trace.
+    pub fn external_sources(&self) -> Vec<String> {
+        self.external
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .iter()
-            .any(|t| norm(t).contains(&needle)))
+            .cloned()
+            .collect()
     }
 
-    /// Phrase d'un message du propriétaire du tour que `texte` reprend de près, même
-    /// reformulé (issue #245) : « Retiens que X » noté sans citation reste sa parole.
-    pub(super) async fn said_by_owner(&self, texte: &str) -> ToolResult<Option<String>> {
-        Ok(self.turn_trust().await?.said(texte))
+    /// Dans un run, le réseau ouvert par `sandbox.shell_network` compte comme celui que
+    /// l'appel demande, à l'égal d'une étape `shell`. En conversation, seul l'appel compte :
+    /// le réglage exposerait toutes les sessions de l'instance (ADR 0027).
+    pub(super) fn is_external(&self, tool: &str, args: &Value, text: &str) -> bool {
+        let network = wants_network(tool, args)
+            || (tool == "shell_exec"
+                && self.env.run_id.is_some()
+                && self.services.config.config().sandbox.shell_network);
+        penelope_vault::turn_trust::is_external(tool, network, text)
+    }
+
+    /// Note une source externe. Un outil externe par nature est noté avant de partir, les
+    /// autres à la lecture de leur texte, avant que le ledger ne le retienne : un effet
+    /// rejoué après un arrêt trouve son run déjà marqué. La marque du run est réécrite à
+    /// chaque appel : une écriture manquée n'est jamais crue faite.
+    pub(super) async fn observe_source(
+        &self,
+        tool: &str,
+        args: &Value,
+        text: &str,
+    ) -> anyhow::Result<()> {
+        if !self.is_external(tool, args, text) {
+            return Ok(());
+        }
+        self.external
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(tool.to_string());
+        if let Some(run) = &self.env.run_id {
+            penelope_vault::turn_trust::mark_run(&self.services, run, tool)
+                .await
+                .inspect_err(
+                    |error| tracing::error!(%error, run, tool, "provenance du run non enregistrée"),
+                )?;
+        }
+        Ok(())
+    }
+
+    /// Le résultat d'un outil qui rend l'état d'un run : encadré si ce run a lu une source
+    /// externe, tel quel sinon.
+    pub(super) async fn run_outcome(&self, run: &str, value: Value) -> ToolOutcome {
+        let sources = penelope_vault::turn_trust::shown_run_sources(&self.services, run).await;
+        exposed_outcome(value, &format!("run {run}"), &sources)
+    }
+
+    pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {
+        let s = &self.services;
+        let internal = matches!(self.env.origin, Origin::Internal { .. });
+        let mut trust = penelope_vault::turn_trust::load(s, &self.env.session_id, internal).await;
+        trust.expose(&self.external_sources());
+        if let Some(run) = &self.env.run_id {
+            let sources = penelope_vault::turn_trust::run_sources(s, run)
+                .await
+                .map_err(|e| ToolError::Other(e.to_string()))?;
+            trust.expose(&sources);
+        }
+        Ok(trust)
     }
 
     pub(super) async fn tool_search(&self, args: &Value) -> ToolResult<ToolOutcome> {

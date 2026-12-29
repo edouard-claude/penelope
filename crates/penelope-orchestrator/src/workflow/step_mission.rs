@@ -49,7 +49,18 @@ async fn cwd_of(ctx: &StepCtx<'_>) -> std::path::PathBuf {
 
 async fn start(ctx: &StepCtx<'_>) -> anyhow::Result<Result<String, StepOutcome>> {
     let s = ctx.s();
-    let goal = ctx.render(&ctx.step.prompt).await;
+    let mut goal = ctx.render(&ctx.step.prompt).await;
+    // L'objectif peut citer des sorties du run : la conversation de la mission en hérite,
+    // et aucune de ses relances ne passe pour la parole du propriétaire (#542).
+    let sources = penelope_vault::turn_trust::run_sources(s, &ctx.run.id).await?;
+    if !sources.is_empty() {
+        let note = penelope_vault::turn_trust::frame_result(
+            "L'objectif peut citer des contenus lus par le run.",
+            "run",
+            &sources,
+        );
+        goal = format!("{goal}\n\n{note}");
+    }
     let check = ctx
         .step
         .command
@@ -153,6 +164,11 @@ pub(super) async fn mission_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcom
             resume(ctx, &session).await?;
         }
         return Ok(StepOutcome::Waiting(format!("mission {session} en cours")));
+    }
+    // Son résumé passe aux étapes suivantes : ce que la mission a lu marque le run (#542).
+    let trust = penelope_vault::turn_trust::load(s, &session, false).await;
+    for source in trust.external() {
+        penelope_vault::turn_trust::mark_run(s, &ctx.run.id, source).await?;
     }
     let mut proof = Value::Null;
     let mut passed = m.state == State::Done;

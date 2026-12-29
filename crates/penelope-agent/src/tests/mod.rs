@@ -17,6 +17,7 @@ mod effects;
 mod fallback;
 mod guards;
 mod hooks;
+mod incomplete;
 mod judge;
 mod perseverance;
 mod policy;

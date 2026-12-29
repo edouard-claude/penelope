@@ -107,6 +107,17 @@ impl Candidate {
         self
     }
 
+    /// Le candidat externe reste visible dans `mem candidates` pour vérification.
+    /// La file du rêve ne le relit pas, même après redémarrage.
+    pub fn awaiting_confirmation(mut self, sources: &str) -> Self {
+        self.origin = Origin::Untrusted;
+        self.owner_quote = None;
+        self.state = "question".into();
+        self.source_ref = Some(sources.to_string());
+        self.reject_reason = Some("source externe, confirmation explicite requise".into());
+        self
+    }
+
     pub fn with_when(mut self, w: When) -> Self {
         self.quand = Some(w);
         self
@@ -239,13 +250,18 @@ impl CandidateGroup {
 
 /// Regroupe et dédoublonne (phase Light, §6.8).
 pub fn group(candidates: Vec<Candidate>, jaccard_threshold: f64) -> Vec<CandidateGroup> {
-    let mut by_key: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
+    // Distinguer les origines avant le dédoublonnage : un doublon externe
+    // ancien ou plus important ne remplace jamais le candidat confirmé.
+    let mut by_key: BTreeMap<_, Vec<Candidate>> = BTreeMap::new();
     for c in candidates {
-        by_key.entry(c.group_key()).or_default().push(c);
+        by_key
+            .entry((c.group_key(), c.origin.can_be_promoted()))
+            .or_default()
+            .push(c);
     }
 
     let mut out = Vec::new();
-    for (key, members) in by_key {
+    for ((key, _), members) in by_key {
         // Dédoublonnage interne : deux formulations quasi identiques comptent pour une.
         let mut unique: Vec<Candidate> = Vec::new();
         for m in members {
@@ -310,7 +326,7 @@ impl CandidateStore {
         mut candidates: Vec<Candidate>,
         max_per_turn: usize,
     ) -> penelope_store::Result<usize> {
-        candidates.sort_by_key(|c| std::cmp::Reverse(c.importance));
+        candidates.sort_by_key(|c| std::cmp::Reverse((c.origin.can_be_promoted(), c.importance)));
         candidates.truncate(max_per_turn);
         // L'anti-boucle et la provenance filtrent **avant** l'écriture.
         let accepted: Vec<Candidate> = candidates
