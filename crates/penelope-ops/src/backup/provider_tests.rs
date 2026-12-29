@@ -244,3 +244,94 @@ async fn a_failed_nightly_backup_is_said() {
         "{texts:?}"
     );
 }
+
+struct Inventory(Option<Vec<String>>);
+impl penelope_platform::SecretStore for Inventory {
+    fn backend(&self) -> String {
+        "test".into()
+    }
+    fn list(&self) -> penelope_platform::Result<Vec<String>> {
+        self.0
+            .clone()
+            .ok_or_else(|| penelope_platform::PlatformError::Secret("liste privée".into()))
+    }
+    fn get(&self, name: &str) -> penelope_platform::Result<Option<String>> {
+        match name {
+            PASSPHRASE_SECRET => Ok(Some("phrase".into())),
+            "ok" => Ok(Some("valeur".into())),
+            "missing" => Err(penelope_platform::PlatformError::Secret("refus".into())),
+            _ => Ok(None),
+        }
+    }
+    fn set(&self, _: &str, _: &str) -> penelope_platform::Result<()> {
+        unreachable!()
+    }
+    fn delete(&self, _: &str) -> penelope_platform::Result<()> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn inventory_failure_blocks_transfer_and_rotation() {
+    for names in [None, Some(vec![]), Some(vec!["ok".into()])] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Services::for_tests_with(
+            dir.path().to_owned(),
+            Arc::new(penelope_kernel::clock::TestClock::default()),
+            |p| p.secrets = Box::new(Inventory(names)),
+        )
+        .await
+        .unwrap();
+        let target = dir.path().join("nas");
+        use_dir(&s, &target);
+        std::fs::create_dir_all(&target).unwrap();
+        for i in 1..=28 {
+            std::fs::write(
+                target.join(format!("penelope-2025-08-{i:02}T04-00-00-000Z.tar.gz.enc")),
+                b"old",
+            )
+            .unwrap();
+        }
+        let err = run(&s, true, None).await.unwrap_err();
+        assert!(!err.to_string().contains("privée"));
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 28);
+        assert!(provider::archive_names(&s.platform.dirs.data().join("backups")).is_empty());
+        assert!(
+            !s.events
+                .range(0, 1000)
+                .await
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == "backup.done")
+        );
+    }
+}
+
+#[tokio::test]
+async fn inventory_individual_failure_allows_restore() {
+    use penelope_platform::{MemorySecretStore, SecretStore};
+    let dir = tempfile::tempdir().unwrap();
+    let names = vec![PASSPHRASE_SECRET.into(), "ok".into(), "missing".into()];
+    let s = Services::for_tests_with(
+        dir.path().to_owned(),
+        Arc::new(penelope_kernel::clock::TestClock::default()),
+        |p| p.secrets = Box::new(Inventory(Some(names))),
+    )
+    .await
+    .unwrap();
+    let (archive, report) = build(&s, false).await.unwrap();
+    assert_eq!(report["manifest"]["secrets_expected"], json!(["missing"]));
+    assert_eq!(report["manifest"]["secrets_included"], json!(["ok"]));
+    let raw = penelope_platform::archive::open_to_vec(&archive, "phrase").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    penelope_platform::process::extract_tar_gz_bytes(&raw, out.path()).unwrap();
+    let values = secrets::open(
+        &std::fs::read(out.path().join("penelope/secrets.enc")).unwrap(),
+        "phrase",
+    )
+    .unwrap();
+    assert!(!values.contains_key(PASSPHRASE_SECRET));
+    let target = MemorySecretStore::new();
+    assert!(secrets::restore(&target, &values, "phrase").1.is_empty());
+    assert_eq!(target.get("ok").unwrap().as_deref(), Some("valeur"));
+}

@@ -26,9 +26,17 @@ pub struct Dump {
 }
 
 /// Lit chaque secret du magasin, la phrase de passe des sauvegardes exceptée.
-pub fn dump(store: &dyn SecretStore) -> Dump {
+pub fn dump(store: &dyn SecretStore, passphrase: &str) -> anyhow::Result<Dump> {
     let mut out = Dump::default();
-    for name in store.list().unwrap_or_default() {
+    let names = store
+        .list()
+        .map_err(|_| anyhow::anyhow!("inventaire des secrets indisponible"))?;
+    anyhow::ensure!(
+        names.iter().any(|n| n == PASSPHRASE_SECRET)
+            && store.get(PASSPHRASE_SECRET).ok().flatten().as_deref() == Some(passphrase),
+        "inventaire des secrets incompatible avec la phrase de sauvegarde"
+    );
+    for name in names {
         if name == PASSPHRASE_SECRET {
             continue;
         }
@@ -39,7 +47,7 @@ pub fn dump(store: &dyn SecretStore) -> Dump {
             Ok(None) | Err(_) => out.unreadable.push(name),
         }
     }
-    out
+    Ok(out)
 }
 
 /// Chiffre les valeurs sous leur seconde couche.

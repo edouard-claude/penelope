@@ -12,6 +12,29 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.159
+
+Cinq corrections de sécurité, livrées ensemble.
+
+**Publication.** Chaque job vérifie le commit du tag et joint sa référence aux
+sommes signées. Les actions GitHub sont épinglées par commit, et seuls les jobs de
+livraison et de publication gardent un droit d’écriture. Dependabot propose les
+mises à jour. Le contrôle RustSec couvre aussi le compagnon avec `host`, et
+rustix passe à 1.1.7.
+
+**Masquage.** Le masquage des secrets dans la file d’envoi reprend les lots en
+échec sans écraser un message modifié entre-temps. Doctor dit quand une lecture
+des journaux ou de la base est partielle, au lieu de la compter comme réussie.
+
+**Purge et rétention.** Les fichiers à supprimer sont enregistrés avec la purge et
+repris après une interruption, images générées comprises. Les rapports indiquent
+ce qui reste à supprimer. La date de rétention n’avance qu’après une passe
+réussie, et une passe en échec est retentée au bout de cinq minutes.
+
+**Sauvegarde.** Elle s’arrête avant l’envoi et la rotation si la liste des secrets
+est illisible : une archive incomplète ne remplace plus les anciennes. Sur Mac,
+la liste est verrouillée et remplacée d’un seul coup.
+
 ### 1.0.158
 
 Une consigne lue dans un contenu tiers ne passe plus pour un fait du propriétaire
@@ -50,7 +73,6 @@ reste à vérifier (#378).
 Deux [bancs d’évaluation](../crates/penelope-evals/README.md) mesurent les
 injections indirectes et la charge concurrente sur MLX (#544, #553). Les tests
 simulés ne constituent pas une mesure de performance sur un Mac en charge.
-
 ### 1.0.157
 
 Les demandes du téléphone et les événements du Mac sont signés. La reprise isole les

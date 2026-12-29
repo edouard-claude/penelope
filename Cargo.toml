@@ -19,7 +19,7 @@ too_many_lines = "warn"
 
 [workspace.dependencies]
 # Verrou interprocessus des quotas du dépôt de pièces jointes sur le Mac.
-rustix = {version="1.1.4",features=["fs"]}
+rustix = {version="1.1.6",features=["fs"]}
 # --- core async / serde ---
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "process", "net", "signal", "io-std"] }
 futures = "0.3"
