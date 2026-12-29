@@ -111,7 +111,13 @@ Limites connues :
   l'instance et bloquerait les écritures demandées par le propriétaire ;
 - `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
   session qu'ils relisent ;
-- une planification créée par une conversation exposée n'en garde pas les sources.
+- une planification créée par une conversation exposée n'en garde pas les sources ;
+- une bulle de l'agent citée depuis une autre session, ou écrite hors d'un tour, n'apporte
+  pas ses sources à la session qui la cite ; son texte n'est pas pour autant la parole du
+  propriétaire ;
+- un contact, un sondage ou un lieu reçu, le texte d'un bouton proposé par l'agent et la
+  relance d'une confirmation MCP expirée comptent encore comme la parole du propriétaire ;
+- les anciens messages des fils synchronisés, rangés sans cadre, n'exposent pas leur session.
 
 ## Pièces jointes
 
