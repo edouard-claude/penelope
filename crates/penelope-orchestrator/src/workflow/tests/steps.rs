@@ -86,6 +86,9 @@ async fn a_long_mcp_task_is_awaited_until_it_completes() {
             .await
             .unwrap();
     assert!(task_id.is_some(), "tâche suivie dans mcp_tasks");
+    // #542 : le résultat vient du serveur, le run le porte.
+    let sources = penelope_vault::turn_trust::run_sources(&e.d.services, &run.id);
+    assert_eq!(sources.await.unwrap(), vec!["mcp_task".to_string()]);
 }
 
 /// #137 : le cas du constat, rejoué sur le `build-verify` livré. Le plan déclare le

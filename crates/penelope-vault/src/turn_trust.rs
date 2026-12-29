@@ -7,6 +7,7 @@
 use penelope_app::services::Services;
 use penelope_llm::types::{ChatMessage, Role};
 use penelope_memory::{Origin, TurnContamination};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -30,7 +31,7 @@ pub fn reads_raw_file(name: &str) -> bool {
 /// (passages de documents ingérés) posent.
 const FRAMES: [&str; 2] = ["<<<DONNÉES NON FIABLES", "[contenu non fiable — source :"];
 
-fn framed(text: &str) -> bool {
+pub fn framed(text: &str) -> bool {
     FRAMES.iter().any(|f| text.contains(f))
 }
 
@@ -99,20 +100,78 @@ pub fn is_external(name: &str, network: bool, text: &str) -> bool {
         || framed(text)
 }
 
-/// Encadre ce qu'un sous-agent exposé rend à son parent, sous une forme que la garde du
-/// parent reconnaît.
-pub fn frame_result(text: &str, sources: &[String]) -> String {
-    let source = format!("sous-agent, {}", sources.join(", "));
+/// Encadre ce qu'un sous-agent ou un run exposé (`from`) rend à une conversation, sous une
+/// forme que la garde du lecteur reconnaît.
+pub fn frame_result(text: &str, from: &str, sources: &[String]) -> String {
+    let source = format!("{from}, {}", sources.join(", "));
     penelope_memory::provenance::frame_untrusted(text, &source)
 }
 
+/// La même marque dans la valeur structurée d'un résultat, en tête : le ledger ne garde que
+/// cette valeur, et un appel rejoué doit exposer son lecteur comme le premier.
+pub fn label_value(value: Value, from: &str, sources: &[String]) -> Value {
+    if sources.is_empty() {
+        return value;
+    }
+    let mut out = serde_json::Map::new();
+    let mark = format!("{} {from}, {}]", FRAMES[1], sources.join(", "));
+    out.insert("provenance".into(), Value::String(mark));
+    match value {
+        Value::Object(fields) => out.extend(fields),
+        other => {
+            out.insert("contenu".into(), other);
+        }
+    }
+    Value::Object(out)
+}
+
 const RUN_EXTERNAL: &str = "wf.external.";
+
+/// Les marques d'un run, à écrire dans la transaction qui le publie : il n'existe pas sans
+/// elles.
+pub fn run_marks(run: &str, sources: &[String]) -> Vec<(String, String)> {
+    sources
+        .iter()
+        .map(|source| (format!("{RUN_EXTERNAL}{run}.{source}"), "1".to_string()))
+        .collect()
+}
 
 /// Marque un run qui a lu une source externe. Les sorties d'étapes passent aux suivantes
 /// hors de tout transcript : c'est le run qui porte l'exposition, reprise comprise.
 pub async fn mark_run(s: &Services, run: &str, source: &str) -> anyhow::Result<()> {
     s.kv_set(&format!("{RUN_EXTERNAL}{run}.{source}"), "1")
         .await
+}
+
+/// [`run_sources`] pour qui affiche ce run : une provenance illisible vaut une exposition.
+pub async fn shown_run_sources(s: &Services, run: &str) -> Vec<String> {
+    run_sources(s, run).await.unwrap_or_else(|error| {
+        tracing::warn!(%error, run, "garde de provenance : run illisible");
+        vec!["provenance illisible".to_string()]
+    })
+}
+
+/// Sources externes du run dont cet artefact garde une sortie ; vide pour tout autre.
+pub async fn artifact_sources(s: &Services, artifact: &str) -> anyhow::Result<Vec<String>> {
+    let id = artifact.to_string();
+    let runs: Vec<String> = s
+        .store
+        .read(move |c| {
+            let mut st = c.prepare(
+                "SELECT a.run_id FROM artifacts a WHERE a.id = ?1 AND a.run_id IS NOT NULL
+                 UNION SELECT r.id FROM artifacts a JOIN sessions x ON x.id = a.session_id
+                 JOIN workflow_runs r ON r.session_id IN (x.id, x.parent_id)
+                 WHERE a.id = ?1",
+            )?;
+            let rows = st.query_map([&id], |r| r.get(0))?;
+            Ok(rows.collect::<Result<Vec<String>, _>>()?)
+        })
+        .await?;
+    let mut out = BTreeSet::new();
+    for run in runs {
+        out.extend(run_sources(s, &run).await?);
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// Sources externes d'un run, de ceux qui l'ont lancé et de leurs autres enfants : leurs

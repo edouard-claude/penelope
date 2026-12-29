@@ -430,12 +430,18 @@ impl NativeToolExecutor {
             }
             "artifact_read" => {
                 let cursor = u_arg(args, "cursor").unwrap_or(0) as u64;
-                let v = s
-                    .context
-                    .history
-                    .read_artifact(&str_arg(args, "id")?, cursor, 16_000)
-                    .await?;
-                serde_json::to_value(v).unwrap_or_default()
+                let id = str_arg(args, "id")?;
+                let v = s.context.history.read_artifact(&id, cursor, 16_000).await?;
+                // La sortie d'un run relue par son artefact garde les sources du run.
+                let sources = penelope_vault::turn_trust::artifact_sources(s, &id)
+                    .await
+                    .map_err(|e| ToolError::Other(e.to_string()))?;
+                let page = serde_json::to_value(v).unwrap_or_default();
+                return Ok(super::super::meta::exposed_outcome(
+                    page,
+                    "artefact d'un run",
+                    &sources,
+                ));
             }
 
             other => return Err(ToolError::Unknown(other.to_string())),

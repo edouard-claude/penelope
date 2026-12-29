@@ -55,13 +55,14 @@ pub async fn start_run_briefed(
         origin,
         parent,
         depth,
-        Launch::Brief(brief),
+        Launch::Brief(brief, &[]),
     )
     .await
 }
 
 pub(super) enum Launch<'a> {
-    Brief(Option<&'a str>),
+    /// Le résumé de la conversation, et les sources externes de ce qui lance le run.
+    Brief(Option<&'a str>, &'a [String]),
     Item(
         &'a penelope_workflow::foreach::Item,
         Option<&'a penelope_workflow::model::Budget>,
@@ -175,7 +176,11 @@ pub(super) async fn launch(
     // élément d'un `foreach` (une story de `backlog`) lit les consignes de la conversation
     // qui a lancé la liste, pas seulement la première étape du parent.
     let (brief, item) = match source {
-        Launch::Brief(brief) => (brief, None),
+        Launch::Brief(brief, sources) => {
+            // Publiées avec le run : si elles ne s'écrivent pas, il n'existe pas (#542).
+            metadata.extend(penelope_vault::turn_trust::run_marks(&run.id, sources));
+            (brief, None)
+        }
         Launch::Item(it, caps) => {
             if let Some(b) = caps {
                 metadata.push(super::budget::item_caps(&run.id, b));

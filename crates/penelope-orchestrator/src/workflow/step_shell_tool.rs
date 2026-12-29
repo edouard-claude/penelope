@@ -55,9 +55,10 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     .session(&ctx.run.session_id)
     .step(&step.id)
     .attempt(ctx.attempt);
-    // Comme `shell_exec` avec `network: true` : la sortie vient d'ailleurs, et passe aux
-    // étapes suivantes. Posé avant la commande, pour tenir après un arrêt.
-    if step.network {
+    // Avec le réseau, déclaré ou ouvert par `sandbox.shell_network`, la sortie peut venir
+    // d'ailleurs, et passe aux étapes suivantes. Posé avant la commande, pour tenir après un
+    // arrêt.
+    if network {
         penelope_vault::turn_trust::mark_run(s, &ctx.run.id, "shell_exec").await?;
     }
     let value = match s.effects.plan(effect).await? {

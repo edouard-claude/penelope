@@ -213,6 +213,8 @@ async fn mcp_task_wait(
             json!({"error": "mcp_task : serveur ou tâche absent (\"serveur:tâche\")"}),
         ));
     }
+    // Le résultat de la tâche vient du serveur et passe aux étapes suivantes (#542).
+    penelope_vault::turn_trust::mark_run(s, &run.id, "mcp_task").await?;
     let tasks = TaskStore::new(s.store.clone(), s.clock.clone());
     let key = visit_key("mcp_task", run, &step.id);
     let task_id = match s.kv_get(&key).await? {

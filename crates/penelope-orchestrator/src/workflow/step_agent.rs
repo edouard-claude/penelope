@@ -537,7 +537,9 @@ pub async fn run_sub_agent(
     // c'est le run qui la porte, et la sortie de l'étape reste telle quelle.
     let sources = exec.external_sources();
     let shown = |text: String| match run_id {
-        None if !sources.is_empty() => penelope_vault::turn_trust::frame_result(&text, &sources),
+        None if !sources.is_empty() => {
+            penelope_vault::turn_trust::frame_result(&text, "sous-agent", &sources)
+        }
         _ => text,
     };
     match outcome {

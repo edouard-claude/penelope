@@ -69,14 +69,43 @@ sources externes qu'il a lues et les ajoute à celles de la session. Le résulta
 sous-agent exposé est encadré, ce qui expose le parent qui le lit.
 
 Dans un run, l'exposition est notée en base (`wf.external.<run>`) avant la sortie de
-l'étape. Elle vaut pour les étapes suivantes, une étape `shell` déclarant
-`network: true` comprise, pour les sous-workflows et pour le run parent. Les sorties
-d'étapes ne sont pas modifiées. Les consignes que le moteur écrit dans la session du run
-ne sont jamais prises pour la parole du propriétaire.
+l'étape. Elle vaut pour les étapes suivantes, pour les sous-workflows et pour le run
+parent. Une étape `shell` marque le run dès que le réseau lui est ouvert, par `network:
+true` ou par le réglage global `sandbox.shell_network`. Une étape `wait` sur une tâche MCP
+le marque aussi. Les sorties d'étapes ne sont pas modifiées. Les consignes que le moteur
+écrit dans la session du run ne sont jamais prises pour la parole du propriétaire.
 
-Limites connues : une étape `wait` sur une tâche MCP, les paramètres reçus d'un
-déclencheur externe et la sortie d'un run relue depuis une conversation ne marquent pas
-encore leur lecteur.
+L'exposition passe aussi entre un run et les conversations :
+
+- un run lancé par `workflow_start` ou par « vas-y » naît avec les sources de la
+  conversation. Les marques sont écrites dans la transaction qui crée le run : si elles
+  échouent, il n'existe pas ;
+- un run lancé par un webhook, un sondage ou un abonnement MCP, ou un événement interne
+  naît marqué du nom de ce déclencheur ;
+- `workflow_start`, `workflow_status`, `workflow_control`, le refus qui cite l'état d'un
+  run et `artifact_read` sur l'artefact d'un run encadrent leur texte si le run est
+  exposé. La marque est aussi dans la valeur structurée, celle que le ledger rejoue ;
+- une étape `mission` transmet les sources du run à la conversation de la mission, et
+  celles de la mission au run.
+
+Un job d'arrière-plan partage les sources de l'exécuteur qui l'a lancé. Son résultat, lu
+par `job_status`, `job_wait` ou `job_list` depuis n'importe quelle conversation, est
+marqué d'après l'outil et les arguments gardés sur sa ligne, donc après un redémarrage.
+
+Si la marque d'un run ne s'écrit pas, un outil externe par nature ne part pas. Un outil
+dont seul le texte révèle la source a déjà tourné : sa sortie est retenue et l'effet
+devient incertain dans le ledger, à trancher par le propriétaire. La marque est retentée
+à chaque appel.
+
+Limites connues :
+
+- `shell_exec` n'est externe que si l'appel demande `network: true`. L'ouverture globale
+  `sandbox.shell_network` ne compte pas : elle exposerait toutes les conversations de
+  l'instance et bloquerait les écritures demandées par le propriétaire ;
+- `history_grep` et les autres outils `history_*` ne transmettent pas les sources de la
+  session qu'ils relisent ;
+- une étape `wait` sur un événement interne ne marque pas le run ;
+- une planification créée par une conversation exposée n'en garde pas les sources.
 
 ## Consolidation
 
