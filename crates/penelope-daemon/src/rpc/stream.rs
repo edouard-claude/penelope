@@ -12,8 +12,17 @@ impl Rpc {
     /// encore son tour (#100). Un tour Telegram n'est jamais concerné : il n'a pas de
     /// client de flux.
     async fn abandon(&self, session_id: &str, turn_id: &str) {
-        if !self.daemon.bus.cancel_turn(session_id, turn_id) {
-            let _ = self.daemon.services.turns.cancel_if_pending(turn_id).await;
+        let bus = &self.daemon.bus;
+        if !bus.abandon_turn(session_id, turn_id) {
+            match self.daemon.services.turns.cancel_if_pending(turn_id).await {
+                // Aucun runner ne le réclamera : son issue se publie ici.
+                Ok(true) => bus.finish(turn_id, session_id, &Origin::Cli, TurnOutcome::Cancelled),
+                // Réclamé entre-temps : il démarrera annulé.
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(turn = turn_id, error = %e, "tour abandonné resté en file")
+                }
+            }
         }
         tracing::info!(
             session = session_id,
