@@ -61,16 +61,28 @@ impl CallScope<'_> {
         a: &penelope_hitl::ApprovalRequest,
         info: &CallInfo,
         args: &Value,
+        request: &Value,
         verdict: &policy::Verdict,
     ) -> bool {
-        a.state == ApprovalState::Approved
-            && a.kind == ApprovalKind::ToolCall
-            && a.session_id.as_deref() == Some(self.session)
-            && a.run_id.as_deref() == self.run
-            && a.subject == info.effective_name
+        if a.state != ApprovalState::Approved
+            || a.session_id.as_deref() != Some(self.session)
+            || a.run_id.as_deref() != self.run
+            || a.subject != info.effective_name
+            || verdict.decision == PolicyDecision::Deny
+        {
+            return false;
+        }
+        // #83 : la décision « fait » ou « relancer » porte sur la requête
+        // intégrale du ledger, enveloppe tool_call comprise. Elle ne s’étend
+        // ni à une réécriture, ni à une nouvelle double confirmation.
+        if a.kind == ApprovalKind::EffectUnknown {
+            return verdict.decision == PolicyDecision::Ask
+                && a.payload.get("request") == Some(request)
+                && !matches!(verdict.layer, VerdictLayer::Hook { .. });
+        }
+        a.kind == ApprovalKind::ToolCall
             && a.risk == info.risk
             && a.payload["args_digest"] == args_digest(args)
-            && verdict.decision != PolicyDecision::Deny
             && (verdict.decision != PolicyDecision::AskTwice || a.payload["double"] == true)
             && (verdict.layer != VerdictLayer::SensitiveConfig || a.payload["every_time"] == true)
     }

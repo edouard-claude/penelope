@@ -118,7 +118,8 @@ impl PolicyStage {
         // La déclaration du serveur MCP peut imposer sa politique à un outil :
         // un refus l'emporte toujours, le reste cède à une règle du propriétaire.
         if let Some(forced) = info.policy
-            && (forced == PolicyDecision::Deny || rule_id.is_none())
+            && (forced == PolicyDecision::Deny
+                || (rule_id.is_none() && verdict.decision != PolicyDecision::Deny))
         {
             verdict.decision = forced;
             verdict.layer = VerdictLayer::ServerDeclaration;
@@ -149,7 +150,10 @@ impl PolicyStage {
         match mode {
             // L’autonomie n’est pas une autorisation (#546).
             ApprovalMode::Ask
-                if verdict.decision == PolicyDecision::Auto
+                if (verdict.decision == PolicyDecision::Auto
+                    || (info.effective_name == "shell_exec"
+                        && verdict.decision == PolicyDecision::Ask
+                        && verdict.layer == VerdictLayer::Default))
                     && (info.effective_name == "shell_exec" || info.risk != RiskClass::Read) =>
             {
                 verdict.decision = PolicyDecision::Ask;

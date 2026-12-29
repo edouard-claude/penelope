@@ -38,15 +38,14 @@ impl penelope_agent::SessionModes for KvModes {
     }
 
     async fn of_turn(&self, session_id: &str, run_id: Option<&str>) -> ApprovalMode {
-        match run_id {
-            Some(run) if penelope_app::autonomy::is_autonomous(&self.0, run).await => {
-                ApprovalMode::Unattended
-            }
-            // Une mission tourne sans personne pour répondre aux cartes (#364).
-            _ if penelope_app::mission::is_running(&self.0, session_id).await => {
-                ApprovalMode::Unattended
-            }
-            _ => of_session(&self.0, session_id).await,
+        let unattended = match run_id {
+            Some(run) => penelope_app::autonomy::checked(&self.0, run).await,
+            None => penelope_app::mission::checked_running(&self.0, session_id).await,
+        };
+        match unattended {
+            Some(true) => ApprovalMode::Unattended,
+            Some(false) => of_session(&self.0, session_id).await,
+            None => ApprovalMode::Ask,
         }
     }
 }

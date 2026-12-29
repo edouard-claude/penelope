@@ -142,6 +142,16 @@ async fn the_eight_policy_reasons_are_byte_identical() {
     assert_eq!(v.layer, VerdictLayer::SessionMode);
     assert_eq!(v.decision, PolicyDecision::Ask);
 
+    let v = verdict(
+        &s,
+        &asking,
+        &info("shell_exec", RiskClass::Write, None),
+        json!({"command": "make test"}),
+    )
+    .await;
+    assert_eq!(v.layer, VerdictLayer::SessionMode);
+    assert_eq!(v.decision, PolicyDecision::Ask);
+
     // 6. Mode « tout sauf le destructif ».
     let trusting = session(&s).await;
     modes.set(&trusting, Some(ApprovalMode::Auto));
@@ -299,4 +309,29 @@ async fn autonomy_is_not_an_authorization() {
     )
     .await;
     assert_eq!(v.decision, PolicyDecision::Ask);
+}
+
+#[tokio::test]
+async fn server_auto_cannot_overrule_a_denied_risk_class() {
+    let (_d, s, _p) = setup().await;
+    s.config
+        .mutate("test", |c| {
+            c.mcp.policy.external = "deny".into();
+            Ok(vec!["mcp.policy.external".into()])
+        })
+        .unwrap();
+    let sid = session(&s).await;
+    let v = verdict(
+        &s,
+        &sid,
+        &info(
+            "mcp__srv__send",
+            RiskClass::External,
+            Some(PolicyDecision::Auto),
+        ),
+        json!({}),
+    )
+    .await;
+    assert_eq!(v.layer, VerdictLayer::Default);
+    assert_eq!(v.decision, PolicyDecision::Deny);
 }

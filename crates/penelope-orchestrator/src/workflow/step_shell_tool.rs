@@ -28,7 +28,9 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
     };
     let network = cfg.sandbox.shell_network || step.network;
     let args = json!({"command": command, "cwd": cwd.to_string_lossy(), "network": network});
-    if let Some(reason) = shell_refusal(ctx, args, step.quote || !raw.contains("{{")).await? {
+    // Une ouverture globale du réseau ne fait pas partie du plan approuvé.
+    let covered = (!network || step.network) && (step.quote || !raw.contains("{{"));
+    if let Some(reason) = shell_refusal(ctx, args, covered).await? {
         return Ok(done(StepResult::Blocked, json!({"error":reason})));
     }
     let timeout = step
@@ -149,7 +151,7 @@ pub(super) async fn shell_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome>
 async fn shell_refusal(
     ctx: &StepCtx<'_>,
     args: Value,
-    quoted: bool,
+    covered: bool,
 ) -> anyhow::Result<Option<String>> {
     use penelope_agent::{CallScope, Gated, ToolExecutor, VerdictLayer};
     let exec = ctx.executor().await;
@@ -172,7 +174,7 @@ async fn shell_refusal(
             } => Some("Commande modifiée par un hook hors du plan validé.".into()),
             Gated::Go { verdict, .. }
                 if verdict.decision == PolicyDecision::Auto
-                    || (quoted
+                    || (covered
                         && verdict.layer == VerdictLayer::Default
                         && verdict.decision == PolicyDecision::Ask) =>
             {
@@ -257,7 +259,7 @@ pub(super) async fn tool_step(ctx: &StepCtx<'_>) -> anyhow::Result<StepOutcome> 
     if verdict.decision != PolicyDecision::Auto
         && !prior
             .as_ref()
-            .is_some_and(|a| scope.covers(a, &info, &effective, &verdict))
+            .is_some_and(|a| scope.covers(a, &info, &effective, &args, &verdict))
     {
         let approval = s
             .approvals

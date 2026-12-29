@@ -242,9 +242,15 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
 /// La session porte une mission en cours : ses tours respectent les règles et son budget
 /// remplace celui de la session.
 pub async fn is_running(s: &Services, session_id: &str) -> bool {
-    load(s, session_id)
-        .await
-        .is_some_and(|m| m.state == State::Running)
+    checked_running(s, session_id).await.unwrap_or(false)
+}
+
+/// La politique doit distinguer une mission absente d’un état illisible.
+pub async fn checked_running(s: &Services, session_id: &str) -> Option<bool> {
+    match s.kv_get(&key(session_id)).await.ok()? {
+        None => Some(false),
+        Some(raw) => Some(serde_json::from_str::<Mission>(&raw).ok()?.state == State::Running),
+    }
 }
 
 /// Enregistre une mission et rend la consigne du premier tour, à mettre en file.

@@ -486,3 +486,24 @@ async fn a_call_carrying_a_local_file_always_asks() {
         card.payload
     );
 }
+
+#[tokio::test]
+async fn auto_read_never_lifts_an_owner_ask_on_the_whole_tool() {
+    let j = FakeJudge::says(JudgeVerdict::Safe, &[Power::Read], &["tmp"], &[]);
+    let b = bench(j.clone(), JudgeMode::AutoRead).await;
+    b.s.policies
+        .create_rule(
+            penelope_hitl::RuleScope::Tool,
+            Some("shell_exec"),
+            None,
+            None,
+            PolicyDecision::Ask,
+            PolicyWindow::Always,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(b.shell(LISTING).await.is_some());
+    assert_eq!(j.calls(), 0);
+    assert_eq!(b.ran(), 0);
+}

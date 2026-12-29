@@ -410,7 +410,7 @@ impl AgentLoop {
             .approvals
             .find_for_call(scope.session, &context.call_id.0)
             .await?
-            && scope.covers(&a, &info, &effective_args, &verdict)
+            && scope.covers(&a, &info, &effective_args, &call.arguments, &verdict)
         {
             return Ok(Decided::Step(Step::Execute {
                 call,

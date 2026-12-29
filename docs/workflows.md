@@ -278,7 +278,7 @@ par identifiant.
 |---|---|---|
 | `agent` | `prompt` (obligatoire), `nudgePrompt`, `model`, `tools`, `agentId`, `context`, `maxCalls`, `maxTurns` | Un tour d'agent dans la session du run, ou dans une session neuve (`context: fresh`) |
 | `sub_agent` | `prompt` (obligatoire), `outputSchema`, `subAgentType`, `maxCalls`, `maxTurns` | Un sous-agent isolé qui rend une sortie structurée |
-| `shell` | `command` (obligatoire), `cwd`, `successExitCodes`, `network` | Une commande, sous bac à sable ; réseau coupé sauf `network: true` (montré dans l'aperçu) ou `sandbox.shell_network` |
+| `shell` | `command` (obligatoire), `cwd`, `successExitCodes`, `network` | Une commande, sous bac à sable ; réseau coupé sauf `network: true` (montré dans l'aperçu) ou `sandbox.shell_network` (sans `network: true`, la préautorisation du plan ne s’applique plus dans ce cas) |
 | `tool` | `tool` (obligatoire), `args` | Un outil natif ou MCP, arguments validés contre son schéma |
 | `user` | `template` (obligatoire), `choices` (non vide), `input` | Une question au propriétaire sur Telegram |
 | `parallel` | `children` (non vide), `maxConcurrency` | Plusieurs enfants en parallèle |

@@ -66,7 +66,10 @@ pub(super) fn command_sha(command: &str) -> String {
 /// Les quatre conditions de #203.
 fn eligible(info: &CallInfo, verdict: &Verdict, args: &Value) -> bool {
     info.effective_name == "shell_exec"
-        && !matches!(verdict.layer, VerdictLayer::Hook { .. })
+        && !matches!(
+            verdict.layer,
+            VerdictLayer::Hook { .. } | VerdictLayer::Rule { .. }
+        )
         && verdict.decision == PolicyDecision::Ask
         && info.risk != RiskClass::Destructive
         && crate::always_creates_no_rule(&info.effective_name, Some(args))

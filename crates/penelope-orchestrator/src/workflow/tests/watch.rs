@@ -72,6 +72,13 @@ async fn autonomy_comes_from_the_workflow_or_the_owner_and_reaches_sub_runs() {
     let child = child_of(s, &run).await;
     assert!(autonomy::is_autonomous(s, &run.id).await);
     assert!(autonomy::is_autonomous(s, &child.id).await);
+    // Une mise à jour de la définition sur disque ne requalifie ni le run
+    // ni sa descendance. Seul un choix explicite modifie le mode à chaud.
+    let mut changed: Value = serde_json::from_str(run.definition.as_ref().unwrap()).unwrap();
+    changed["settings"]["autonomous"] = json!(false);
+    install(&e.d, changed).await;
+    assert!(!s.workflows.get("serie").unwrap().settings.autonomous);
+    assert!(autonomy::is_autonomous(s, &child.id).await);
     autonomy::set(s, &run.id, false).await.unwrap();
     assert!(!autonomy::is_autonomous(s, &child.id).await);
 
@@ -323,4 +330,26 @@ async fn a_sub_agent_cannot_inherit_unapproved_writes() {
     )
     .await;
     assert_eq!(s.approvals.pending(10).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_unreadable_parent_mode_cannot_fall_back_to_auto() {
+    let e = env().await;
+    let s = &e.d.services;
+    let run = waiting_list(&e, true).await;
+    let child = child_of(s, &run).await;
+    s.config
+        .mutate("test", |c| {
+            c.tools.approval_mode = "auto".into();
+            Ok(vec!["tools.approval_mode".into()])
+        })
+        .unwrap();
+    s.kv_set(&autonomy::key(&run.id), "?").await.unwrap();
+    assert_eq!(
+        e.d.agent
+            .modes
+            .of_turn(&child.session_id, Some(&child.id))
+            .await,
+        penelope_agent::ApprovalMode::Ask
+    );
 }

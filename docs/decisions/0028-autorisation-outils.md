@@ -29,7 +29,9 @@ et la demande de réseau. Le run conserve son instantané. Le moteur vérifie le
 répertoire rendu dans les workspaces autorisés, puis évalue la commande rendue
 avec son accès réseau effectif. La préautorisation du plan couvre une demande
 simple par défaut pour une commande fixe ou à substitutions citées. Un gabarit
-brut dynamique ne reçoit pas cette dérogation. Un refus, un changement de
+brut dynamique ne reçoit pas cette dérogation. Si le réseau est ouvert par
+`sandbox.shell_network` sans déclaration dans l’étape, l’aperçu ne vaut pas
+accord pour cet accès. La commande doit alors être autorisée indépendamment. Un refus, un changement de
 commande par un hook ou une demande explicite non couverte bloque l’étape
 avant le ledger. Les restrictions du profil de bac à sable restent applicables.
 
