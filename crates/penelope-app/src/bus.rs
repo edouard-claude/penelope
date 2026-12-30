@@ -108,6 +108,11 @@ pub trait ChannelDelivery: Send + Sync {
         Err("ce canal ne reçoit pas de planification".into())
     }
 
+    /// Décode la destination explicite du canal avant le contrôle de destination_for.
+    fn parse_destination(&self, _params: &Value) -> Result<Origin, String> {
+        Err("destination explicite indisponible sur ce canal".into())
+    }
+
     /// Le canal répond-il ? Sonde légère, appelée au réveil de la machine avant que les
     /// créneaux en retard ne partent (#228). Par défaut : rien à vérifier.
     async fn probe(&self) -> Result<(), String> {

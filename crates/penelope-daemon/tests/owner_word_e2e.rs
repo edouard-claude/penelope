@@ -44,7 +44,6 @@ async fn an_owner_fact_noted_without_citation_is_kept() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: vec![],
-            in_workflow: false,
             turn_model: None,
         },
     );
@@ -126,7 +125,6 @@ async fn external_notes_are_isolated_across_turns_reopen_and_dream() {
         run_id: None,
         origin: Origin::Cli,
         workspaces: vec![],
-        in_workflow: false,
         turn_model: None,
     };
     {

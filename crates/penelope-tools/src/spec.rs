@@ -16,8 +16,6 @@ pub struct ToolSpec {
     pub idempotent: bool,
     /// Atteint le réseau : contamine la provenance du tour (§6.5).
     pub network: bool,
-    /// Disponible uniquement dans un run de workflow.
-    pub workflow_only: bool,
 }
 
 /// Champ d'intention des appels qui peuvent demander l'approbation du propriétaire : une
@@ -31,7 +29,6 @@ fn spec(
     mut schema: Value,
     idempotent: bool,
     network: bool,
-    workflow_only: bool,
 ) -> ToolSpec {
     if risk != RiskClass::Read
         && let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut())
@@ -47,7 +44,6 @@ fn spec(
         schema,
         idempotent,
         network,
-        workflow_only,
     }
 }
 
@@ -73,7 +69,6 @@ pub fn all() -> Vec<ToolSpec> {
         conversation::jobs(),
         conversation::history(),
         agent::skills_mcp(),
-        agent::workflows(),
         agent::agent(),
         agent::images(),
         agent::self_knowledge(),
@@ -127,13 +122,6 @@ pub const ON_DEMAND: &[&str] = &[
     "skill_patch",
     "skill_propose",
     "skill_search",
-    "workflow_author",
-    "workflow_control",
-    "workflow_describe",
-    "workflow_list",
-    "workflow_plan",
-    "workflow_status",
-    "workflow_start",
 ];
 
 /// Vrai pour un outil natif à la demande.
@@ -141,12 +129,12 @@ pub fn is_on_demand(name: &str) -> bool {
     ON_DEMAND.contains(&name)
 }
 
-/// Noyau exposé à chaque appel de conversation : ni outils de workflow, ni outils à la
+/// Noyau exposé à chaque appel de conversation : sans les outils à la
 /// demande.
 pub fn core_exposed() -> Vec<ToolSpec> {
     all()
         .into_iter()
-        .filter(|s| !s.workflow_only && !is_on_demand(s.name))
+        .filter(|s| !is_on_demand(s.name))
         .collect()
 }
 
@@ -194,15 +182,6 @@ pub fn search_on_demand(query: &str, limit: usize) -> Vec<ToolSpec> {
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(b.1.name)));
     scored.into_iter().take(limit).map(|(_, s)| s).collect()
-}
-
-/// Les outils exposés **en permanence** au modèle : liste fixe, triée, identique d'un tour
-/// à l'autre (§5.2).
-pub fn always_exposed(in_workflow: bool) -> Vec<ToolSpec> {
-    all()
-        .into_iter()
-        .filter(|s| in_workflow || !s.workflow_only)
-        .collect()
 }
 
 pub fn get(name: &str) -> Option<ToolSpec> {

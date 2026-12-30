@@ -147,6 +147,10 @@ impl Daemon {
     ) -> anyhow::Result<TurnOutcome> {
         let s = self.services.clone();
         let session = s.sessions.require(&turn.session_id).await?;
+        anyhow::ensure!(
+            session.kind != SessionKind::WorkflowRun,
+            "historique V1, lecture seule"
+        );
         let text = input.text;
         let images = input.images();
         let origin = &input.origin;
@@ -402,7 +406,6 @@ impl Core {
                 run_id: None,
                 origin: origin.clone(),
                 workspaces: default_workspaces(s),
-                in_workflow: false,
                 turn_model: Some(penelope_executor::selfknow::TurnModel {
                     alias: alias.to_string(),
                     model_id: model_id.to_string(),
@@ -427,7 +430,9 @@ async fn chat_session(
         Origin::Telegram {
             chat_id, topic_id, ..
         } => {
-            if let Some(sess) = s.sessions.find_by_topic(*chat_id, *topic_id).await? {
+            if let Some(sess) = s.sessions.find_by_topic(*chat_id, *topic_id).await?
+                && sess.kind != SessionKind::WorkflowRun
+            {
                 return Ok(sess.id.to_string());
             }
             let sess = s.sessions.create(SessionKind::Chat, None).await?;
@@ -440,6 +445,7 @@ async fn chat_session(
             if let Some(id) = s.kv_get("cli.session").await?
                 && let Some(sess) = s.sessions.get(&id).await?
                 && sess.state == "active"
+                && sess.kind == SessionKind::Chat
             {
                 return Ok(id);
             }

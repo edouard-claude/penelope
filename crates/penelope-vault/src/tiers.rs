@@ -1,5 +1,5 @@
 //! Tuiles du prompt d'une session (§5.2, §6.3) : T0 à T2 stables (âme, consignes, outils,
-//! skills, workflows, machine, instantanés mémoire), T4 volatile (date, état du run, notes
+//! skills, machine, instantanés mémoire), T4 volatile (date, état du run, notes
 //! de travail, rappel déclenché par le message). Venues de `conversation.rs` du daemon
 //! (épopée #208, T22) : elles ne lisent que le vault, la mémoire et `Services`.
 
@@ -9,7 +9,7 @@ use penelope_app::services::Services;
 use penelope_context::tiers::{Tiers, TiersBuilder, volatile_header};
 
 /// Assemble les tuiles du prompt d'une session, instantanés mémoire recalculés. Hors
-/// conversation (étape de workflow) : le rappel a le budget d'un tour sans interlocuteur.
+/// conversation : le rappel a le budget d'un tour sans interlocuteur.
 pub async fn build_tiers(
     s: &Services,
     user_text: &str,
@@ -83,23 +83,6 @@ pub async fn build_turn_prompt(
     }
     for sk in s.skills.all() {
         b = b.skill(sk.name.clone(), sk.description.clone());
-    }
-    // Workflows : le modèle sait qu'ils existent et ce qu'ils attendent (issue #34).
-    for e in s.workflows.all() {
-        let m = &e.workflow.metadata;
-        let required: Vec<&str> = m
-            .parameters
-            .iter()
-            .filter(|p| p.required)
-            .map(|p| p.id.as_str())
-            .collect();
-        let role = m.description.lines().next().unwrap_or_default().trim();
-        let line = if required.is_empty() {
-            role.to_string()
-        } else {
-            format!("{role} (paramètres requis : {})", required.join(", "))
-        };
-        b = b.workflow(m.id.clone(), line);
     }
 
     // Ce que la machine sait faire, en une ligne stable (issue #156) : lue du dernier

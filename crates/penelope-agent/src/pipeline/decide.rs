@@ -200,7 +200,15 @@ impl CallGuard for Allowlist {
         cx: &mut GuardContext<'_>,
     ) -> anyhow::Result<Option<GuardStop>> {
         Ok(
-            (!penelope_tools::is_allowed(&d.call.name, &cx.spec.allowed_tools)).then(|| {
+            (!penelope_tools::is_allowed(&d.call.name, &cx.spec.allowed_tools)
+                || (!cx.spec.allowed_tools.is_empty()
+                    && d.call.name == "tool_call"
+                    && !d.info.effective_name.starts_with("mcp__")
+                    && !penelope_tools::is_allowed(
+                        &d.info.effective_name,
+                        &cx.spec.allowed_tools,
+                    )))
+            .then(|| {
                 GuardStop::Refuse(Refusal::Allowlist {
                     tool: d.call.name.clone(),
                 })
@@ -289,10 +297,7 @@ impl CallGuard for Precheck {
         let Err(e) = cx.execute.precheck(&d.call.name, &d.call.arguments).await else {
             return Ok(None);
         };
-        // Refusé par l'exécuteur avant toute carte (le gate « vas-y » de
-        // `workflow_start`, #302) : le texte dit l'état réel, et le propriétaire n'a
-        // pas de carte à valider pour rien. Au deuxième refus du même outil dans le
-        // tour, le tour s'arrête et le propriétaire reçoit cet état.
+        // Deux refus identiques arrêtent le tour avant toute demande inutile.
         if let penelope_tools::ToolError::Denied(reason) = &e {
             let result = e.for_model();
             if cx.detector.observe_refused(&d.info.effective_name) >= 2 {

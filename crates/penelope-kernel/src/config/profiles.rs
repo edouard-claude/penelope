@@ -30,7 +30,7 @@ pub const CODEX_DENY: &str = "deny";
 pub const CODEX_ALLOW: &str = "allow";
 /// Le risque de la garde levée, dit une fois dans la doc et dans `/model` (#333).
 pub const CODEX_RISK: &str = "OpenAI tolère l'usage interactif d'un abonnement ChatGPT ; un \
-usage automatisé (rêve, veilles, workflows planifiés) expose le compte à une suspension.";
+usage automatisé (rêve, veilles) expose le compte à une suspension.";
 /// Transcription livrée, quand rien d'autre n'est dit.
 pub const DEFAULT_STT_MODEL: &str = "openai_compat:whisper-default";
 /// Modèle livré des capacités d'image (génération et lecture).
@@ -200,7 +200,6 @@ pub const ROLES: &[RoleSpec] = &[
     role("chat_default", Family::Conversation, "conversation"),
     role("classifier", Family::Conversation, "classifieur"),
     role("title", Family::Conversation, "titre de session"),
-    role("workflow", Family::Background, "étapes de workflow"),
     role("code", Family::Background, "étapes de code"),
     role("dream", Family::Background, "rêve (consolidation)"),
     role("memory_review", Family::Background, "mémoire et épisodes"),

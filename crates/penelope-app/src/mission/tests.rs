@@ -593,11 +593,7 @@ async fn a_held_mission_ends_its_turn_then_waits_and_resumes_where_it_was() {
         !is_running(&s, "s1").await,
         "plus d'autonomie une fois rangée"
     );
-    assert!(
-        parked
-            .summary(0.0, s.clock.now_ms())
-            .contains("en attente de son run")
-    );
+    assert!(parked.summary(0.0, s.clock.now_ms()).contains("en pause"));
     // Rangée, elle n'est pas finie : la session ne prend pas une autre mission.
     let again = Request {
         goal: "autre chose".into(),
@@ -1321,10 +1317,25 @@ async fn stable_identity_and_stale_stop_after_concurrent_admission() {
     let first = a.or(b).unwrap().0;
     let id = first.public_id().unwrap();
     assert_eq!(id, load(&s, "s1").await.unwrap().public_id().unwrap());
+    assert!(first.summary(0.0, s.clock.now_ms()).contains(&id));
+    let queue = || {
+        s.turns.enqueue(
+            "s1",
+            penelope_kernel::turn::TurnKind::Message,
+            serde_json::json!({"text":"travail"}),
+            None,
+            0,
+        )
+    };
+    queue().await.unwrap();
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
     assert!(stop_expected(&s, "s1", Some(&id)).await.unwrap().1);
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 0);
     assert!(!stop_expected(&s, "s1", Some(&id)).await.unwrap().1);
     let next = started(&s, None).await;
     assert_ne!(next.public_id(), Some(id.clone()));
+    queue().await.unwrap();
     assert!(stop_expected(&s, "s1", Some(&id)).await.is_err());
+    assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
     assert!(is_running(&s, "s1").await);
 }

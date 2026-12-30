@@ -143,9 +143,6 @@ pub enum Command {
     /// Serveurs MCP déclarés dans `mcp.d`.
     #[command(subcommand)]
     Mcp(McpCmd),
-    /// Workflows.
-    #[command(subcommand)]
-    Wf(WfCmd),
     /// Déclencheurs planifiés.
     #[command(subcommand)]
     Schedule(ScheduleCmd),
@@ -243,7 +240,7 @@ pub enum Command {
     /// L'historique de la conversation contre le journal d'événements.
     #[command(subcommand)]
     History(HistoryCmd),
-    /// Sauvegarde complète chiffrée (base, vault, configuration, skills, workflows,
+    /// Sauvegarde complète chiffrée (base, vault, configuration, skills,
     /// `mcp.d`, workspace, `mcp-data`, secrets), envoyée au fournisseur de `backup.provider`.
     /// `setup` choisit le fournisseur et la phrase de passe ; `kit` réaffiche le kit de
     /// secours.
@@ -749,70 +746,6 @@ pub enum McpCmd {
         name: String,
         #[arg(long, default_value_t = 50)]
         lines: u64,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum WfCmd {
-    List {
-        /// Relire les définitions personnelles avant de les lister.
-        #[arg(long)]
-        refresh: bool,
-    },
-    Show {
-        id: String,
-    },
-    /// Valide un fichier de workflow **sans daemon**.
-    Validate {
-        file: PathBuf,
-    },
-    Runs,
-    /// Démarre un run : `penelope wf run ticket-to-deploy --param ticket_url=https://…`.
-    Run {
-        id: String,
-        #[arg(long = "param")]
-        params: Vec<String>,
-    },
-    Trace {
-        run: String,
-    },
-    /// Worktrees des runs (#397) : `list`, ou `prune` pour retirer ceux des runs finis
-    /// (`--force` : aussi ceux qui ont des modifications non commitées).
-    Worktrees {
-        #[arg(default_value = "list", value_parser = ["list", "prune"])]
-        op: String,
-        #[arg(long)]
-        force: bool,
-    },
-    /// `pause`, `resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`,
-    /// `answer --choice <choix> [--input <texte>]` pour une étape qui pose une question, ou
-    /// `budget --usd <montant> --tokens <nombre> --cached-tokens <nombre> --minutes <durée>
-    /// --iterations <nombre>` pour relever les plafonds du run ; `autonomous` (aucun droit
-    /// de plus ; ne lève que les cartes déjà couvertes par une règle) ou `supervised` ; `move --chat <id> --topic
-    /// <id>` pour la destination de ses messages (#346).
-    Control {
-        run: String,
-        op: String,
-        #[arg(long)]
-        choice: Option<String>,
-        #[arg(long)]
-        input: Option<String>,
-        #[arg(long)]
-        usd: Option<f64>,
-        #[arg(long)]
-        tokens: Option<u64>,
-        #[arg(long)]
-        cached_tokens: Option<u64>,
-        #[arg(long)]
-        minutes: Option<u64>,
-        #[arg(long)]
-        iterations: Option<u64>,
-        /// `move` : chat de destination du run (#346).
-        #[arg(long)]
-        chat: Option<i64>,
-        /// `move` : sujet de destination du run (#346).
-        #[arg(long)]
-        topic: Option<i64>,
     },
 }
 

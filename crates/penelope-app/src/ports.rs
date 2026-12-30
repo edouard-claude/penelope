@@ -291,37 +291,6 @@ pub trait Messenger: Send + Sync {
     async fn approval_withdrawn(&self, _approval_id: &str, _why: &str) -> Result<(), String> {
         Ok(())
     }
-    /// Présente le plan et son gate dans le canal d'origine.
-    async fn send_plan_card(
-        &self,
-        origin: &Origin,
-        session: &str,
-        draft: &penelope_workflow::plan::PlanDraft,
-    ) -> Result<(), String> {
-        let _ = session;
-        self.send_text(
-            origin,
-            &format!("Plan v{} : {}", draft.plan.version(), draft.plan.goal()),
-        )
-        .await
-    }
-    /// Question d'une étape `user` : un bouton par choix. Sans boutons, le texte dit
-    /// comment répondre en ligne de commande.
-    #[allow(clippy::too_many_arguments)]
-    async fn send_question(
-        &self,
-        origin: &Origin,
-        markdown: &str,
-        run_id: &str,
-        visit: &str,
-        choices: &[String],
-        wants_input: bool,
-        form: Option<&Value>,
-    ) -> Result<(), String> {
-        let _ = (visit, wants_input);
-        self.send_text(origin, &question_text(markdown, run_id, choices, form))
-            .await
-    }
     /// Carte mise à jour sur place (progression d'un run) ; à défaut, un nouveau message.
     async fn upsert_card(&self, origin: &Origin, key: &str, markdown: &str) -> Result<(), String> {
         let _ = key;
@@ -361,26 +330,6 @@ pub trait Messenger: Send + Sync {
         let _ = (session_id, origin, path, duration_s, caption);
         Err("ce canal n'envoie pas de message vocal".into())
     }
-}
-
-/// Question d'une étape `user` en texte seul, pour les canaux sans boutons.
-pub fn question_text(
-    markdown: &str,
-    run_id: &str,
-    choices: &[String],
-    form: Option<&Value>,
-) -> String {
-    let mut text = markdown.to_string();
-    if !choices.is_empty() {
-        text.push_str(&format!(
-            "\n\nRépondre : `penelope wf control {run_id} answer --choice <{}>`",
-            choices.join("|")
-        ));
-    }
-    if form.is_some() {
-        text.push_str(" `--input '<objet JSON conforme au formulaire>'`");
-    }
-    text
 }
 
 /// Accès aux serveurs MCP vivants.
@@ -442,20 +391,9 @@ pub struct SubAgentRequest {
     pub max_calls: Option<u32>,
 }
 
-/// Capacités qui dépendent du moteur de workflows et des sous-agents.
+/// Sous-agents, images et calendriers.
 #[async_trait::async_trait]
 pub trait Orchestrator: Send + Sync {
-    /// `brief` : résumé de la conversation qui décide du lancement (issue #35).
-    /// `sources` : sources externes de ce qui le lance, portées par le run dès sa création
-    /// (#542) ; vide s'il n'y en a pas.
-    async fn start_workflow(
-        &self,
-        id: &str,
-        params: Value,
-        brief: Option<&str>,
-        origin: &Origin,
-        sources: &[String],
-    ) -> Result<Value, String>;
     /// `cancel` : le jeton du tour parent. Le sous-agent en reçoit un enfant, pour que
     /// `/stop` l'arrête aussi (issue #57).
     /// `origin` : l'origine du tour parent — le sous-agent en hérite le périmètre du
@@ -478,17 +416,6 @@ pub trait Orchestrator: Send + Sync {
     ) -> Result<Value, String> {
         let _ = (session_id, path, task, question);
         Err("modèle de vision indisponible ici".into())
-    }
-    /// Contrôle d'un run (`pause`, `resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`).
-    async fn control_run(&self, run_id: &str, op: &str) -> Result<Value, String> {
-        let _ = (run_id, op);
-        Err("moteur de workflows indisponible".into())
-    }
-    /// État lisible d'un run (#346) : le run, sa consommation, sa place dans sa liste et
-    /// ce qui le retient ; `None` : le run brut suffit (moteur absent).
-    async fn run_status(&self, run_id: &str) -> Option<Result<Value, String>> {
-        let _ = run_id;
-        None
     }
     /// Vecteur d'une requête de recherche, en temps borné ; `None` : recherche lexicale.
     async fn embed_query(&self, text: &str) -> Option<Vec<f32>> {

@@ -29,6 +29,7 @@ mod judge;
 mod lost_topic;
 mod media;
 mod media_limits;
+mod missions;
 mod ops;
 mod prompt_forms;
 mod quotes;
@@ -36,14 +37,12 @@ mod screens_admin;
 mod screens_memory;
 mod screens_models;
 mod screens_more;
-mod screens_runs;
 mod secrets;
 mod sessions;
 mod subjects;
 mod trace;
 mod unsupported;
 mod withdrawn;
-mod workflows;
 
 const OWNER: i64 = 42;
 

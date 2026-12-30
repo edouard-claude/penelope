@@ -6,7 +6,7 @@ use super::*;
 /// pour les nouveaux (ou modifiés). Le premier passage amorce sans déclencher, sauf
 /// `backfill`. `vars` : valeurs du passage (retard, heures calmes), reprises par chaque
 /// tir ; `batch` : la fournée des heures calmes (#296). Ce que la plage a accumulé
-/// (#318) part avec ce passage, en un seul tir pour un prompt ou un workflow.
+/// (#318) part avec ce passage, en un seul tir pour un prompt.
 pub(super) async fn poll(
     d: &Context,
     ports: &Ports,
@@ -185,7 +185,7 @@ pub(super) async fn event(
     let wanted = sched.spec["event"].as_str().unwrap_or_default();
     let matching: Vec<&penelope_kernel::event::Event> =
         events.iter().filter(|e| e.kind == wanted).collect();
-    // Rattrapage des heures calmes (#318) : un prompt ou un workflow tire une fois, avec
+    // Rattrapage des heures calmes (#318) : un prompt tire une fois, avec
     // les événements de la nuit en éléments, chacun avec son heure.
     if quiet::merges(sched, base) && !matching.is_empty() {
         let items: Vec<PolledItem> = matching

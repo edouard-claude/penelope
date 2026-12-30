@@ -166,8 +166,7 @@ impl PolicyStage {
         // Autorisation déclarée d'avance, puis mode de la session (#111).
         if rule_id.is_none()
             && verdict.decision != PolicyDecision::Deny
-            && let Some(why) = local_draft_allow(&info.effective_name)
-                .or_else(|| declared_allow(&cfg, &info.effective_name, effective_args))
+            && let Some(why) = declared_allow(&cfg, &info.effective_name, effective_args)
         {
             verdict.decision = PolicyDecision::Auto;
             verdict.layer = VerdictLayer::DeclaredAllow;
@@ -284,12 +283,6 @@ impl ApprovalMode {
             ApprovalMode::Unattended => "run autonome, autorisations existantes seulement",
         }
     }
-}
-
-/// Un brouillon de plan ne lance rien et reste révisable : sa persistance locale
-/// est autorisée d'avance. Le gate « vas-y » garde l'approbation du propriétaire.
-pub fn local_draft_allow(tool: &str) -> Option<String> {
-    (tool == "workflow_plan").then(|| "brouillon local sans exécution".into())
 }
 
 /// Autorisation déclarée d'avance dans la configuration (issue #111) : une commande

@@ -39,7 +39,6 @@ async fn main() -> anyhow::Result<()> {
             run_id: None,
             origin: Origin::Cli,
             workspaces: vec![workspace.clone()],
-            in_workflow: false,
             turn_model: None,
         },
     );

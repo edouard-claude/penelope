@@ -54,7 +54,6 @@ penelope-tools.workspace = true
 # Approbations et politiques.
 penelope-hitl.workspace = true
 # Registre des workflows, runs, planifications ; plan présenté par `Messenger`.
-penelope-workflow.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

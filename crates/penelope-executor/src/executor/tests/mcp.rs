@@ -270,8 +270,27 @@ async fn mem_remember_refuses_an_unknown_level_and_a_contradicted_profile() {
 #[tokio::test]
 async fn workflow_only_tools_are_refused_in_chat() {
     let (_d, x) = executor().await;
-    let e = x.execute("step_done", &json!({})).await.unwrap_err();
-    assert!(matches!(e, ToolError::Denied(_)), "{e}");
+    for name in [
+        "step_done",
+        "return_value",
+        "workflow_start",
+        "workflow_control",
+        "workflow_author",
+        "workflow_plan",
+    ] {
+        let e = x.execute(name, &json!({})).await.unwrap_err();
+        assert!(
+            matches!(&e, ToolError::NoSuchTool{name:n,..} if n==name),
+            "{e}"
+        );
+        assert!(x.precheck(name, &json!({})).await.is_err());
+        assert!(
+            x.precheck("tool_call", &json!({"name":name,"args":{}}))
+                .await
+                .is_err()
+        );
+    }
+    assert!(x.services.approvals.pending(10).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -438,33 +457,6 @@ async fn an_mcp_image_lands_in_the_session_media_dir_and_can_be_shown() {
     // `image_inspect` peut la relire : le dossier est dans ses racines.
     let roots = x.mcp_media_roots();
     assert!(roots.iter().any(|r| shown[0].starts_with(r)));
-}
-
-/// #304 : dans une étape de workflow, l'image va dans le répertoire du run.
-#[tokio::test]
-async fn an_mcp_image_in_a_workflow_lands_in_the_run_dir() {
-    let (d, x) = executor().await;
-    let workdir = penelope_platform::sandbox::normalise(&d.path().join("runs").join("r1"));
-    std::fs::create_dir_all(&workdir).unwrap();
-    let mut env = x.env.clone();
-    env.in_workflow = true;
-    env.run_id = Some("r1".into());
-    env.workspaces.insert(0, workdir.clone());
-    let mut x = NativeToolExecutor::new(x.services.clone(), env);
-    with_redmine(&mut x).await;
-    x.mcp = Some(Arc::new(ScreenshotGateway));
-    let out = x
-        .execute("mcp__redmine__get_issue", &json!({"issue_id": 7653}))
-        .await
-        .unwrap();
-    let shown = x.shown_images(&out.value);
-    assert_eq!(shown.len(), 1, "{}", out.value);
-    assert!(
-        shown[0].starts_with(canonical_workspace(&workdir).join("mcp-media")),
-        "{}",
-        shown[0].display()
-    );
-    assert!(shown[0].exists());
 }
 
 /// #310 : `{"$file_base64": "<chemin>"}` arrive au serveur MCP en base64, lu au moment de

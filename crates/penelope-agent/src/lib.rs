@@ -73,7 +73,7 @@ pub use penelope_tools::args::{
 use pipeline::Pending;
 pub use pipeline::effect_kind;
 pub use pipeline::server_of;
-pub use pipeline::{ApprovalMode, declared_allow, local_draft_allow};
+pub use pipeline::{ApprovalMode, declared_allow};
 pub use pipeline::{BY_RULE, asked_by_hook};
 pub use pipeline::{CallContext, CallId, CallScope, Gated, Verdict, VerdictLayer, args_digest};
 pub use ports::{

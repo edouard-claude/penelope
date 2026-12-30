@@ -349,13 +349,6 @@ impl BudgetLedger {
                         params![sid, u.cost_usd],
                     )?;
                 }
-                if let Some(rid) = &u.run_id {
-                    tx.execute(
-                        "UPDATE workflow_runs SET spent_usd = spent_usd + ?2,
-                         spent_tokens = spent_tokens + ?3 WHERE id = ?1",
-                        params![rid, u.cost_usd, (u.prompt + u.completion) as i64],
-                    )?;
-                }
                 Ok(())
             })
             .await?;
@@ -700,7 +693,7 @@ pub fn miss_label(cause: &str) -> String {
 pub fn tile_label(name: &str) -> &'static str {
     match name {
         "T0" => "T0 identité et règles du harnais",
-        "T1" => "T1 index des capacités (skills, workflows, serveurs MCP, machine)",
+        "T1" => "T1 index des capacités (skills, serveurs MCP, machine)",
         "T2" => "T2 contexte du workspace et instantanés mémoire",
         _ => "tuile inconnue",
     }

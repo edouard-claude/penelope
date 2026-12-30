@@ -16,7 +16,7 @@ use decide::{
 pub use hooks::{BY_RULE, CallScope, Gated, args_digest, asked_by_hook};
 use judge::JudgeStep;
 use policy::PolicyStage;
-pub use policy::{ApprovalMode, declared_allow, local_draft_allow};
+pub use policy::{ApprovalMode, declared_allow};
 pub use policy::{Verdict, VerdictLayer};
 use sample::{Issue, Seen};
 
@@ -45,9 +45,6 @@ const PARALLEL_SAFE: &[&str] = &[
     "history_expand_query",
     "artifact_read",
     "skill_search",
-    "workflow_list",
-    "workflow_describe",
-    "workflow_status",
     "self_status",
     "self_docs",
     "env_explore",

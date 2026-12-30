@@ -3,7 +3,7 @@
 //! ```text
 //! penelope daemon
 //!    │
-//!    ├── reprise au démarrage (tours, effets, requêtes LLM, runs)
+//!    ├── reprise au démarrage (tours, effets, requêtes LLM)
 //!    ├── pool de runners ............ tours de conversation
 //!    ├── passerelle (Telegram) ...... reçue de la composition, démarrée après MCP
 //!    ├── catalogue de modèles ....... au démarrage puis toutes les 6 h
@@ -14,79 +14,8 @@
 use crate::runtime::Daemon;
 use penelope_app::bus::Origin;
 use penelope_app::gateway::Gateway;
-use penelope_workflow::RunState;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-
-/// Seuil d'alerte, pas de suppression : un build peut remplir un run en pause (#177).
-const WORKSPACE_WARNING_BYTES: u64 = 1_073_741_824;
-
-/// Taille des fichiers réguliers du workspace ; les liens ne sont jamais suivis.
-fn workspace_size_bytes(root: &Path) -> std::io::Result<u64> {
-    let meta = std::fs::symlink_metadata(root)?;
-    if !meta.is_dir() || meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "workspace non répertoire ou lien symbolique",
-        ));
-    }
-    let mut bytes = 0_u64;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let meta = std::fs::symlink_metadata(entry.path())?;
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else if meta.is_file() {
-                bytes = bytes.saturating_add(meta.len());
-            }
-        }
-    }
-    Ok(bytes)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct LargeWorkspace {
-    run_id: String,
-    state: RunState,
-    path: PathBuf,
-    bytes: u64,
-}
-
-fn large_workspaces(
-    root: &Path,
-    owners: Vec<(String, RunState, String)>,
-    threshold: u64,
-) -> Vec<LargeWorkspace> {
-    owners
-        .into_iter()
-        .filter_map(|(run_id, state, workdir)| {
-            let path = PathBuf::from(workdir);
-            if path.parent() != Some(root) || path.file_name().is_none_or(|n| n != run_id.as_str()) {
-                tracing::warn!(run = %run_id, path = %path.display(), "workspace hors state/runs : taille ignorée");
-                return None;
-            }
-            match workspace_size_bytes(&path) {
-                Ok(bytes) if bytes >= threshold => Some(LargeWorkspace {
-                    run_id,
-                    state,
-                    path,
-                    bytes,
-                }),
-                Ok(_) => None,
-                Err(e) => {
-                    tracing::warn!(run = %run_id, error = %e, "taille du workspace indisponible");
-                    None
-                }
-            }
-        })
-        .collect()
-}
 
 impl Daemon {
     /// Fait tourner le daemon jusqu'à l'arrêt.
@@ -174,7 +103,7 @@ impl Daemon {
 
         // Workflows, sous-agents et images : offerts aux outils et à l'ordonnanceur.
         self.slots
-            .set_orchestrator(Arc::new(crate::workflow::orchestrator_of(&self.core)));
+            .set_orchestrator(Arc::new(crate::runtime::orchestrator_of(&self.core)));
         // Chaque boucle est surveillée : une panique est journalisée, comptée et suivie
         // d'une relance, au lieu d'arrêter la boucle jusqu'au prochain démarrage (#84).
         let supervised = |name: &str, f: fn(Arc<Daemon>) -> _| {
@@ -188,12 +117,8 @@ impl Daemon {
             supervised("machine", |d| Box::pin(machine_loop(d)) as BoxLoop),
             supervised("scheduler", |d| {
                 let ports = d.slots.scheduler();
-                let cx = crate::workflow::context_of(&d.core);
+                let cx = crate::runtime::context_of(&d.core);
                 Box::pin(penelope_orchestrator::scheduler::scheduler_loop(cx, ports)) as BoxLoop
-            }),
-            supervised("workflows", |d| {
-                let cx = crate::workflow::context_of(&d.core);
-                Box::pin(penelope_orchestrator::workflow::driver_loop(cx)) as BoxLoop
             }),
             // Résultats des jobs d'outils rendus à leur session (issue #204).
             supervised("tool_jobs", |d| {
@@ -224,7 +149,7 @@ impl Daemon {
         if !cfg.webhooks.listen.trim().is_empty() {
             tasks.push(supervised("webhooks", |d| {
                 let ports = d.slots.scheduler();
-                let cx = crate::workflow::context_of(&d.core);
+                let cx = crate::runtime::context_of(&d.core);
                 Box::pin(penelope_orchestrator::scheduler::webhook_server(cx, ports)) as BoxLoop
             }));
         }
@@ -456,8 +381,11 @@ pub(crate) async fn skills_tick(d: &Daemon) -> anyhow::Result<bool> {
 /// Conversation d'où vient une demande : celle de son run (#346), le chat de sa session,
 /// sinon le propriétaire.
 async fn approval_origin(d: &Daemon, a: &penelope_hitl::ApprovalRequest) -> Origin {
-    if let Some(run) = &a.run_id {
-        return penelope_orchestrator::workflow::origin_of(&d.services, run).await;
+    if let (Some(run), Some(sid)) = (&a.run_id, &a.session_id)
+        && let Some(m) = penelope_app::mission::load(&d.services, sid).await
+        && m.public_id().as_ref() == Some(run)
+    {
+        return m.origin();
     }
     if let Some(sid) = &a.session_id
         && let Ok(Some(sess)) = d.services.sessions.get(sid).await
@@ -578,63 +506,6 @@ pub async fn maintenance_pass(d: &Daemon) -> anyhow::Result<()> {
         penelope_app::mcp_watch::tick(s, &sup.statuses().await, m.as_deref()).await;
     }
 
-    // Workspaces éphémères des runs terminés depuis longtemps (§12.7). Un workspace
-    // persistant n'est jamais effacé, ni celui qu'un sous-run partage avec son parent :
-    // seul le propriétaire du répertoire (`runs/<son id>`) le supprime.
-    let retention = s.config.config().workflows.workspace_retention_days.max(1);
-    let ephemeral_root = s.platform.dirs.state().join("runs");
-    for (run_id, workdir) in s.runs.expired_workspaces(retention).await? {
-        let path = std::path::PathBuf::from(&workdir);
-        if path.starts_with(&ephemeral_root)
-            && path.file_name().is_some_and(|n| n == run_id.as_str())
-            && path.exists()
-            && let Err(e) = std::fs::remove_dir_all(&path)
-        {
-            tracing::warn!(run = %run_id, error = %e, "workspace de run non nettoyé");
-            continue;
-        }
-        s.runs.forget_workdir(&run_id).await?;
-    }
-
-    // Une passe quotidienne suffit : compter les fichiers d'un build Rust peut
-    // demander plusieurs secondes. Aucun run vivant n'est supprimé (issue #177).
-    let now = s.clock.now_ms();
-    let last = s
-        .kv_get("workflow.workspace_size.checked")
-        .await?
-        .and_then(|v| v.parse::<i64>().ok());
-    if last.is_none_or(|last| now.saturating_sub(last) >= 24 * 3_600_000) {
-        let owners = s.runs.active_workspaces().await?;
-        let root = ephemeral_root.clone();
-        let large = tokio::task::spawn_blocking(move || {
-            large_workspaces(&root, owners, WORKSPACE_WARNING_BYTES)
-        })
-        .await?;
-        for item in large {
-            tracing::warn!(
-                run = %item.run_id,
-                state = item.state.as_str(),
-                path = %item.path.display(),
-                bytes = item.bytes,
-                threshold_bytes = WORKSPACE_WARNING_BYTES,
-                "workspace de run volumineux"
-            );
-            s.events
-                .append(penelope_kernel::event::EventDraft::new(
-                    "workflow.workspace_large",
-                    serde_json::json!({
-                        "run_id": item.run_id,
-                        "state": item.state.as_str(),
-                        "path": item.path,
-                        "bytes": item.bytes,
-                        "threshold_bytes": WORKSPACE_WARNING_BYTES,
-                    }),
-                ))
-                .await?;
-        }
-        s.kv_set("workflow.workspace_size.checked", &now.to_string())
-            .await?;
-    }
     Ok(())
 }
 

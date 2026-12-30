@@ -157,7 +157,6 @@ async fn poisoned_or_changed_tools_are_flagged_and_lose_their_rules() {
             run_id: None,
             origin: penelope_app::bus::Origin::Cli,
             workspaces: Vec::new(),
-            in_workflow: false,
             turn_model: None,
         },
     );
@@ -393,7 +392,6 @@ async fn doctor_keeps_the_order_of_alpha_7() {
         "sandbox.deny_read",
         "sandbox.shell_network",
         "effects",
-        "workflows",
         "skills",
         "telegram_forms",
         "shell_lines",

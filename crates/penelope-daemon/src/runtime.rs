@@ -6,6 +6,7 @@
 use penelope_kernel::clock::{SharedClock, SystemClock};
 use penelope_kernel::config::Config;
 use penelope_kernel::event::EventDraft;
+use penelope_orchestrator::{Context, Coordinator};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,8 +32,6 @@ pub struct Core {
     pub slots: Slots,
     /// Compactions de fond en cours et demandées (§5.4).
     pub compaction: Arc<penelope_conversation::compaction::State>,
-    /// Runs de workflow pilotés par ce processus (§12.7).
-    pub workflows: Arc<penelope_orchestrator::workflow::State>,
     /// Calcul des embeddings : dernier échec, rattrapage en cours (issue #11).
     pub embeddings: Arc<penelope_vault::embeddings::State>,
     /// Boucles de fond surveillées : vivantes, paniques, relances (issue #84).
@@ -185,9 +184,8 @@ impl Slots {
     pub fn mcp_supervisor(&self) -> Option<Arc<dyn McpAdmin>> {
         self.mcp_supervisor.read().ok().and_then(|g| g.clone())
     }
-    /// Branchements du moteur de workflows.
-    pub fn workflow(&self) -> penelope_orchestrator::workflow::Ports {
-        penelope_orchestrator::workflow::Ports {
+    pub fn agents(&self) -> penelope_orchestrator::agents::Ports {
+        penelope_orchestrator::agents::Ports {
             messenger: self.messenger.clone(),
             mcp: self.mcp.clone(),
             orchestrator: self.orchestrator.clone(),
@@ -234,9 +232,6 @@ impl Daemon {
             compaction: Arc::new(penelope_conversation::compaction::State::with_messenger(
                 slots.messenger.clone(),
             )),
-            workflows: Arc::new(penelope_orchestrator::workflow::State::with_ports(
-                slots.workflow(),
-            )),
             embeddings: Arc::default(),
             tasks: Arc::new(penelope_app::tasks::Tasks::default()),
             providers: Arc::new(Providers::new(services.clone())),
@@ -248,7 +243,7 @@ impl Daemon {
         }
     }
 
-    /// Reprise au démarrage (§17) : leases, effets, requêtes LLM, tâches MCP, runs.
+    /// Reprise au démarrage (§17) : leases, effets, requêtes LLM, tâches MCP.
     pub async fn recover(&self) -> anyhow::Result<RecoveryReport> {
         let s = &self.services;
 
@@ -265,7 +260,6 @@ impl Daemon {
         }
         let unknown_effects = s.effects.recover_on_boot().await?;
         let unknown_llm = s.llm_state.recover_on_boot().await?;
-        let runs = s.runs.recover_on_boot().await?;
         let orphans = {
             use penelope_platform::ProcessHost;
             s.platform
@@ -280,7 +274,6 @@ impl Daemon {
             turns_requeued: turns as u64,
             effects_unknown: unknown_effects.len() as u64,
             llm_unknown: unknown_llm.len() as u64,
-            runs_resumed: runs.len() as u64,
             mcp_orphans_killed: orphans.len() as u64,
             tool_jobs_lost: lost_jobs.len() as u64,
         };
@@ -372,11 +365,6 @@ impl Core {
             uptime_s: self.handle.uptime_s(s.clock.now_ms()),
             config_generation: s.config.generation(),
             sessions_active: s.sessions.count_active().await?,
-            runs_active: s
-                .runs
-                .list(Some(penelope_workflow::RunState::Running), 1000)
-                .await?
-                .len() as u64,
             approvals_pending: s.approvals.count_pending().await? as u64,
             mcp_ready: mcp.iter().filter(|m| m.available()).count() as u64,
             mcp_total: mcp.len() as u64,
@@ -409,7 +397,6 @@ pub struct RecoveryReport {
     pub turns_requeued: u64,
     pub effects_unknown: u64,
     pub llm_unknown: u64,
-    pub runs_resumed: u64,
     pub mcp_orphans_killed: u64,
     /// Jobs d'outils que le redémarrage a interrompus (issue #204).
     #[serde(default)]
@@ -447,6 +434,26 @@ pub fn rss_mb() -> f64 {
         }
     }
     0.0
+}
+
+pub fn context_of(d: &Arc<Core>) -> Context {
+    Context {
+        services: d.services.clone(),
+        providers: d.providers.clone(),
+        handle: d.handle.clone(),
+        bus: d.bus.clone(),
+        ports: d.slots.agents(),
+        embeddings: d.embeddings.clone(),
+        agent: crate::agent::judged(&d.services, d.providers.clone()),
+        admin: Some(d.clone()),
+    }
+}
+
+/// L'orchestrateur offert aux outils et à l'ordonnanceur, sur le contexte du daemon.
+pub fn orchestrator_of(d: &Arc<Core>) -> Coordinator {
+    Coordinator {
+        context: context_of(d),
+    }
 }
 
 #[cfg(test)]
@@ -530,32 +537,26 @@ mod tests {
 
     /// L'autonomie ne tranche pas un résultat inconnu.
     #[tokio::test]
-    async fn an_autonomous_run_waits_for_an_uncertain_call() {
+    async fn a_mission_waits_for_an_uncertain_call() {
         let (_d, s) = services().await;
-        let wf = penelope_workflow::Workflow::from_json(
-            &serde_json::json!({
-                "metadata": {"id": "serie", "name": "Série", "parameters": []},
-                "entryStep": "faire",
-                "steps": [{"id": "faire", "type": "shell", "command": "true",
-                           "transitions": [{"goto": "$done"}]}]
-            })
-            .to_string(),
+        let (m, _) = penelope_app::mission::start(
+            &s,
+            "s_run",
+            penelope_app::mission::Request {
+                goal: "série".into(),
+                ..Default::default()
+            },
+            &penelope_app::bus::Origin::Cli,
         )
+        .await
         .unwrap();
-        let run = s
-            .runs
-            .create(&wf, "s_run", serde_json::json!({}), None, None, 0)
-            .await
-            .unwrap();
-        penelope_app::autonomy::set(&s, &run.id, true)
-            .await
-            .unwrap();
+        let id = m.public_id().unwrap();
         let spec = penelope_kernel::effects::EffectSpec::new(
             penelope_kernel::effects::EffectKind::Mcp,
             "sub_agent_spawn",
             serde_json::json!({"prompt":"x"}),
         )
-        .run(run.id.as_str());
+        .run(id.as_str());
         let id = match s.effects.plan(spec).await.unwrap() {
             penelope_kernel::effects::Planned::Fresh(id) => id,
             other => panic!("{other:?}"),

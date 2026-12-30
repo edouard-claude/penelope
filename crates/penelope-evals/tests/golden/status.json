@@ -7,7 +7,6 @@
       "uptime_s": "integer",
       "config_generation": "integer",
       "sessions_active": "integer",
-      "runs_active": "integer",
       "approvals_pending": "integer",
       "mcp_ready": "integer",
       "mcp_total": "integer",

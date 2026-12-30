@@ -643,14 +643,22 @@ impl TurnQueue {
         );
         Ok(self
             .store
-            .write(move |tx| {
-                Ok(tx.execute(
-                    "UPDATE turn_queue SET state = 'cancelled', finished_at = ?2, last_error = ?3
-                     WHERE session_id = ?1 AND state = 'pending'",
-                    params![sid, now, reason],
-                )?)
-            })
+            .write(move |tx| Self::cancel_pending_in(tx, &sid, &now, &reason))
             .await?)
+    }
+
+    /// Une mission arrête ses tours dans la transaction qui clôt sa génération.
+    pub fn cancel_pending_in(
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        sid: &str,
+        now: &str,
+        reason: &str,
+    ) -> penelope_store::Result<usize> {
+        Ok(tx.execute(
+            "UPDATE turn_queue SET state = 'cancelled', finished_at = ?2, last_error = ?3
+             WHERE session_id = ?1 AND state = 'pending'",
+            params![sid, now, reason],
+        )?)
     }
 
     /// Annule un tour s'il attend encore d'être réclamé ; un tour déjà parti reste à

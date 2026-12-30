@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use penelope_app::ports::{McpGateway, Messenger, Orchestrator, question_text};
+pub use penelope_app::ports::{McpGateway, Messenger, Orchestrator};
 
 /// Contexte d'un appel.
 #[derive(Clone)]
@@ -22,7 +22,6 @@ pub struct ToolEnv {
     pub run_id: Option<String>,
     pub origin: Origin,
     pub workspaces: Vec<PathBuf>,
-    pub in_workflow: bool,
     /// Modèle qui répond au tour, pour `self_status`.
     pub turn_model: Option<crate::selfknow::TurnModel>,
 }
@@ -257,12 +256,7 @@ impl NativeToolExecutor {
             .any(|root| self.configured_workspaces_at_start.contains(root))
     }
 
-    /// Où poser les médias d'un outil MCP (#304) : le répertoire du run pour une étape
-    /// de workflow, sinon celui de la session sous `{data}`.
     fn mcp_media_dir(&self) -> PathBuf {
-        if self.env.in_workflow {
-            return self.workspace().join(crate::mcp_media::RUN_DIR);
-        }
         let data = self.services.platform.dirs.data();
         crate::mcp_media::session_dir(&data, &self.env.session_id)
     }
@@ -338,13 +332,7 @@ impl NativeToolExecutor {
             return self.mcp_call(name, args).await;
         }
 
-        let spec =
-            penelope_tools::tool_spec(name).ok_or_else(|| ToolError::Unknown(name.into()))?;
-        if spec.workflow_only && !self.env.in_workflow {
-            return Err(ToolError::Denied(format!(
-                "`{name}` n'est disponible que dans un run de workflow"
-            )));
-        }
+        penelope_tools::tool_spec(name).ok_or_else(|| ToolError::Unknown(name.into()))?;
         penelope_tools::validate_args(name, args)?;
 
         self.native(name, args, cancel).await
@@ -362,8 +350,8 @@ mod precheck;
 mod tools;
 
 use args::{
-    FS_LIST_INLINE_CHARS, b_arg, new_workflow_plan, render_listing, str_arg, summarise_listing,
-    u_arg, with_session_labels,
+    FS_LIST_INLINE_CHARS, b_arg, render_listing, str_arg, summarise_listing, u_arg,
+    with_session_labels,
 };
 use defs::native_info;
 pub use defs::shell_override;

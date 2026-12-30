@@ -29,8 +29,8 @@ mod memory;
 mod model_profiles;
 mod ops;
 mod perform;
+mod schedules;
 mod sessions;
-mod workflows;
 
 /// Éléments par page avant pagination.
 pub(super) const PER_PAGE: usize = 10;
@@ -124,18 +124,6 @@ fn page_of(args: &Value) -> usize {
 
 fn back_of(screen: &str, args: &Value) -> Value {
     json!({"screen": screen, "args": args})
-}
-
-fn run_icon(state: &str) -> &'static str {
-    match state {
-        "running" => "🏃",
-        "paused" => "⏸",
-        "blocked" => "⛔",
-        "done" => "✅",
-        "failed" => "❌",
-        "cancelled" => "⏹",
-        _ => "⚪",
-    }
 }
 
 /// Schéma JSON des arguments d'un prompt MCP.
@@ -447,10 +435,6 @@ impl TelegramGateway {
         match name {
             "help" => self.screen_help(chat_id, topic_id, name, args).await,
             "confirm" => self.screen_confirm(chat_id, topic_id, name, args).await,
-            "wf" => self.screen_wf(chat_id, topic_id, name, args).await,
-            "wf.detail" => self.screen_wf_detail(chat_id, topic_id, name, args).await,
-            "runs" => self.screen_runs(chat_id, topic_id, name, args).await,
-            "run.detail" => self.screen_run_detail(chat_id, topic_id, name, args).await,
             "schedules" => self.screen_schedules(chat_id, topic_id, name, args).await,
             "mcp" => self.screen_mcp(chat_id, topic_id, name, args).await,
             "mcp.server" => self.screen_mcp_server(chat_id, topic_id, name, args).await,
@@ -529,12 +513,15 @@ impl TelegramGateway {
         {
             return Box::pin(self.command(chat_id, topic_id, message_id, payload, "")).await;
         }
-        let (screen, args) = match payload {
-            "runs_stuck" => ("runs", json!({"filter": "stuck"})),
-            other => (other, json!({})),
-        };
-        self.show_screen(chat_id, topic_id, Some(message_id), screen, &args, None)
-            .await
+        self.show_screen(
+            chat_id,
+            topic_id,
+            Some(message_id),
+            payload,
+            &json!({}),
+            None,
+        )
+        .await
     }
 
     /// Rend un prompt MCP et l'envoie au modèle de la session, comme un message du

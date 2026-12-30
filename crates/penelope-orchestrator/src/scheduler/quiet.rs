@@ -15,7 +15,7 @@
 //!   fournée + file persistée ─► un message par conversation, en-tête, puis les éléments
 //! ```
 //!
-//! Fusion par planification (#318) : un prompt ou un workflow coûte un tour ou un run, il
+//! Fusion par planification (#318) : un prompt coûte un tour, il
 //! ne part qu'**une** fois à la fin de la plage, quel que soit le nombre d'éléments.
 //!
 //! ```text
@@ -89,10 +89,7 @@ fn polled_key(id: &str) -> String {
 /// Ce qui coûte un tour ou un run : fusionné en un seul tir à la fin de la plage. Une
 /// notification part déjà dans le message groupé.
 fn costly(sched: &Schedule) -> bool {
-    matches!(
-        sched.target_kind(),
-        Some(TargetKind::Prompt | TargetKind::Workflow)
-    )
+    matches!(sched.target_kind(), Some(TargetKind::Prompt))
 }
 
 /// Les tirs d'un passage : un seul pour une planification coûteuse qui rattrape la plage

@@ -251,7 +251,7 @@ async fn run_and_deliver(
     let scheduled = matches!(input.source, Source::Trigger(_));
     if let Source::Trigger(schedule) = input.source {
         let ports = daemon.slots.scheduler();
-        let cx = crate::workflow::context_of(&daemon.core);
+        let cx = crate::runtime::context_of(&daemon.core);
         penelope_orchestrator::scheduler::trigger_outcome_of(&cx, &ports, schedule, &outcome, turn)
             .await;
     }

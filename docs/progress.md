@@ -59,7 +59,7 @@ est rejoué sans être redemandé.
 `backlog` (#546). Y passer lève seulement les demandes qu’une règle du
 propriétaire autorise déjà, revérifiées à la reprise. Les accès prévus d’un
 workflow s’affichent avant son lancement. Consulter la
-[migration](workflows.md) avant de lancer une série. Voir la
+migration (V1) avant de lancer une série. Voir la
 [décision 0028](decisions/0028-autorisation-outils.md).
 
 Les workflows retirés disparaissent au rechargement. Une étape `verify` peut

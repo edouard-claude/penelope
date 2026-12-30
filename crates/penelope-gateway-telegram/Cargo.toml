@@ -38,7 +38,6 @@ penelope-llm.workspace = true
 # Pratiques et niveaux de la mémoire (écrans et commandes du vault).
 penelope-memory.workspace = true
 # Runs, planifications et formulaires des workflows.
-penelope-workflow.workspace = true
 # Caviardage des journaux montrés au propriétaire, texte non fiable encadré.
 penelope-observe.workspace = true
 # Nom de fichier d'une pratique du vault (`slugify`).

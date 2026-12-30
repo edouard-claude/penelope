@@ -60,7 +60,7 @@ async fn a_scheduled_digest_is_delivered_once() {
             DIGEST.split_once('\n').unwrap().1
         ));
         penelope_orchestrator::scheduler::run_now(
-            &penelope_daemon::workflow::context_of(&g.daemon),
+            &penelope_daemon::runtime::context_of(&g.daemon),
             &g.daemon.slots.scheduler(),
             &sched.id,
         )
@@ -621,13 +621,13 @@ async fn every_catalog_command_without_arguments_opens_a_screen() {
         499,
         OWNER,
         OWNER,
-        "/start runs_stuck",
+        "/start schedules",
     ))
     .await
     .unwrap();
     g.flush_outbox().await.unwrap();
     let opened = texts(&t.calls_to(tg::SEND_MESSAGE).await.split_off(before)).join("\n");
-    assert!(opened.contains("Runs en pause ou bloqués"), "{opened}");
+    assert!(opened.contains("Aucun déclencheur planifié"), "{opened}");
 }
 
 #[tokio::test]
@@ -714,7 +714,7 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
     p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Veille du jour : deux annonces à lire.");
     penelope_orchestrator::scheduler::run_now(
-        &penelope_daemon::workflow::context_of(&d),
+        &penelope_daemon::runtime::context_of(&d),
         &d.slots.scheduler(),
         &id,
     )
@@ -737,7 +737,7 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
         "fournisseur indisponible".into(),
     ));
     penelope_orchestrator::scheduler::run_now(
-        &penelope_daemon::workflow::context_of(&d),
+        &penelope_daemon::runtime::context_of(&d),
         &d.slots.scheduler(),
         &id,
     )
@@ -778,7 +778,7 @@ async fn the_channel_lists_the_telegram_commands() {
     let (_dir, g, _t, _p) = gateway().await;
     let commands = g.daemon.services.channel.commands();
     assert!(
-        commands.iter().any(|c| c["command"] == "/run"),
+        commands.iter().any(|c| c["command"] == "/mission"),
         "{commands:?}"
     );
     assert_eq!(commands.len(), penelope_telegram::commands::all().len());

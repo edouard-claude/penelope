@@ -109,10 +109,6 @@ fn commands_route_to_rpc_methods() {
         (vec!["export", "run", "r_1"], m::EXPORT),
         (vec!["store", "rebuild"], m::STORE_REBUILD),
         (vec!["skill", "rollback", "revue"], m::SKILL_ROLLBACK),
-        (
-            vec!["wf", "run", "build-verify", "--param", "objectif=x"],
-            m::WF_RUN,
-        ),
         (vec!["schedule", "run", "sch_1"], m::SCHEDULE_RUN_NOW),
         (
             vec![
@@ -151,7 +147,6 @@ fn commands_route_to_rpc_methods() {
         (vec!["model", "unset", "classifier"], m::MODEL_UNSET),
         (vec!["model", "profile", "use", "defaut"], m::MODEL_PROFILE),
         (vec!["model", "auth", "codex"], m::MODEL_AUTH),
-        (vec!["wf", "list"], m::WF_LIST),
         (vec!["schedule", "list"], m::SCHEDULE_LIST),
         (vec!["mem", "search", "x"], m::MEM_SEARCH),
         (vec!["mem", "audit"], m::MEM_AUDIT),
@@ -215,11 +210,6 @@ fn every_routed_method_exists_in_the_contract() {
         vec!["secret", "rm", "x"],
         vec!["model", "list"],
         vec!["model", "set", "main", "a/b"],
-        vec!["wf", "list"],
-        vec!["wf", "show", "demo"],
-        vec!["wf", "runs"],
-        vec!["wf", "trace", "r_1"],
-        vec!["wf", "control", "r_1", "pause"],
         vec!["schedule", "list"],
         vec!["schedule", "pause", "s_1"],
         vec!["mem", "search", "x"],
@@ -358,23 +348,6 @@ async fn config_unset_removes_keys_without_a_daemon() {
     );
     // Sans clé, la commande ne se lit pas.
     assert!(Cli::try_parse_from(["penelope", "config", "unset"]).is_err());
-}
-
-#[test]
-fn workflow_validate_works_without_a_daemon() {
-    let dir = tempfile::tempdir().unwrap();
-    let good = dir.path().join("build-verify.workflow.json");
-    std::fs::write(&good, penelope_workflow::bundled::build_verify().to_json()).unwrap();
-    let cli = parse(&["--json", "wf", "validate", "x"]);
-    validate_workflow(&cli, good).unwrap();
-
-    let bad = dir.path().join("casse.workflow.json");
-    std::fs::write(&bad, "{ pas du json").unwrap();
-    let e = validate_workflow(&cli, bad).unwrap_err();
-    assert_eq!(
-        e.exit_code(),
-        penelope_kernel::api::exit_code::VALIDATION_FAILED
-    );
 }
 
 /// `secret set` ne passe pas par la table de routage : une installation neuve se
@@ -861,42 +834,6 @@ fn backup_setup_and_kit_parse() {
     );
 }
 
-/// #344 : chaque `--param` est pris entier, espaces comprises (le chemin du dépôt sous
-/// « Application Support ») ; un nombre reste un nombre ; un `--param` sans `=` est une
-/// erreur d'usage, jamais ignoré.
-#[test]
-fn wf_run_params_keep_their_spaces() {
-    let c = parse(&[
-        "wf",
-        "run",
-        "backlog",
-        "--param",
-        "depot=/Users/e/Library/Application Support/Penelope/workspace/app",
-        "--param",
-        "source=liste ClickUp 1201260000001868",
-        "--param",
-        "n=3",
-        "--param",
-        "egal=a=b",
-    ]);
-    let (method, p) = route(&c.command).unwrap();
-    assert_eq!(method, "wf.run");
-    assert_eq!(
-        p["params"],
-        json!({
-            "depot": "/Users/e/Library/Application Support/Penelope/workspace/app",
-            "source": "liste ClickUp 1201260000001868",
-            "n": 3,
-            "egal": "a=b",
-        })
-    );
-    for bad in ["sans-egal", "=valeur"] {
-        let c = parse(&["wf", "run", "backlog", "--param", bad]);
-        let e = route(&c.command).unwrap_err().to_string();
-        assert!(e.contains("clé=valeur"), "{bad} : {e}");
-    }
-}
-
 /// #350 : `penelope secret import <projet>` lit un bloc, sans argument de valeur.
 #[test]
 fn importing_a_block_takes_only_a_project() {
@@ -956,4 +893,20 @@ fn the_command_index_matches_the_cli() {
         missing.is_empty() && unknown.is_empty(),
         "docs/README.md, « Commandes en ligne » : absentes {missing:?}, inconnues {unknown:?}"
     );
+}
+
+#[test]
+fn old_commands_never_reach_the_daemon() {
+    for name in [
+        "list",
+        "validate",
+        "run",
+        "show",
+        "runs",
+        "trace",
+        "control",
+        "worktrees",
+    ] {
+        assert!(Cli::try_parse_from(["penelope", "wf", name]).is_err());
+    }
 }

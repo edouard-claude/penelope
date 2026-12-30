@@ -124,14 +124,7 @@ pub(super) async fn missing_deliverable(
         return (!written).then(|| format!("fichier `{}` non écrit", path.trim()));
     }
     if wanted == "run" {
-        let started = s
-            .runs
-            .list(None, 50)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|r| r.started_at >= since);
-        return (!started).then(|| "aucun run lancé".to_string());
+        return Some("aucun run lancé, livrable V1 indisponible".to_string());
     }
     tracing::warn!(livrable = %wanted, "livrable de planification inconnu : ignoré");
     None

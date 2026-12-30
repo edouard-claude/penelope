@@ -148,7 +148,7 @@ pub fn prepare(
             if hr > 23 || min > 59 || id.is_empty() {
                 return Err("Horaire ou notification invalide");
             }
-            data = json!({"kind":"cron","spec":{"expr":format!("{min} {hr} * * *")},"target":{"type":"notify","template":id}});
+            data = json!({"kind":"cron","spec":{"expr":format!("{min} {hr} * * *")},"target":{"type":"notify","template":id,"companion":true}});
         }
 
         "model.profile" => data["action"] = json!("use"),

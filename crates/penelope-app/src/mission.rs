@@ -182,13 +182,13 @@ impl Mission {
         }
     }
 
-    /// Rangée par son run (#456) : à ne pas confondre avec l'attente qu'elle rend
+    /// Suspendue explicitement (#456) : à ne pas confondre avec l'attente qu'elle rend
     /// d'elle-même au propriétaire.
     pub fn parked(&self) -> bool {
         self.state == State::Waiting && self.hold.is_some()
     }
 
-    /// Pas finie : en cours, ou rangée en attendant son run.
+    /// Pas finie : en cours, ou suspendue explicitement.
     pub fn live(&self) -> bool {
         self.state == State::Running || self.parked()
     }
@@ -215,7 +215,7 @@ impl Mission {
         let mut out = format!(
             "Mission {} : {}\nTours : {} · dépensé {:.2} $ sur {:.2} $ · {} h {:02} min",
             if self.parked() {
-                "en attente de son run"
+                "en pause"
             } else {
                 self.state.as_str()
             },
@@ -226,6 +226,9 @@ impl Mission {
             minutes / 60,
             minutes % 60
         );
+        if let Some(id) = self.public_id() {
+            out.push_str(&format!("\nIdentifiant : {id}"));
+        }
         if let Some(c) = &self.check {
             out.push_str(&format!("\nVérification : `{c}`"));
         }
@@ -268,10 +271,11 @@ pub async fn save(s: &Services, m: &Mission) -> anyhow::Result<()> {
 /// Toute transition d'une mission lancée passe par ici (#455) : entre la lecture de l'état
 /// et son écriture, il y a une vérification de vingt minutes ou une compaction, et l'arrêt
 /// écrit pendant ce temps ne doit pas être recouvert par l'état d'avant. La demande
-/// d'attente d'un run (#456) appartient à `hold` : posée entre-temps, un tour qui continue
+/// de suspension (#456) appartient à `hold` : posée entre-temps, un tour qui continue
 /// la garde, une fin l'efface.
 async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
     let mut next = m.clone();
+    let now = s.clock.now_rfc3339();
     let written = s
         .store
         .write(move |tx| {
@@ -281,6 +285,12 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
                 return Ok(None);
             };
             if next.state == State::Stopped {
+                penelope_kernel::turn::TurnQueue::cancel_pending_in(
+                    tx,
+                    &next.session_id,
+                    &now,
+                    "mission arrêtée par le propriétaire",
+                )?;
                 tx.execute(
                     "DELETE FROM kv WHERE k=?1",
                     [continuation::slot(&next.session_id)],
@@ -321,6 +331,12 @@ pub async fn start(
     req: Request,
     origin: &Origin,
 ) -> anyhow::Result<(Mission, String)> {
+    if let Some(session) = s.sessions.get(session_id).await? {
+        anyhow::ensure!(
+            session.kind != penelope_kernel::session::SessionKind::WorkflowRun,
+            "historique V1, lecture seule"
+        );
+    }
     let goal = req.goal.trim().to_string();
     anyhow::ensure!(!goal.is_empty(), "une mission demande un objectif");
     if let Some(m) = read(s, session_id).await?
@@ -508,13 +524,13 @@ pub async fn stop(s: &Services, session_id: &str) -> anyhow::Result<Mission> {
 }
 
 // La confirmation d’une ancienne carte ne doit jamais interrompre le tour suivant.
-async fn stop_expected(
+pub async fn stop_expected(
     s: &Services,
     session_id: &str,
     id: Option<&str>,
 ) -> anyhow::Result<(Mission, bool)> {
-    let mut m = load(s, session_id)
-        .await
+    let mut m = read(s, session_id)
+        .await?
         .ok_or_else(|| anyhow::anyhow!("aucune mission dans cette session"))?;
     anyhow::ensure!(
         id.is_none() || m.public_id().as_deref() == id,
@@ -525,8 +541,8 @@ async fn stop_expected(
         m.note = "arrêtée par le propriétaire".into();
         if !advance(s, &mut m).await? {
             // Finie entre-temps (verdict vert, budget) : c'est cet état-là qui est vrai.
-            let current = load(s, session_id)
-                .await
+            let current = read(s, session_id)
+                .await?
                 .ok_or_else(|| anyhow::anyhow!("mission illisible"))?;
             anyhow::ensure!(m.generation == current.generation, "mission remplacée");
             return Ok((current, false));
@@ -813,15 +829,13 @@ pub async fn rpc(
                         .ok_or_else(|| anyhow::anyhow!("identifiant invalide"))
                 })
                 .transpose()?;
+            // Capturer uniquement le tour présent avant l'arrêt. Un successeur peut
+            // démarrer pendant la publication du bilan.
+            let active = bus.active_turns().into_iter().find(|t| t.session_id == sid);
             let (mission, changed) = stop_expected(s, sid, expected).await?;
-            if !changed {
-                return Ok(view(&mission, s.budget.spent_session(sid).await?));
+            if changed && let Some(turn) = active {
+                bus.cancel_turn(sid, &turn.turn_id);
             }
-            // Le tour en cours et la relance déjà en file s'arrêtent avec elle.
-            bus.cancel_session(sid);
-            s.turns
-                .cancel_pending(sid, "mission arrêtée par le propriétaire")
-                .await?;
             Ok(view(&mission, s.budget.spent_session(sid).await?))
         }
         other => Err(anyhow::anyhow!("méthode inconnue : {other}")),

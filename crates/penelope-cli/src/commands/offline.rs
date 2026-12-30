@@ -1,5 +1,5 @@
 //! Les commandes hors daemon : elles marchent sans socket, pour l'édition en SSH et la
-//! CI (`paths`, `doctor`, `config validate`, `wf validate`, `eval`, `secret set`) et pour
+//! CI (`paths`, `doctor`, `config validate`, `eval`, `eval`, `secret set`) et pour
 //! le service lui-même (`install`, `start`, `stop`, `uninstall`). `secret set` confie
 //! toutefois la valeur au daemon quand il répond (#252).
 
@@ -73,7 +73,6 @@ pub(super) fn paths(cli: &Cli) -> CliResult<()> {
         "socket": dirs.socket_path(),
         "vault": dirs.vault(),
         "skills": dirs.skills(),
-        "workflows": dirs.workflows(),
         "templates": dirs.templates(),
         "mcp.d": dirs.mcp_d(),
     });
@@ -336,72 +335,6 @@ pub(super) async fn unset_config(cli: &Cli, keys: &[String]) -> CliResult<()> {
         cli.json,
     );
     Ok(())
-}
-
-pub(super) fn validate_workflow(cli: &Cli, file: PathBuf) -> CliResult<()> {
-    let raw = std::fs::read_to_string(&file)
-        .map_err(|e| CliError::Io(format!("{} : {e}", file.display())))?;
-    let w = penelope_workflow::Workflow::from_json(&raw)
-        .map_err(|e| CliError::Validation(format!("JSON invalide : {e}")))?;
-    let stem = file
-        .file_name()
-        .map(|n| n.to_string_lossy().replace(".workflow.json", ""));
-
-    // Hors daemon : on valide sur ce qui est connu statiquement.
-    let known = penelope_workflow::Known {
-        workflow_ids: penelope_workflow::bundled::all()
-            .into_iter()
-            .map(|x| x.metadata.id)
-            .collect(),
-        native_tools: penelope_tools::all_tools()
-            .into_iter()
-            .map(|s| s.name.to_string())
-            .collect(),
-        templates: penelope_telegram::templates::CATALOG
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        max_depth: 3,
-        ..Default::default()
-    };
-    // Les workflows voisins du fichier sont connus, comme au chargement (#338).
-    let mut known = known;
-    let dir = file.parent().filter(|d| !d.as_os_str().is_empty());
-    if let Ok(entries) = std::fs::read_dir(dir.unwrap_or(std::path::Path::new("."))) {
-        known.workflow_ids.extend(entries.flatten().filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let raw = std::fs::read_to_string(e.path()).ok()?;
-            name.ends_with(".workflow.json")
-                .then(|| penelope_workflow::Workflow::from_json(&raw).ok())
-                .flatten()
-                .map(|w| w.metadata.id)
-        }));
-    }
-    let report = penelope_workflow::validate(&w, stem.as_deref(), &known);
-
-    if cli.json {
-        output::print(
-            &json!({
-                "valid": report.is_valid(),
-                "issues": report.issues.iter().map(|i| json!({
-                    "path": i.path, "message": i.message,
-                    "severity": format!("{:?}", i.severity).to_lowercase(),
-                })).collect::<Vec<_>>(),
-            }),
-            true,
-        );
-    } else {
-        println!("{}", report.render());
-    }
-    if report.is_valid() {
-        Ok(())
-    } else {
-        Err(CliError::Validation(format!(
-            "{} : {} erreur(s)",
-            file.display(),
-            report.errors().len()
-        )))
-    }
 }
 
 pub(super) fn service(cli: &Cli) -> CliResult<()> {

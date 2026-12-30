@@ -12,7 +12,6 @@ import uuid
 
 os.umask(0o077)
 base = Path.home() / "Library/Application Support/PenelopeSync"
-flows = base.parent / "Penelope/workflows"
 scope = "ui-runtime-v1"
 
 
@@ -27,11 +26,6 @@ def publish(value):
     subprocess.run([base / "mac.sh", "note", "--session", scope, "--id",
                     "ui-" + uuid.uuid4().hex, "snapshot", value],
                    capture_output=True, check=True, timeout=20)
-
-
-def schedules():
-    return [r for r in cli("schedule","list") if isinstance(r.get("target"),dict)
-            and r["target"].get("workflowId","").startswith("ui-")]
 
 
 def resumed_chats():
@@ -52,37 +46,30 @@ def resumed_chats():
 
 
 def snapshot():
-    def definition(wid):
-        if not re.fullmatch("ui-[a-f0-9]{16}",wid):
-            return {}
-        path = flows / (wid+".workflow.json")
-        return json.loads(path.read_text()) if path.is_file() else {}
-    rows = []
-    for run in cli("wf","runs"):
-        flow = definition(run["workflow_id"])
-        if not flow:
+    rules = []
+    for item in cli("schedule", "list"):
+        target = item.get("target")
+        if not isinstance(target, dict) or target.get("companion") is not True:
             continue
-        step = next((s for s in flow["steps"] if s["id"] == run["current_step"]),{})
-        rows.append(dict(name=flow["metadata"]["name"][:70],id=run["id"],step=run["current_step"],
-                         label=step.get("name","")[:70],state=run["state"],visit=run["iterations"],
-                         choices=step.get("choices",[])))
-    rules = [dict(name=definition(r["target"]["workflowId"]).get("metadata",{}).get("name","Workflow")[:70],
-                  id=r["id"],active=r.get("state")=="active",expr=r.get("spec",{}).get("expr","")) for r in schedules()]
-    state = {"runs":rows[:6],"rules":rules[:6]}
+        if target.get("type") != "notify" or "workflowId" in target:
+            continue
+        rules.append(dict(id=item["id"], name="Notification", active=item.get("state") == "active",
+                          expr=item.get("spec", {}).get("expr", "")[:96]))
+    state = {"rules": rules[:6]}
     try:
         resumed = resumed_chats()
         if resumed:
             state["resumed"] = resumed
             state["observed"] = int(time.time()) // 60 * 60
     except (OSError, sqlite3.Error, UnicodeError):
-        pass  # Ne pas bloquer les workflows si la base locale est indisponible.
+        pass  # Projection partielle si la base locale est indisponible.
     return state
 
 
 def tick(previous=None):
     state = snapshot()
     while len(json.dumps(state, ensure_ascii=False).encode()) > 4000:
-        (state["runs"] or state["rules"]).pop()
+        state["rules"].pop()
     value = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
     if value != previous:
         publish(value)

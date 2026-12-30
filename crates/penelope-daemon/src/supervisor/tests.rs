@@ -1,49 +1,10 @@
-//! Tests de la supervision : relevé des workspaces, relances d'approbation (#97, #296),
+//! Tests de la supervision : relances d'approbation (#97, #296),
 //! skills déposées (#63).
 
 use super::*;
 use penelope_app::engine::TurnIntake;
 use penelope_app::testing::RecordingMessenger;
 use penelope_kernel::clock::TestClock;
-
-/// #177 : les liens symboliques ne gonflent pas le relevé et ne font pas
-/// sortir le parcours du workspace d'un run.
-#[cfg(unix)]
-#[test]
-fn workspace_measurement_stays_inside_its_root() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("run");
-    std::fs::create_dir_all(root.join("nested")).unwrap();
-    std::fs::write(root.join("first"), b"abc").unwrap();
-    std::fs::write(root.join("nested/second"), b"12345").unwrap();
-    let outside = dir.path().join("outside");
-    std::fs::write(&outside, vec![b'x'; 100]).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
-    assert_eq!(workspace_size_bytes(&root).unwrap(), 8);
-    assert!(workspace_size_bytes(&root.join("link")).is_err());
-}
-
-/// #177 : le diagnostic nomme le run en pause et ne touche pas ses fichiers.
-#[test]
-fn paused_large_workspace_is_reported_without_deletion() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("runs");
-    let path = root.join("r_test");
-    std::fs::create_dir_all(&path).unwrap();
-    std::fs::write(path.join("build.bin"), b"12345").unwrap();
-    let owners = vec![(
-        "r_test".into(),
-        RunState::Paused,
-        path.to_string_lossy().into_owned(),
-    )];
-    let reported = large_workspaces(&root, owners.clone(), 5);
-    assert_eq!(reported.len(), 1);
-    assert_eq!(reported[0].state, RunState::Paused);
-    assert_eq!(reported[0].path, path);
-    assert_eq!(reported[0].bytes, 5);
-    assert!(path.join("build.bin").exists());
-    assert!(large_workspaces(&root, owners, 6).is_empty());
-}
 
 /// #97 : une demande sans réponse reçoit un rappel à T+1 h et un à T+6 h, pas plus ;
 /// une demande tranchée n'en reçoit aucun.

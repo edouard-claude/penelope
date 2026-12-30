@@ -93,7 +93,6 @@ pub(super) fn render_schedule_list(v: &Value) -> String {
                 .as_str()
                 .or(t["prompt"].as_str())
                 .or(t["template"].as_str())
-                .or(t["workflowId"].as_str())
                 .unwrap_or("")
                 .chars()
                 .take(40)
@@ -105,56 +104,6 @@ pub(super) fn render_schedule_list(v: &Value) -> String {
                 "quoi": quoi,
                 "vers": s["destination"].as_str().unwrap_or(""),
                 "prochain": s["next_run"].as_str().unwrap_or(""),
-            })
-        })
-        .collect();
-    output::table(&rows)
-}
-
-/// `penelope wf runs` : un run par ligne, avec sa consommation face à chacun de ses
-/// plafonds (#337).
-pub(super) fn render_run_list(v: &Value) -> String {
-    let list = v.as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return "Aucun run.".into();
-    }
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r["id"],
-                "workflow": r["workflow_id"],
-                "état": r["state"],
-                "étape": r["current_step"].as_str().unwrap_or("-"),
-                "liste": r["progress"].as_str().unwrap_or(""),
-                "budget": r["budget"].as_str().unwrap_or(""),
-            })
-        })
-        .collect();
-    output::table(&rows)
-}
-
-/// `penelope wf worktrees` (#397) : la liste, ou ce que `prune` a fait de chacun.
-pub(super) fn render_worktrees(v: &Value) -> String {
-    let list = v.as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return "Aucun worktree de run.".into();
-    }
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|w| {
-            let detail = match (w["outcome"].as_str(), w["dirty"].as_bool()) {
-                (Some(o), _) => o.to_string(),
-                (None, Some(true)) => "modifications non commitées".into(),
-                (None, Some(false)) => "propre".into(),
-                (None, None) => "absent".into(),
-            };
-            json!({
-                "run": w["run"],
-                "état": w["state"].as_str().unwrap_or("-"),
-                "branche": w["branch"].as_str().unwrap_or("-"),
-                "chemin": w["path"],
-                "": detail,
             })
         })
         .collect();

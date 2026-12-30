@@ -1,26 +1,5 @@
 use super::*;
 
-/// Paramètres d'un workflow : chaînes `{{…}}` remplacées, `{{item}}` = l'élément entier.
-pub(super) fn template_params(
-    params: &Value,
-    vars: &BTreeMap<String, String>,
-    item: Option<&PolledItem>,
-) -> Value {
-    match params {
-        Value::String(s) if s.trim() == "{{item}}" => {
-            item.map(|i| i.value.clone()).unwrap_or(Value::Null)
-        }
-        Value::String(s) => Value::String(substitute(s, vars)),
-        Value::Array(a) => Value::Array(a.iter().map(|x| template_params(x, vars, item)).collect()),
-        Value::Object(o) => Value::Object(
-            o.iter()
-                .map(|(k, v)| (k.clone(), template_params(v, vars, item)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
 /// Une ligne par élément : identifiant et libellé usuel s'il existe.
 pub(super) fn items_lines(items: &[PolledItem]) -> String {
     items

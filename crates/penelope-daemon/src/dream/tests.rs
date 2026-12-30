@@ -52,7 +52,6 @@ async fn a_rule_dictated_by_the_owner_is_promoted() {
             run_id: None,
             origin: penelope_app::bus::Origin::Cli,
             workspaces: vec![],
-            in_workflow: false,
             turn_model: None,
         },
     );

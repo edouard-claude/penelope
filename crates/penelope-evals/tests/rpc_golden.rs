@@ -351,16 +351,6 @@ async fn world() -> World {
         sitting["question"]["n"].as_u64().unwrap_or(1).to_string(),
     );
 
-    let shown = rpc
-        .handle(RpcRequest::new(
-            1,
-            method::WF_SHOW,
-            json!({"id": "ticket-to-deploy"}),
-        ))
-        .await
-        .result
-        .expect("workflow livré");
-    tokens.insert("$workflow_json", shown["definition"].to_string());
     tokens.insert(
         "$missing_dir",
         dir.path().join("absent").to_string_lossy().into_owned(),
@@ -421,13 +411,6 @@ fn params_of(m: &str) -> Value {
         method::SKILL_SHOW | method::SKILL_ROLLBACK => json!({"name": "wiki-markdown"}),
         // Sans `source` : refusé avant tout accès au réseau.
         method::SKILL_INSTALL => json!({}),
-        method::WF_SHOW => json!({"id": "ticket-to-deploy"}),
-        method::WF_VALIDATE => json!({"json": "$workflow_json", "name": "ticket-to-deploy"}),
-        method::WF_RUN => json!({"id": "inconnu", "params": {}}),
-        method::WF_TRACE => json!({"run": "r_inconnu"}),
-        method::WF_CONTROL => json!({"run": "r_inconnu", "op": "pause"}),
-        method::WF_PLAN_SHOW => json!({"session": "s_inconnue"}),
-        method::WF_PLAN_GO => json!({"session": "s_inconnue", "version": 1, "fingerprint": "0"}),
         method::SCHEDULE_ADD => json!({
             "kind": "cron",
             "spec": {"expr": "0 9 * * 1"},

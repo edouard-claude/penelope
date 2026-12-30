@@ -1,5 +1,5 @@
 use super::*;
-use crate::workflow::harness::Harness;
+use crate::agents::harness::Harness;
 use penelope_app::testing::RecordingMessenger;
 use penelope_kernel::clock::TestClock;
 use std::sync::Mutex;
@@ -440,7 +440,6 @@ async fn schedule_move_sends_a_schedule_here_or_home() {
         run_id: None,
         origin: Origin::Cli,
         workspaces: vec![],
-        in_workflow: false,
         turn_model: None,
     };
     let mut x = NativeToolExecutor::new(s.clone(), env);
@@ -501,7 +500,6 @@ async fn schedule_delete_rejects_an_unknown_id() {
         run_id: None,
         origin: Origin::Cli,
         workspaces: vec![],
-        in_workflow: false,
         turn_model: None,
     };
     let mut x = NativeToolExecutor::new(s.clone(), env);
@@ -879,14 +877,19 @@ async fn file_and_run_deliverables_are_checked_after_the_turn() {
             .create(
                 TriggerKind::Interval,
                 json!({"every_ms": 3_600_000}),
-                json!({"type": "prompt", "prompt": "Rédige", "livrable": livrable}),
+                json!({"type": "prompt", "prompt": "Rédige", "livrable": if livrable=="run"{""}else{livrable}}),
                 json!({}),
             )
             .await
             .unwrap();
         clock.advance_ms(3_600_500);
         tick(&d, &ports).await.unwrap();
-        let turn = s.turns.claim("t").await.unwrap().expect("tour");
+        let mut turn = s.turns.claim("t").await.unwrap().expect("tour");
+        if livrable == "run" {
+            // Le calendrier V1 ne peut plus être créé. Un résultat déjà en vol
+            // doit néanmoins signaler que le livrable historique manque.
+            turn.payload["livrable"] = json!("run");
+        }
         if let Some(name) = write {
             std::fs::write(ws.join(name), "fait").unwrap();
         }

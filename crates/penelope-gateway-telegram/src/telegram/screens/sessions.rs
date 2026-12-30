@@ -123,7 +123,7 @@ impl TelegramGateway {
             let up = st.uptime_s;
             let mut sc = Screen::new(format!(
                 "**Pénélope** · version {} · en route depuis {} h {:02} min\n\
-                 - Sessions actives : {}\n- Tours en file : {}\n- Runs actifs : {}\n\
+                 - Sessions actives : {}\n- Tours en file : {}\n\
                  - Demandes en attente : {}\n- Serveurs MCP prêts : {}/{}\n\
                  - Dépense du jour : {:.2} $\n- Mémoire : {:.0} Mo\n- Telegram : {}",
                 st.version,
@@ -131,7 +131,6 @@ impl TelegramGateway {
                 (up % 3600) / 60,
                 st.sessions_active,
                 st.turns_queued,
-                st.runs_active,
                 st.approvals_pending,
                 st.mcp_ready,
                 st.mcp_total,
@@ -165,9 +164,6 @@ impl TelegramGateway {
                     )
                     .await?,
                 );
-            }
-            if st.runs_active > 0 {
-                row.push(self.nav("🏃 Runs", "runs", json!({})).await?);
             }
             sc.rows.push(row);
             sc.rows.push(vec![
@@ -284,7 +280,7 @@ impl TelegramGateway {
                 )
             });
             let mut row = Vec::new();
-            for c in ["", "telegram", "mcp", "llm", "workflow", "memory"] {
+            for c in ["", "telegram", "mcp", "llm", "memory"] {
                 if c == component {
                     continue;
                 }

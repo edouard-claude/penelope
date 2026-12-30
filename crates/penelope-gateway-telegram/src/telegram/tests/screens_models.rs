@@ -31,7 +31,7 @@ async fn the_model_screen_shows_profiles_families_and_the_full_table() {
     let (all, _) = screen_of(&g, "model.all", json!({})).await;
     for want in [
         "conversation",
-        "étapes de workflow",
+        "étapes de code",
         "rêve",
         "transcription",
         "narration",

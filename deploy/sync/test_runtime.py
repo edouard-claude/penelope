@@ -13,14 +13,14 @@ class Runtime(unittest.TestCase):
             self.assertEqual(runtime.tick(previous), previous)
             commands = [x.args[0] for x in run.call_args_list]
             self.assertEqual([c[-2:] for c in commands if c[0].name == 'penelope'],
-                             [['wf', 'runs'], ['schedule', 'list']] * 2)
+                             [['schedule', 'list']] * 2)
             journal = [c for c in commands if c[0].name == 'mac.sh']
             self.assertEqual(len(journal), 1)
             self.assertEqual(journal[0][1:4], ['note', '--session', 'ui-runtime-v1'])
-            self.assertEqual(journal[0][-2:], ['snapshot', '{"runs":[],"rules":[]}'])
+            self.assertEqual(journal[0][-2:], ['snapshot', '{"rules":[]}'])
 
     def test_failed_publish_is_retried(self):
-        with patch.object(runtime, 'snapshot', return_value={'runs': [], 'rules': []}), \
+        with patch.object(runtime, 'snapshot', return_value={'rules': []}), \
                 patch.object(runtime, 'publish', side_effect=[TimeoutError, None]) as publish:
             with self.assertRaises(TimeoutError):
                 runtime.tick()
@@ -42,3 +42,11 @@ class Runtime(unittest.TestCase):
                 c.execute("UPDATE turn_queue SET state='done'")
                 c.commit()
                 self.assertEqual(runtime.resumed_chats(), [])
+
+    def test_only_companion_reminders_without_content_are_published(self):
+        rows = [dict(id="s", target=t, state="active") for t in [
+            {"type": "notify", "template": "privé"},
+            {"type": "workflow", "workflowId": "ui-old", "companion": True},
+            {"type": "notify", "template": "privé", "companion": True}]]
+        with patch.object(runtime, 'resumed_chats', return_value=[]), patch.object(runtime, 'cli', return_value=rows):
+            self.assertEqual(runtime.snapshot()["rules"], [dict(id="s", name="Notification", active=True, expr="")])

@@ -43,8 +43,7 @@ pub fn load_templates(dir: &Path) -> TemplateRegistry {
     templates
 }
 
-/// Les cartes du canal, pour la composition : le cœur valide les workflows sur leur
-/// catalogue dès le démarrage, avant que la passerelle ne soit construite.
+/// Catalogue de cartes proposé aux services lors de leur composition.
 pub fn cards(templates_dir: &Path, store: Store) -> Arc<dyn Cards> {
     Arc::new(TelegramCards {
         templates: Arc::new(load_templates(templates_dir)),

@@ -130,13 +130,13 @@ impl ChildRun for CliChild {
                 .await
                 .map_err(|e| e.to_string());
         }
-        if kind != penelope_orchestrator::workflow::child::KIND {
+        if kind != penelope_orchestrator::agents::child::KIND {
             return Probe.run(kind, payload, ctx).await;
         }
         let m = self.mounted.get_or_try_init(mount).await?;
-        let job: penelope_orchestrator::workflow::child::SubAgentJob =
+        let job: penelope_orchestrator::agents::child::SubAgentJob =
             serde_json::from_value(payload).map_err(|e| format!("tâche illisible : {e}"))?;
-        let ports = penelope_orchestrator::workflow::Ports::default();
+        let ports = penelope_orchestrator::agents::Ports::default();
         ports.mcp.set(Some(Arc::new(penelope_app::child::ChildMcp(
             ctx.relay.clone(),
         ))));
@@ -145,11 +145,11 @@ impl ChildRun for CliChild {
             providers: m.providers.clone(),
             handle: penelope_app::ports::Handle::new(m.services.clock.now_ms()),
             bus: Arc::new(penelope_app::bus::Bus::new()),
-            workflows: Arc::new(penelope_orchestrator::workflow::State::with_ports(ports)),
+            ports,
             embeddings: Arc::default(),
             agent: m.agent.clone(),
             admin: None,
         };
-        penelope_orchestrator::workflow::child::run_job(&cx, job, &ctx.cancel).await
+        penelope_orchestrator::agents::child::run_job(&cx, job, &ctx.cancel).await
     }
 }

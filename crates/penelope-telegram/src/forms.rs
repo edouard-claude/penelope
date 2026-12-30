@@ -3,7 +3,7 @@
 //! Un champ par écran : boutons pour les énumérations et les booléens, saisie en réponse
 //! pour les chaînes et les nombres, récapitulatif final éditable avant envoi.
 //!
-//! Sert pour : elicitation MCP, paramètres de workflow, arguments de prompts MCP,
+//! Sert pour : elicitation MCP, arguments de prompts MCP,
 //! assistant `/mcp add`.
 
 use crate::error::{TgError, TgResult};

@@ -19,7 +19,6 @@ use penelope_memory::{CandidateStore, IntentStore, MemoryIndex};
 use penelope_platform::Platform;
 use penelope_skills::SkillRegistry;
 use penelope_store::Store;
-use penelope_workflow::{RunStore, WorkflowRegistry};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -46,8 +45,6 @@ pub struct Services {
     pub policies: PolicyEngine,
     /// Le canal du propriétaire, branché par sa passerelle (T36) : gabarits de cartes.
     pub channel: crate::channel::Channel,
-    pub workflows: WorkflowRegistry,
-    pub runs: RunStore,
     pub schedules: ScheduleStore,
     /// Demandes des serveurs MCP au propriétaire (§8.4, issue #12).
     pub elicitations: Arc<crate::elicitation::Broker>,
@@ -60,29 +57,7 @@ pub struct Services {
 }
 
 impl Services {
-    /// Recharge les définitions déposées par le compagnon, sans bloquer la boucle RPC.
-    pub async fn refresh_user_workflows(&self) -> anyhow::Result<()> {
-        let known = workflow_known_with(
-            &self.config.config(),
-            &self.mcp_tools,
-            &self.workflows,
-            &self.channel,
-        )
-        .await;
-        let registry = self.workflows.clone();
-        let dir = self.platform.dirs.workflows();
-        tokio::task::spawn_blocking(move || {
-            registry.try_load_dir(&dir, penelope_workflow::registry::Scope::User, &known)
-        })
-        .await?
-        .map_err(|e| {
-            anyhow::anyhow!("relecture des workflows impossible, registre conservé : {e}")
-        })?;
-        Ok(())
-    }
-
-    /// Construit tous les services à partir d'une racine. `cards` : les cartes du canal,
-    /// passées par la composition, pour valider les workflows dès leur chargement.
+    /// Construit les services et branche les cartes du canal.
     pub async fn bootstrap(
         home: Option<PathBuf>,
         clock: SharedClock,
@@ -150,21 +125,6 @@ impl Services {
                 .set(Some(cards(&dirs.templates(), store.clone())));
         }
 
-        let known = workflow_known(&cfg, &mcp_tools, &channel).await;
-        let workflows = WorkflowRegistry::with_bundled(&known);
-        workflows.load_dir(
-            &dirs.workflows(),
-            penelope_workflow::registry::Scope::User,
-            &known,
-        );
-        // Second passage : un workflow utilisateur peut en appeler un autre du même dossier.
-        let known = workflow_known_with(&cfg, &mcp_tools, &workflows, &channel).await;
-        workflows.load_dir(
-            &dirs.workflows(),
-            penelope_workflow::registry::Scope::User,
-            &known,
-        );
-        let runs = RunStore::new(store.clone(), clock.clone());
         let schedules = ScheduleStore::new(store.clone(), clock.clone(), &cfg.owner.timezone);
 
         let hooks = Arc::new(hooks_registry(&platform, &config));
@@ -189,8 +149,6 @@ impl Services {
             approvals,
             policies,
             channel,
-            workflows,
-            runs,
             schedules,
             elicitations: Arc::default(),
             jobs: Arc::default(),
@@ -234,7 +192,6 @@ impl Services {
             Some(store.clone()),
             clock.clone(),
         ));
-        let cfg = config.config();
         let catalog = Catalog::new();
         let events = EventLog::new(store.clone(), clock.clone());
         let context = ContextEngine::new(
@@ -246,7 +203,6 @@ impl Services {
         );
         let mcp_tools = ToolRegistry::new(store.clone(), 30, 8192, 65536);
         let channel = crate::channel::Channel::default();
-        let known = workflow_known(&cfg, &mcp_tools, &channel).await;
 
         let hooks = Arc::new(hooks_registry(&platform, &config));
         Ok(Services {
@@ -277,8 +233,6 @@ impl Services {
             approvals: ApprovalStore::new(store.clone(), clock.clone()).with_events(events.clone()),
             policies: PolicyEngine::new(store.clone(), clock.clone()),
             channel,
-            workflows: WorkflowRegistry::with_bundled(&known),
-            runs: RunStore::new(store.clone(), clock.clone()),
             schedules: ScheduleStore::new(store.clone(), clock.clone(), "Indian/Reunion"),
             elicitations: Arc::default(),
             jobs: Arc::default(),
@@ -355,44 +309,6 @@ impl Services {
     }
 }
 
-/// Ce que la validation des workflows doit connaître. Les gabarits de cartes viennent
-/// du canal branché (T36) ; sans canal, ils ne sont pas vérifiés.
-pub async fn workflow_known(
-    cfg: &Config,
-    mcp_tools: &ToolRegistry,
-    channel: &crate::channel::Channel,
-) -> penelope_workflow::Known {
-    let mut known = penelope_workflow::Known {
-        model_aliases: cfg.models.aliases.keys().cloned().collect(),
-        native_tools: penelope_tools::all_tools()
-            .into_iter()
-            .map(|s| s.name.to_string())
-            .collect(),
-        templates: channel.catalog().into_iter().collect(),
-        max_depth: cfg.workflows.max_depth,
-        ..Default::default()
-    };
-    known.workflow_ids = penelope_workflow::bundled::all()
-        .into_iter()
-        .map(|w| w.metadata.id)
-        .collect();
-    let _ = mcp_tools; // les outils MCP sont connus dynamiquement, absence = avertissement
-    known
-}
-
-/// Comme [`workflow_known`], avec les workflows déjà chargés : un workflow peut en
-/// appeler un autre écrit par l'utilisateur.
-pub async fn workflow_known_with(
-    cfg: &Config,
-    mcp_tools: &ToolRegistry,
-    workflows: &WorkflowRegistry,
-    channel: &crate::channel::Channel,
-) -> penelope_workflow::Known {
-    let mut known = workflow_known(cfg, mcp_tools, channel).await;
-    known.workflow_ids.extend(workflows.ids());
-    known
-}
-
 /// Skills livrées avec le binaire (portée `bundled`) : une skill utilisateur ou de dépôt du
 /// même nom l'emporte.
 pub const BUNDLED_SKILLS: &[(&str, &str)] = &[(
@@ -424,7 +340,6 @@ pub const SUBSYSTEMS: &[&str] = &[
     "memory",
     "mcp",
     "skills",
-    "workflows",
     "telegram",
     "llm",
     "hitl",
@@ -470,7 +385,6 @@ mod tests {
         let (_d, s) = services().await;
         assert_eq!(s.config.generation(), 1);
         assert!(s.platform.dirs.vault().is_dir());
-        assert!(s.workflows.get("ticket-to-deploy").is_some());
         assert_eq!(s.store.integrity().unwrap(), "ok");
     }
 
@@ -488,18 +402,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn workflow_known_lists_native_tools_and_the_channel_templates() {
+    async fn native_tools_and_channel_templates_are_available_without_a_graph() {
         let (_d, s) = services().await;
-        let k = workflow_known(&s.config.config(), &s.mcp_tools, &s.channel).await;
-        assert!(
-            k.templates.is_empty(),
-            "sans canal, pas de gabarit à vérifier"
-        );
+        assert!(s.channel.catalog().is_empty());
         s.channel.cards.set(Some(Arc::new(OneCard)));
-        let k = workflow_known(&s.config.config(), &s.mcp_tools, &s.channel).await;
-        assert!(k.native_tools.contains("fs_read"));
-        assert!(k.templates.contains("deploy_gate"));
-        assert!(k.model_aliases.contains("main"));
-        assert_eq!(k.max_depth, 3);
+        assert!(s.channel.catalog().iter().any(|v| v == "deploy_gate"));
+        assert!(
+            penelope_tools::all_tools()
+                .iter()
+                .any(|t| t.name == "fs_read")
+        );
+        assert!(s.config.config().models.aliases.contains_key("main"));
     }
 }

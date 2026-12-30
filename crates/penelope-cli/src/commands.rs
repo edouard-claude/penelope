@@ -1,7 +1,7 @@
 //! Surface de commandes (§15).
 //!
 //! Deux familles : celles qui parlent au daemon par RPC, et celles qui fonctionnent
-//! **hors daemon** (`wf validate`, `config validate`, `paths`) pour l'édition en SSH et
+//! **hors daemon** (`config validate`, `config validate`, `paths`) pour l'édition en SSH et
 //! la CI.
 
 use crate::client::{CliError, CliResult, call, socket_path};
@@ -12,7 +12,7 @@ use clap::Parser;
 pub use cli::{
     AuditCmd, BackupCmd, Cli, Command, ConfigCmd, HistoryCmd, HooksCmd, ImportCmd, LocalCmd,
     McpCmd, MemCmd, MissionCmd, ModelCmd, ProfileCmd, ScheduleCmd, SecretCmd, SessionCmd, SkillCmd,
-    StoreCmd, VaultCmd, WfCmd,
+    StoreCmd, VaultCmd,
 };
 use dataset::DatasetCmd;
 use interactive::{chat, model_auth, onboard};
@@ -22,10 +22,7 @@ use logs::filter_log_lines;
 use logs::logs;
 #[cfg(test)]
 use offline::store_secret;
-use offline::{
-    doctor, eval_local, paths, service, set_secret, unset_config, validate_config,
-    validate_workflow,
-};
+use offline::{doctor, eval_local, paths, service, set_secret, unset_config, validate_config};
 use penelope_kernel::api::method as m;
 use plugin::PluginCmd;
 use render::*;
@@ -85,7 +82,6 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             return validate_config(&cli, file.clone());
         }
         Command::Config(ConfigCmd::Unset { keys }) => return unset_config(&cli, keys).await,
-        Command::Wf(WfCmd::Validate { file }) => return validate_workflow(&cli, file.clone()),
         Command::Eval { suite } => return eval_local(suite).await,
         Command::Local(cmd) => return local::run(&cli, cmd),
         Command::Backup { cmd: Some(cmd), .. } => return backup_setup::run(&cli, cmd).await,
@@ -199,12 +195,6 @@ fn print_response(cli: &Cli, value: serde_json::Value) -> CliResult<()> {
         }
         Command::Schedule(ScheduleCmd::List) if !cli.json => {
             println!("{}", render_schedule_list(&value));
-        }
-        Command::Wf(WfCmd::Runs) if !cli.json => {
-            println!("{}", render_run_list(&value));
-        }
-        Command::Wf(WfCmd::Worktrees { .. }) if !cli.json => {
-            println!("{}", render_worktrees(&value));
         }
         Command::Session(SessionCmd::List { .. }) if !cli.json => {
             println!("{}", render_session_list(&value));

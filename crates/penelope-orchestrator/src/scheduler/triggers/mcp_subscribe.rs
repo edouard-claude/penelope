@@ -8,7 +8,7 @@
 //!   ├─ notification `mcp.resource_updated` au journal ─► ouvre la fenêtre (30 s)
 //!   ├─ fenêtre close, sondage dû, ou reprise ─► resources/read ─► éléments
 //!   └─ nouveaux ou modifiés (seen_items, comme mcp_poll) ─► cible, sous plafond horaire ;
-//!      le surplus d'un prompt ou d'un workflow part en notification sans modèle
+//!      le surplus d'un prompt part en notification sans modèle
 //! ```
 //!
 //! L'état propre au déclencheur (`scheduler.mcp_subscribe.<id>`) : mode, fenêtre, dernière
@@ -40,7 +40,7 @@ pub struct SubscribeState {
     pub lost_since_ms: Option<i64>,
     /// Ce que le serveur a répondu la dernière fois qu'il était injoignable.
     pub last_error: Option<String>,
-    /// Tirs de l'heure glissante (prompt ou workflow), ms epoch.
+    /// Tirs de l'heure glissante (prompt), ms epoch.
     #[serde(default)]
     pub fired_ms: Vec<i64>,
     /// Les éléments existants ont été marqués vus (ou `backfill` a tiré dessus).

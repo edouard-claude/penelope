@@ -16,10 +16,9 @@ pub struct Sandbox {
     pub allow_keychain_for: Vec<String>,
     /// Répertoires de travail des outils de fichiers et du shell, en plus du défaut.
     pub workspaces: Vec<String>,
-    /// Réseau pour **toutes** les commandes de `shell_exec` et des étapes `shell`. Faux :
-    /// une commande n'a le réseau que si son appel le demande (`network: true`, carte
-    /// d'approbation qui le dit, « Toujours » borné à la famille de commandes) ou si son
-    /// étape de workflow le déclare. Une configuration qui porte `true` le garde.
+    /// Réseau pour toutes les commandes de shell_exec. Par défaut, la commande doit
+    /// demander network: true et l'approbation mentionne le réseau. Les configurations
+    /// qui accordent déjà le réseau le conservent.
     pub shell_network: bool,
     /// Chemins dont la lecture est refusée aux commandes sous bac à sable, même quand le
     /// profil lit le disque : clés, jetons, base de Pénélope, secrets, configuration.

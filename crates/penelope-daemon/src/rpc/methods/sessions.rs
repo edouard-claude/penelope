@@ -99,7 +99,11 @@ impl Rpc {
             }
             method::SESSION_SWITCH => {
                 let sid = required_str(p, "session")?;
-                s.sessions.require(&sid).await?;
+                anyhow::ensure!(
+                    s.sessions.require(&sid).await?.kind
+                        != penelope_kernel::session::SessionKind::WorkflowRun,
+                    "historique V1, lecture seule"
+                );
                 self.daemon.services.kv_set("cli.session", &sid).await?;
                 Ok(json!({"session": sid}))
             }

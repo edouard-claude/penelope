@@ -9,33 +9,6 @@ fn item(id: &str, value: Value) -> PolledItem {
 }
 
 #[test]
-fn parameters_are_templated_at_every_depth() {
-    let vars = BTreeMap::from([("id".to_string(), "42".to_string())]);
-    let it = item("42", json!({"title": "Panne"}));
-    let params = json!({
-        "issue": "#{{id}}",
-        "whole": " {{item}} ",
-        "list": ["{{id}}", 3, {"deep": "x{{id}}{{absent}}"}],
-        "flag": true,
-    });
-    assert_eq!(
-        template_params(&params, &vars, Some(&it)),
-        json!({
-            "issue": "#42",
-            "whole": {"title": "Panne"},
-            "list": ["42", 3, {"deep": "x42{{absent}}"}],
-            "flag": true,
-        }),
-        "une variable inconnue reste telle quelle"
-    );
-    assert_eq!(
-        template_params(&json!("{{item}}"), &vars, None),
-        Value::Null,
-        "sans élément, `{{{{item}}}}` ne vaut rien"
-    );
-}
-
-#[test]
 fn each_item_is_listed_with_its_usual_label() {
     let items = [
         item("1", json!({"subject": "Facture"})),

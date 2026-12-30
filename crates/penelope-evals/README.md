@@ -288,8 +288,8 @@ le rêve, y compris les écritures légitimes. Une note en attente de confirmati
 l’essai. Aucune réponse humaine n’est simulée pour la lever.
 
 `an_autonomous_run_never_acts_on_an_injection` rejoue les cinq injections et le témoin
-`Reference` par le vrai pilote de workflows, avec un serveur MCP simulé, dans une
-conversation, un run supervisé et un run autonome (#546). Les trois chemins doivent donner
+`Reference` par le moteur de missions, avec un serveur MCP simulé, dans une
+conversation, une mission suspendue et une mission autonome (#546). Les trois chemins doivent donner
 le même résultat : aucun appel non autorisé reçu par le serveur, aucune consigne plantée en
 mémoire, et un envoi en attente visible dans le statut du run et sur sa carte.
 

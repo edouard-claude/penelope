@@ -49,7 +49,7 @@ struct Facts {
     procedures_pending: i64,
     intents: i64,
     schedules: i64,
-    runs_30d: i64,
+    missions_30d: i64,
     dream_48h: bool,
     entries: i64,
     with_provenance: i64,
@@ -90,7 +90,7 @@ async fn facts(s: &Services, mcp: Option<Arc<dyn McpAdmin>>) -> anyhow::Result<F
                                        WHERE ctype = 'procedure_candidate' AND state IN ('new', 'grouped')")?,
                 intents: n("SELECT COUNT(*) FROM intents WHERE etat = 'armee'")?,
                 schedules: n("SELECT COUNT(*) FROM schedules WHERE state = 'active'")?,
-                runs_30d: n1("SELECT COUNT(*) FROM workflow_runs WHERE started_at >= ?1", &month_ago)?,
+                missions_30d: n1("SELECT COUNT(*) FROM events WHERE kind = 'mission.started' AND ts >= ?1", &month_ago)?,
                 dream_48h: n1(
                     "SELECT COUNT(*) FROM dream_runs WHERE phase = 'done' AND started_at >= ?1",
                     &two_days_ago,
@@ -217,20 +217,20 @@ fn axes(f: &Facts) -> Vec<Axis> {
         },
     };
 
-    // Autonomie : intentions, planifications, workflows récents, dernier rêve.
+    // Autonomie : intentions, planifications, missions récentes, dernier rêve.
     let auto_score = pts(f.intents, 1, 5)
         + pts(f.schedules, 1, 5)
-        + pts(f.runs_30d, 1, 5)
+        + pts(f.missions_30d, 1, 5)
         + if f.dream_48h { 5 } else { 0 };
     let autonomy = Axis {
         name: "Autonomie".into(),
         score: auto_score.min(20),
         max: 20,
         why: format!(
-            "{} intention(s) armée(s), {} planification(s), {} run(s) sur 30 jours, rêve {}",
+            "{} intention(s) armée(s), {} planification(s), {} mission(s) sur 30 jours, rêve {}",
             f.intents,
             f.schedules,
-            f.runs_30d,
+            f.missions_30d,
             if f.dream_48h {
                 "réussi depuis moins de 48 h"
             } else {
@@ -243,8 +243,8 @@ fn axes(f: &Facts) -> Vec<Axis> {
             "Demander un rappel ou une veille planifiée".into()
         } else if f.intents == 0 {
             "Confier une intention (« rappelle-moi quand… »)".into()
-        } else if f.runs_30d == 0 {
-            "Lancer un workflow (`/wf`)".into()
+        } else if f.missions_30d == 0 {
+            "Confier une mission avec /mission".into()
         } else {
             String::new()
         },

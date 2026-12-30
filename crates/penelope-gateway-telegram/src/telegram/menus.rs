@@ -1,4 +1,4 @@
-//! Menus de choix : suites proposées, modèles, workflows, épinglage.
+//! Menus de choix : suites proposées, modèles, épinglage.
 
 use super::*;
 
@@ -122,76 +122,6 @@ impl TelegramGateway {
         };
         let markdown = format!("**Modèle de cette session**\n\n{state}");
         Ok((markdown_to_html(&markdown), inline_keyboard(&rows)))
-    }
-    /// Clic sur un bouton du menu `/model`.
-    /// Bouton d'une question de workflow : le choix part au run, ou attend la saisie.
-    pub(super) async fn workflow_choice_clicked(
-        &self,
-        callback_id: &str,
-        action: &penelope_telegram::actions::Action,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        message_id: i64,
-    ) -> anyhow::Result<()> {
-        let s = &self.daemon.services;
-        let run = action.target.as_str();
-        let visit = action.args["visit"].as_str().unwrap_or_default();
-        let choice = action.args["choice"].as_str().unwrap_or_default();
-        let wants_input = action.args["input"].as_bool().unwrap_or(false);
-        let _ = self
-            .bot
-            .answer_callback(callback_id, Some(choice), false)
-            .await;
-        let _ = self.bot.edit_markup(chat_id, message_id, None).await;
-        if action.args["form"].as_bool().unwrap_or(false) {
-            let Some(schema) =
-                penelope_orchestrator::workflow::form_of(&self.daemon.services, run, visit).await
-            else {
-                return self
-                    .reply(
-                        chat_id,
-                        topic_id,
-                        None,
-                        "ℹ️ cette question n'est plus d'actualité",
-                    )
-                    .await;
-            };
-            let state = match penelope_telegram::forms::FormState::new(visit, schema) {
-                Ok(st) => st,
-                Err(e) => {
-                    return self
-                        .reply(chat_id, topic_id, None, &format!("❌ {e}"))
-                        .await;
-                }
-            };
-            let pending = json!({"run": run, "visit": visit, "choice": choice, "state": state,
-                       "topic": topic_id, "since": s.clock.now_rfc3339()});
-            s.kv_set(&form_key(chat_id, topic_id), &pending.to_string())
-                .await?;
-            return self.send_form_step(chat_id, &pending).await;
-        }
-        let note = if wants_input {
-            s.kv_set(
-                &format!("tg.await_input.{chat_id}"),
-                &json!({"run": run, "visit": visit, "choice": choice}).to_string(),
-            )
-            .await?;
-            format!("✏️ « {choice} » : précise en un message.")
-        } else {
-            match penelope_orchestrator::workflow::answer(
-                &penelope_daemon::workflow::context_of(&self.daemon),
-                run,
-                visit,
-                choice,
-                None,
-            )
-            .await
-            {
-                Ok(()) => format!("✔️ « {choice} »"),
-                Err(e) => format!("ℹ️ {e}"),
-            }
-        };
-        self.reply(chat_id, topic_id, None, &note).await
     }
     pub(super) async fn model_pin_clicked(
         &self,

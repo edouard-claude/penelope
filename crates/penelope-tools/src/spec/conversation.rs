@@ -15,7 +15,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "send_voice",
@@ -38,7 +37,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "send_file",
@@ -48,7 +46,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
                 json!({"path": {"type":"string"}, "caption": {"type":"string"}}),
                 &["path"],
             ),
-            false,
             false,
             false,
         ),
@@ -77,7 +74,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "mem_get",
@@ -89,7 +85,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "mem_neighbors",
@@ -98,7 +93,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
              entrées de mémoire qui citent un concept (liens `[[slug]]` sortants et entrants).",
             obj(json!({"slug": {"type":"string"}}), &["slug"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -117,7 +111,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
                 }),
                 &["type", "texte"],
             ),
-            false,
             false,
             false,
         ),
@@ -142,14 +135,12 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "mem_forget",
             RiskClass::Destructive,
             "Retire une entrée de mémoire. Toujours soumis à approbation.",
             obj(json!({"uid": {"type":"string"}}), &["uid"]),
-            false,
             false,
             false,
         ),
@@ -165,7 +156,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "intent_list",
@@ -173,7 +163,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             "Liste les intentions armées.",
             obj(json!({}), &[]),
             true,
-            false,
             false,
         ),
     ]
@@ -193,7 +182,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "read_terminal",
@@ -210,7 +198,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "job_status",
@@ -219,7 +206,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
              `cancelled`, et son résultat s'il est terminé.",
             obj(json!({"job": {"type":"string"}}), &["job"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -237,7 +223,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "job_cancel",
@@ -247,7 +232,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             obj(json!({"job": {"type":"string"}}), &["job"]),
             false,
             false,
-            false,
         ),
         spec(
             "intent_cancel",
@@ -255,7 +239,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             "Annule une intention.",
             obj(json!({"id": {"type":"string"}}), &["id"]),
             true,
-            false,
             false,
         ),
     ]
@@ -291,7 +274,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "history_describe",
@@ -299,7 +281,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
             "Manifeste d'un nœud de résumé : tokens, intervalle, enfants.",
             obj(json!({"node_id": {"type":"string"}}), &["node_id"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -313,7 +294,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
                 &["node_id"],
             ),
             true,
-            false,
             false,
         ),
         spec(
@@ -329,7 +309,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "artifact_read",
@@ -340,7 +319,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
                 &["id"],
             ),
             true,
-            false,
             false,
         ),
     ]

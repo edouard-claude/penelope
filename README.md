@@ -13,7 +13,7 @@ une décision, surveiller un travail en cours et te demander ton accord quand un
 
 ## Utiliser Pénélope sur Mac et iPhone
 
-Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et l’éditeur de workflows. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
+Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et le suivi des missions. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
 
 | Tu veux… | Composants à installer |
 | --- | --- |
@@ -38,16 +38,11 @@ doit te le dire. Tu peux lire et corriger sa [mémoire Markdown](docs/install-he
 
 > **14 h** — « Prends le premier ticket, reproduis le bug dans une branche et prépare un correctif avec un test. »
 
-Une [mission de code](docs/decisions/0025-workflows-pipelines-missions-code.md) peut travailler dans
-un répertoire Git isolé, lancer les tests et préparer une PR. Pendant ce temps, tu peux continuer
-à discuter. Tu retrouves le résultat dans la conversation, avec les vérifications effectuées.
+Une [mission](docs/missions.md) peut travailler dans un répertoire Git isolé. Dans la conversation, tu peux suivre son état et lire le résultat des vérifications.
 
 > **17 h** — « Où en est la livraison ? Si elle prend plus de temps que d’habitude, préviens-moi. »
 
-Un [workflow](docs/workflows.md) conserve l’étape atteinte, ses résultats et les délais de relance.
-La [surveillance](docs/install-headless.md#surveillance-et-apprentissage) peut ajuster son seuil
-aux exécutions réussies. Après une coupure, si une action a pu aboutir sans laisser de confirmation,
-Pénélope te demande de trancher avant de la répéter.
+La mission conserve sa progression après une coupure. Quand une action a pu aboutir sans confirmation, Pénélope te demande de trancher avant de la répéter.
 
 ## Ce que tu peux lui confier
 
@@ -57,7 +52,7 @@ Pénélope te demande de trancher avant de la répéter.
 | [Organiser ta journée](docs/install-headless.md#rappels-et-tâches-planifiées) | Lire un calendrier, proposer un déplacement de rendez-vous, attendre ton accord pour le modifier, te rappeler un sujet quand tu en reparles. |
 | [Garder le fil](docs/install-headless.md#mémoire-qui-apprend) | Distinguer un essai d’une préférence, relier les corrections, retirer un souvenir du rappel même après réindexation. Les sauvegardes restent distinctes. |
 | [Repérer une habitude](docs/install-headless.md#surveillance-et-apprentissage) | Proposer une procédure après avoir observé la même suite de consultations réussies dans deux conversations. Tu décides de l’adopter. |
-| [Suivre un projet](docs/workflows.md#workflows-livrés) | Parcourir un backlog GitHub, ClickUp ou Redmine, confier chaque tâche à une mission et s’arrêter si une vérification manque. |
+| [Suivre une mission](docs/missions.md) | Retrouver son état et les limites de la vérification |
 | [Intervenir en cours de route](docs/install-headless.md#jobs-doutils) | Suivre une commande en direct, reprendre la main sur son terminal ou partager le tien en lecture seule. |
 | [Brancher tes outils](docs/mcp.md) | Interroger tes services via MCP, charger des compétences et appliquer tes propres contrôles avec des [hooks](docs/hooks.md). |
 | [Comprendre un résultat](docs/context.md#relire-ce-que-le-modèle-a-lu) | Relire le contexte disponible pour un tour, suivre les appels d’outils et examiner les [coûts](docs/install-headless.md#coûts) par modèle ou par session. |

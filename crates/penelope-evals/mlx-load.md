@@ -1,9 +1,9 @@
 # Mesurer la charge de MLX sur le Mac
 
-Le banc `mlx-load-1` compare le chat et un workflow à une étape, seuls puis
+Le banc `mlx-load-1` compare le chat et une mission, seuls puis
 ensemble sur le même Core et le même serveur local. Chaque essai part d'une base
 jetable. Le routage reste en `local_only`. Les seuls outils accessibles au modèle
-sont la lecture simulée du cas MCP et les deux outils de restitution du workflow.
+sont la lecture simulée du cas MCP et la description d’outil de la mission.
 
 ## Préparation
 
@@ -52,7 +52,7 @@ par l'opérateur. Vérifier les jetons servis depuis le cache dans les résultat
 | Variable | Valeurs |
 | --- | --- |
 | `PENELOPE_MLX_CASE` | `calcul`, `mcp`, `code`, `all` |
-| `PENELOPE_MLX_MODE` | `chat`, `workflow`, `concurrent`, `all` |
+| `PENELOPE_MLX_MODE` | `chat`, `mission`, `concurrent`, `all` |
 | `PENELOPE_MLX_START` | `cold`, `warm`, `unknown` |
 | `PENELOPE_MLX_REPEAT` | De 2 à 100 passages par couple |
 

@@ -71,25 +71,11 @@ async fn status_offers_what_is_waiting() {
     declare(&sup, "casse", "lazy_start = false\n");
     sup.reload().await;
     g.daemon.slots.set_mcp(sup.clone());
-    penelope_orchestrator::workflow::start_run(
-        &penelope_daemon::workflow::context_of(&g.daemon),
-        "build-verify",
-        json!({"objectif": "x"}),
-        &Origin::Telegram {
-            chat_id: OWNER,
-            topic_id: None,
-            message_id: None,
-        },
-        None,
-        0,
-    )
-    .await
-    .unwrap();
     let (text, buttons) = screen_of(&g, "status", json!({})).await;
     assert!(text.contains("- Demandes en attente : 1"), "{text}");
     token_of(&buttons, "📋 Demandes (1)");
     token_of(&buttons, "🔌 MCP (0/1)");
-    token_of(&buttons, "🏃 Runs");
+    assert!(!buttons.iter().any(|(label, _)| label.contains("Runs")));
 }
 
 /// Le journal se filtre par composant et s'allonge.

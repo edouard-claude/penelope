@@ -43,17 +43,8 @@ fn every_prd_tool_is_present() {
         "skill_load",
         "skill_propose",
         "skill_patch",
-        "workflow_list",
-        "workflow_describe",
-        "workflow_plan",
-        "workflow_start",
-        "workflow_status",
-        "workflow_control",
-        "workflow_author",
         "sub_agent_spawn",
         "session_metadata",
-        "step_done",
-        "return_value",
         "ask_user",
         "image_generate",
         "image_inspect",
@@ -173,15 +164,6 @@ fn read_tools_are_idempotent() {
 }
 
 #[test]
-fn workflow_only_tools_are_hidden_outside_runs() {
-    let chat: Vec<&str> = always_exposed(false).iter().map(|s| s.name).collect();
-    assert!(!chat.contains(&"step_done"));
-    assert!(!chat.contains(&"return_value"));
-    let run: Vec<&str> = always_exposed(true).iter().map(|s| s.name).collect();
-    assert!(run.contains(&"step_done"));
-}
-
-#[test]
 fn every_schema_is_a_valid_object_schema() {
     for s in all() {
         assert_eq!(s.schema["type"], "object", "{}", s.name);
@@ -200,4 +182,18 @@ fn required_fields_are_enforced() {
         !penelope_kernel::schema::validate(&s.schema, &json!({"path":"a","inconnu":1})).is_empty(),
         "additionalProperties: false doit rejeter les champs inconnus"
     );
+}
+
+#[test]
+fn no_graph_tools_are_exposed_or_resolvable() {
+    assert!(!all().iter().any(|t| t.name.starts_with("workflow_")));
+    for name in [
+        "step_done",
+        "return_value",
+        "workflow_start",
+        "workflow_plan",
+        "workflow_control",
+    ] {
+        assert!(get(name).is_none());
+    }
 }

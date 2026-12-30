@@ -35,7 +35,6 @@ pub(crate) enum Family {
     Memory,
     History,
     Planning,
-    Workflows,
     Jobs,
     SubAgents,
     Channel,
@@ -56,7 +55,6 @@ impl Family {
             Family::Memory => "🧠",
             Family::History => "📜",
             Family::Planning => "🗓",
-            Family::Workflows => "⚙️",
             // Pas ⏳ : c'est le statut d'un appel en cours.
             Family::Jobs => "🧵",
             Family::SubAgents => "🤖",
@@ -82,7 +80,6 @@ impl Family {
             (Family::Memory, _) => &["query", "slug", "uid", "key"],
             (Family::History, _) => &["query", "node_id", "question"],
             (Family::Planning, _) => &["spec", "id"],
-            (Family::Workflows, _) => &["id", "run_id"],
             (Family::Jobs, _) => &["job"],
             (Family::SubAgents, _) => &["kind"],
             (Family::Channel, "send_file") => &["path"],
@@ -120,9 +117,6 @@ pub(crate) fn family_of(name: &str) -> Option<Family> {
         }
         "schedule_create" | "schedule_list" | "schedule_delete" | "schedule_move" | "time_now"
         | "intent_create" | "intent_list" | "intent_cancel" => Family::Planning,
-        "workflow_list" | "workflow_describe" | "workflow_plan" | "workflow_start"
-        | "workflow_status" | "workflow_control" | "workflow_author" | "step_done"
-        | "return_value" => Family::Workflows,
         "job_list" | "job_status" | "job_wait" | "job_cancel" => Family::Jobs,
         "sub_agent_spawn" => Family::SubAgents,
         "send_message" | "send_voice" | "send_file" | "ask_user" => Family::Channel,
@@ -184,10 +178,6 @@ pub(crate) fn main_arg(name: &str, args: &Value) -> Option<String> {
                 }
             })
         }
-        "workflow_control" => match (args["op"].as_str(), found) {
-            (Some(op), Some(id)) => Some(format!("{op} {id}")),
-            (op, id) => id.or(op.map(String::from)),
-        },
         _ => found,
     }
 }

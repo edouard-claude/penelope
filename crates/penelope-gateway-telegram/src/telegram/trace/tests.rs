@@ -65,11 +65,6 @@ fn the_main_argument_follows_the_family() {
             json!({"spec": "0 9 * * *"}),
             Some("0 9 * * *"),
         ),
-        (
-            "workflow_control",
-            json!({"op": "pause", "run_id": "r1"}),
-            Some("pause r1"),
-        ),
         ("job_wait", json!({"job": "j1"}), Some("j1")),
         (
             "sub_agent_spawn",

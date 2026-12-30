@@ -16,7 +16,6 @@
 //! cible  prompt  ─► tour « déclencheur » dans une session neuve à chaque exécution, réponse
 //!                   dans le chat (ou le sujet) d'origine ; échec ou annulation : alerte
 //!        notify  ─► message direct au propriétaire, sans modèle
-//!        workflow ─► run du moteur de workflows
 //! ```
 //!
 //! Un schedule `once` (rappel daté) passe en `done` après son tir. Un tir manqué pendant
@@ -25,7 +24,7 @@
 //! propriétaire, une planification sans `urgent` reste due et part à la fin de la plage,
 //! par le même chemin, groupée avec les autres (`quiet.rs`, #296).
 
-use crate::workflow::Context;
+use crate::agents::Context;
 use penelope_app::bus::ChannelDelivery;
 use penelope_app::bus::Origin;
 use penelope_app::helpers::owner_origin_of;
@@ -253,9 +252,6 @@ pub async fn tick_after(
     }
     s.kv_set("scheduler.event_cursor", &to.to_string()).await?;
     cancelled_triggers(d, ports).await?;
-    if let Err(error) = crate::workflow::vigilance::check(s, &ports.messenger).await {
-        tracing::warn!(%error, "surveillance des workflows");
-    }
     quiet::flush(d, ports, batch, &mut report).await?;
     Ok(report)
 }
@@ -391,7 +387,7 @@ pub use outcome::{
     final_already_sent, may_end_silent, repeats, trigger_outcome, trigger_outcome_of,
 };
 use quiet::Batch;
-use templating::{items_lines, substitute, template_params, tool_payload};
+use templating::{items_lines, substitute, tool_payload};
 pub use triggers::mcp_subscribe::{SubscribeState, resource_payload, subscription_state};
 use triggers::{
     backfills, event, event_cursor, events_between, fetch, last_event_id, poll, retriggers,

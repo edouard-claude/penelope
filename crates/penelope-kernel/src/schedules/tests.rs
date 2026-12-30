@@ -21,8 +21,8 @@ fn poll_spec() -> Value {
     })
 }
 
-fn workflow_target() -> Value {
-    json!({"type":"workflow","workflowId":"ticket-to-deploy","params":{}})
+fn prompt_target() -> Value {
+    json!({"type":"prompt","prompt":"analyser le ticket"})
 }
 
 #[tokio::test]
@@ -182,7 +182,7 @@ async fn validation_rejects_bad_specs() {
         s.create(
             TriggerKind::McpPoll,
             json!({"server":"x"}),
-            workflow_target(),
+            prompt_target(),
             json!({})
         )
         .await
@@ -197,7 +197,7 @@ async fn validation_rejects_bad_specs() {
         )
         .await
         .unwrap_err()
-        .contains("workflowId")
+        .contains("target.type")
     );
 }
 
@@ -253,7 +253,7 @@ async fn ca_12_4_poll_fires_once_per_item() {
         .create(
             TriggerKind::McpPoll,
             poll_spec(),
-            workflow_target(),
+            prompt_target(),
             json!({"retrigger_on_change": true}),
         )
         .await
@@ -302,7 +302,7 @@ async fn seeding_marks_existing_items_without_firing() {
         .create(
             TriggerKind::McpPoll,
             poll_spec(),
-            workflow_target(),
+            prompt_target(),
             json!({}),
         )
         .await
@@ -326,7 +326,7 @@ async fn seeding_marks_existing_items_without_firing() {
         .create(
             TriggerKind::McpPoll,
             poll_spec(),
-            workflow_target(),
+            prompt_target(),
             json!({}),
         )
         .await
@@ -357,7 +357,7 @@ async fn coalescing_groups_notifications_only() {
         .create(
             TriggerKind::McpPoll,
             poll_spec(),
-            workflow_target(),
+            prompt_target(),
             json!({}),
         )
         .await
@@ -640,4 +640,62 @@ async fn mcp_subscribe_is_validated_and_pushed_not_due() {
     let again = s.get(&ok.id).await.unwrap().unwrap();
     assert_eq!(again.kind, TriggerKind::McpSubscribe);
     assert_eq!(again.spec["uri"], "mail://inbox");
+}
+
+#[tokio::test]
+async fn retired_targets_never_turn_into_prompts() {
+    let s = schedules(TestClock::default());
+    assert!(
+        s.create(
+            TriggerKind::Cron,
+            json!({"expr":"0 8 * * *"}),
+            json!({"type":"prompt","prompt":"outil","livrable":" run "}),
+            json!({})
+        )
+        .await
+        .is_err()
+    );
+    for kind in ["workflow", "prompt", "notify"] {
+        assert!(
+            s.create(
+                TriggerKind::Cron,
+                json!({"expr":"0 8 * * *"}),
+                json!({"type":kind,"workflowId":"old","prompt":"x","template":"x"}),
+                json!({})
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(s.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retired_calendar_is_inert_even_before_polling() {
+    let s = schedules(TestClock::default());
+    let sched = s
+        .create(
+            TriggerKind::McpPoll,
+            poll_spec(),
+            prompt_target(),
+            json!({}),
+        )
+        .await
+        .unwrap();
+    let target = json!({"type":"workflow","workflowId":"old"}).to_string();
+    s.store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE schedules SET target=?1,next_run='1970-01-01'",
+                [target],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(s.due().await.unwrap().is_empty());
+    assert!(s.list().await.unwrap().is_empty());
+    assert!(s.get(&sched.id).await.unwrap().is_none());
+    assert!(!s.set_state(&sched.id, "active").await.unwrap());
+    assert!(!s.set_origin(&sched.id, json!({})).await.unwrap());
 }

@@ -478,7 +478,6 @@ fn phone_read(p: &Value) -> Reply {
             &[
                 "version",
                 "sessions_active",
-                "runs_active",
                 "approvals_pending",
                 "turns_queued",
                 "mcp_ready",
@@ -666,7 +665,6 @@ fn phone_request(mut packet: Value) -> Value {
                         "uptime_s",
                         "config_generation",
                         "sessions_active",
-                        "runs_active",
                     ],
                 ),
                 "mcp.auth" => subset(&mut data, &["server", "url", "authorized"]),

@@ -72,11 +72,9 @@ impl TurnIntake for Core {
         approval_id: &str,
         origin: &Origin,
     ) -> anyhow::Result<Option<TurnId>> {
-        // Un run de workflow reprend par son pilote, pas par un tour de conversation.
-        if let Ok(Some(sess)) = self.services.sessions.get(session_id).await
+        if let Some(sess) = self.services.sessions.get(session_id).await?
             && sess.kind == penelope_kernel::session::SessionKind::WorkflowRun
         {
-            self.workflows.wake();
             return Ok(None);
         }
         // La carte d'un sous-agent en arrière-plan : son job attend la décision (#422).

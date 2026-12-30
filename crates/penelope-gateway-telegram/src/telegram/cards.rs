@@ -428,7 +428,6 @@ pub(super) fn schedules_text(v: &Value) -> String {
         let what = match target["type"].as_str().unwrap_or("?") {
             "notify" => target["template"].as_str().unwrap_or("").to_string(),
             "prompt" => target["prompt"].as_str().unwrap_or("").to_string(),
-            "workflow" => format!("workflow {}", target["workflowId"].as_str().unwrap_or("?")),
             other => other.to_string(),
         };
         t.push_str(&format!(

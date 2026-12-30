@@ -496,14 +496,6 @@ impl TelegramGateway {
                 {
                     return Ok(());
                 }
-                // « vas-y » tapé alors que la carte a déjà lancé le run (#302) : l'état,
-                // sans tour de modèle.
-                if self
-                    .plan_go_typed(chat_id, topic_id, message_id, &text)
-                    .await?
-                {
-                    return Ok(());
-                }
 
                 // Profil vide : l'accueil est proposé une fois, sans retenir le message.
                 if s.kv_get("tg.onboard.proposed").await?.is_none()
@@ -684,9 +676,7 @@ impl TelegramGateway {
         Ok(())
     }
 
-    /// Une réponse attendue dans ce chat : titre de session, accueil, formulaire, saisie
-    /// de workflow, raison de refus. `true` : le message y a répondu, il ne part pas en
-    /// tour.
+    /// Réponses de formulaire, accueil, titre ou motif de refus.
     async fn awaited_answer(
         self: &Arc<Self>,
         chat_id: i64,
@@ -738,29 +728,6 @@ impl TelegramGateway {
             && !raw.is_empty()
         {
             self.form_input(chat_id, &raw, Some(text)).await?;
-            return Ok(true);
-        }
-        // Une saisie était attendue par une étape `user` de workflow.
-        let input_key = format!("tg.await_input.{chat_id}");
-        if let Some(raw) = s.kv_get(&input_key).await?
-            && !raw.is_empty()
-        {
-            s.kv_set(&input_key, "").await?;
-            let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-            let note = match penelope_orchestrator::workflow::answer(
-                &penelope_daemon::workflow::context_of(&self.daemon),
-                v["run"].as_str().unwrap_or_default(),
-                v["visit"].as_str().unwrap_or_default(),
-                v["choice"].as_str().unwrap_or_default(),
-                Some(text),
-            )
-            .await
-            {
-                Ok(()) => "✔️ Réponse transmise au workflow.".to_string(),
-                Err(e) => format!("ℹ️ {e}"),
-            };
-            self.reply(chat_id, topic_id, Some(message_id), &note)
-                .await?;
             return Ok(true);
         }
 

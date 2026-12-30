@@ -119,7 +119,7 @@ async fn fire(w: &World, target: Value) -> (String, TurnOutcome) {
         .await
         .unwrap();
     w.clock.advance_ms(3_600_500);
-    let cx = penelope_daemon::workflow::context_of(&w.d.core);
+    let cx = penelope_daemon::runtime::context_of(&w.d.core);
     penelope_orchestrator::scheduler::tick(&cx, &w.d.slots.scheduler())
         .await
         .unwrap();

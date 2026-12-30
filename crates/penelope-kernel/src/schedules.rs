@@ -1,7 +1,7 @@
 //! Déclencheurs et jobs planifiés (§12.9).
 //!
 //! Types : `cron`, `interval`, `mcp_poll`, `watch_file`, `event`, `webhook`, `mcp_subscribe`.
-//! Cibles : `prompt`, `workflow`, `notify`.
+//! Cibles prompt et notify.
 //!
 //! `webhook` (#294) : un service extérieur pousse un corps JSON sur `POST /hook/<jeton>`,
 //! signé en HMAC-SHA256 par un secret rangé dans le magasin de secrets ; la spécification
@@ -96,7 +96,6 @@ pub mod subscribe {
     pub const DEFAULT_EVERY_MS: u64 = 60_000;
     /// Fenêtre de regroupement des notifications.
     pub const DEFAULT_WINDOW_MS: u64 = 30_000;
-    /// Tirs d'un `prompt` ou d'un `workflow` par heure glissante ; le surplus est notifié.
     pub const DEFAULT_MAX_PER_HOUR: u64 = 20;
 }
 
@@ -104,22 +103,29 @@ pub mod subscribe {
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
     Prompt,
-    Workflow,
     Notify,
 }
 
 impl TargetKind {
+    /// Une cible V1, même déguisée en prompt ou en notification, reste inerte.
+    pub fn of(target: &Value) -> Option<Self> {
+        if target.get("workflowId").is_some()
+            || target["livrable"].as_str().map(str::trim) == Some("run")
+        {
+            return None;
+        }
+        Self::parse(target["type"].as_str()?)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             TargetKind::Prompt => "prompt",
-            TargetKind::Workflow => "workflow",
             TargetKind::Notify => "notify",
         }
     }
     pub fn parse(s: &str) -> Option<TargetKind> {
         Some(match s {
             "prompt" => TargetKind::Prompt,
-            "workflow" => TargetKind::Workflow,
             "notify" => TargetKind::Notify,
             _ => return None,
         })
@@ -155,10 +161,7 @@ impl Schedule {
     }
 
     pub fn target_kind(&self) -> Option<TargetKind> {
-        self.target
-            .get("type")
-            .and_then(|t| t.as_str())
-            .and_then(TargetKind::parse)
+        TargetKind::of(&self.target)
     }
 
     /// Chemin d'un déclencheur `webhook` (`/hook/<jeton>`), s'il en a un.
@@ -279,17 +282,10 @@ impl Schedule {
             }
         }
 
+        if self.target.get("workflowId").is_some() {
+            return Err("workflowId interdit".into());
+        }
         match self.target_kind() {
-            Some(TargetKind::Workflow) => {
-                if self
-                    .target
-                    .get("workflowId")
-                    .and_then(|v| v.as_str())
-                    .is_none()
-                {
-                    return Err("`workflowId` est obligatoire pour une cible workflow".into());
-                }
-            }
             Some(TargetKind::Prompt) => {
                 if self.target.get("prompt").and_then(|v| v.as_str()).is_none() {
                     return Err("`prompt` est obligatoire".into());
@@ -469,7 +465,10 @@ impl ScheduleStore {
                 let rows = st.query_map([now], row_to_schedule)?;
                 let mut v = Vec::new();
                 for r in rows {
-                    v.push(r?);
+                    let sched = r?;
+                    if sched.target_kind().is_some() {
+                        v.push(sched)
+                    }
                 }
                 Ok(v)
             })
@@ -490,7 +489,10 @@ impl ScheduleStore {
                        AND kind IN ('cron', 'interval', 'mcp_poll')"
                 ))?;
                 let rows = st.query_map([], row_to_schedule)?;
-                Ok(rows.filter_map(Result::ok).collect())
+                Ok(rows
+                    .filter_map(Result::ok)
+                    .filter(|s| s.target_kind().is_some())
+                    .collect())
             })
             .await?;
         let (mut rearmed, mut stuck) = (Vec::new(), Vec::new());
@@ -543,7 +545,10 @@ impl ScheduleStore {
                 let rows = st.query_map([], row_to_schedule)?;
                 let mut v = Vec::new();
                 for r in rows {
-                    v.push(r?);
+                    let sched = r?;
+                    if sched.target_kind().is_some() {
+                        v.push(sched)
+                    }
                 }
                 Ok(v)
             })
@@ -553,7 +558,9 @@ impl ScheduleStore {
     pub async fn get(&self, id: &str) -> penelope_store::Result<Option<Schedule>> {
         let id = id.to_string();
         self.store
-            .read(move |c| schedules::get(c, &id, row_to_schedule))
+            .read(move |c| {
+                Ok(schedules::get(c, &id, row_to_schedule)?.filter(|s| s.target_kind().is_some()))
+            })
             .await
     }
 
@@ -713,10 +720,6 @@ impl ScheduleStore {
                     union > 0 && a.intersection(&b).count() as f64 / union as f64 >= 0.8
                 }
                 Some("notify") => other.get("template") == target.get("template"),
-                Some("workflow") => {
-                    other.get("workflowId") == target.get("workflowId")
-                        && other.get("params") == target.get("params")
-                }
                 _ => false,
             }
         };
@@ -734,6 +737,7 @@ impl ScheduleStore {
         let (id, state, now) = (id.to_string(), state.to_string(), self.clock.now_rfc3339());
         self.store
             .write(move |tx| {
+                if schedules::get(tx,&id,row_to_schedule)?.is_none_or(|s|s.target_kind().is_none()){return Ok(false)}
                 if state == "active" && tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?1 AND kind='event' AND state NOT IN ('active','deleted'))",
                     [&id], |r| r.get::<_,bool>(0))? {
@@ -759,20 +763,13 @@ impl ScheduleStore {
         let (id, now) = (id.to_string(), self.clock.now_rfc3339());
         self.store
             .write(move |tx| {
-                let target: Option<String> = tx
-                    .query_row(
-                        "SELECT target FROM schedules WHERE id = ?1 AND state != 'deleted'",
-                        [&id],
-                        |r| r.get(0),
-                    )
-                    .ok();
-                let Some(target) = target else {
+                let Some(schedule) = schedules::get(tx, &id, row_to_schedule)? else {
                     return Ok(false);
                 };
-                let mut v: Value = serde_json::from_str(&target).unwrap_or_else(|_| json!({}));
-                if !v.is_object() {
-                    v = json!({});
+                if schedule.target_kind().is_none() || schedule.state == "deleted" {
+                    return Ok(false);
                 }
+                let mut v = schedule.target;
                 v["origin"] = origin;
                 tx.execute(
                     "UPDATE schedules SET target = ?2, updated_at = ?3 WHERE id = ?1",

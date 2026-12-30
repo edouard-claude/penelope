@@ -17,7 +17,7 @@
 {"type":"outcome","step":17,"input":"rpc : mcp.list","result":{"servers":[{"name":"absent","state":"on_demand","transport":"stdio","tools":0,"running":false,"lazy":true,"keychain":false,"protocol":null,"calls":0,"errors":0,"p95_ms":"{{ms}}","last_error":"aucun faux serveur"},{"name":"tickets","state":"ready","transport":"stdio","tools":1,"running":true,"lazy":true,"keychain":false,"protocol":"2025-06-18","calls":0,"errors":0,"p95_ms":"{{ms}}","last_error":null}],"invalid":[],"dir":"{{home}}/data/mcp.d"}}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
-{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"runs_resumed":0,"tool_jobs_lost":0,"turns_requeued":0}}
+{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"tool_jobs_lost":0,"turns_requeued":0}}
 {"type":"event","session":null,"seq":2,"kind":"import.hermes","payload":{"counts":{"mcp.failed":1,"mcp.ok":1,"mémoire.imported":2,"skill.imported":1},"root":"{{home}}/data/workspace/hermes","secrets":1}}
 {"type":"file","path":"hermes/config.yaml","bytes":146,"content":"mcp_servers:\n  tickets:\n    command: /opt/mcp/tickets\n    env:\n      TICKETS_TOKEN: \"tok_1234567890abcdef\"\n  absent:\n    command: /opt/mcp/absent\n"}
 {"type":"file","path":"hermes/memories/MEMORY.md","bytes":28,"content":"La prod tourne sous Debian.\n"}

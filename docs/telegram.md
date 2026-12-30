@@ -60,11 +60,8 @@ variables = ["intention", "action"]
 | `destructive_confirm` | Seconde confirmation d'un geste destructeur | Confirmer, Annuler |
 | `plan_proposal` | Un plan est proposé avant exécution | Appliquer, Réviser, Rejeter |
 | `deploy_gate` | Porte avant déploiement | Déployer, Attendre la review, Annuler |
-| `run_card` | Carte vivante d'un run | Pause, Reprendre, Annuler, Trace, Relancer l'étape |
-| `run_done` | Run terminé | Trace, Relancer |
-| `run_blocked` | Run bloqué | Réessayer, Passer l'étape, Annuler |
 | `incident` | Incident pendant un run | Rollback, Réessayer, Laisser |
-| `ticket_detected` | Un ticket est détecté ; émis par une planification `notify` (`mcp_subscribe`, #293) avec les boutons de planification : Relire maintenant, Voir la planification | Lancer le workflow, Ignorer, Plus tard |
+| `ticket_detected` | Un ticket est détecté ; émis par une planification `notify` (`mcp_subscribe`, #293) avec les boutons de planification : Relire maintenant, Voir la planification | Relire maintenant, Voir la planification |
 | `question` | Question libre au propriétaire | Répondre |
 | `form` | Un champ de formulaire | Précédent, Suivant, Envoyer, Renoncer |
 | `mcp_oauth_required` | Un serveur MCP demande une autorisation | Ouvrir, Coller l'URL, Annuler |
@@ -75,7 +72,6 @@ variables = ["intention", "action"]
 | `memory_proposal` | Des souvenirs sont proposés à la promotion (un changement de défaut de pratique, par exemple) | Accepter, Modifier, Refuser |
 | `learned` | Ce qui a été appris récemment | — |
 | `schedule_preview` | Un déclencheur planifié est proposé | Créer, Annuler |
-| `workflow_preview` | Un workflow est proposé | Enregistrer, Lancer une fois, Rejeter |
 | `budget_alert` | Un seuil de budget est franchi | — |
 | `mcp_status` | Tableau des serveurs MCP | — |
 | `digest` | Digest du matin | — |
@@ -181,7 +177,7 @@ commande à compléter, comme `/retiens `. Les textes longs (digest, audit) renv
 ## Formulaires
 
 Un formulaire est engendré depuis un **JSON Schema**, pas écrit à la main : c'est le même
-schéma qui sert à l'élicitation MCP et aux paramètres de workflow. Les champs requis
+schéma qui sert à l'élicitation MCP. Les champs requis
 apparaissent dans l'ordre du tableau `required`, puis les optionnels par ordre
 alphabétique, pour que l'ordre soit stable d'une fois sur l'autre.
 
@@ -243,7 +239,7 @@ chat et son propre sujet : le foyer ne sert qu'à ce qui n'en a pas. Le chat pri
 ## Commandes
 
 Une quarantaine de commandes, groupées par famille : session, modèles, mémoire, MCP,
-skills, workflows, planification, HITL, système. Chacune est reliée à une méthode RPC, et
+skills, planification, HITL, système. Chacune est reliée à une méthode RPC, et
 un test vérifie que **toutes** le sont : une commande sans méthode serait une impasse.
 
 ```
@@ -252,7 +248,6 @@ un test vérifie que **toutes** le sont : une commande sans méthode serait une 
 /note /retiens /oublie /recall /appris /pratique /dream /intentions /mien /forget /accueil /audit
 /mcp /mcp auth /p
 /skills /skill
-/wf /run /runs /resume
 /schedules
 /approvals /policies /quiet
 /status /doctor /config /logs /restart /upgrade /secret /secrets
@@ -264,17 +259,9 @@ un bouton par élément actionnable, le message redessiné en place après chaqu
 Annuler » pour tout geste risqué (supprimer, oublier, fermer, redémarrer, installer ou
 annuler une mise à jour).
 
-```
-Workflows (4)
-[ ▶️ Construire puis vérifier ] [ ℹ️ ]
-[ ▶️ Revue                     ] [ ℹ️ ]
-```
-
 | Commande | Écran |
 |---|---|
 | `/help` | familles, puis un bouton par commande |
-| `/wf`, `/run` | ▶️ prépare un plan en conversation, ℹ️ étapes et paramètres ; `/run <workflow>` accepte aussi des paramètres dans la demande |
-| `/runs`, `/resume` | état et étape de chaque run, ⏸ ▶️ ⏹ (confirmé), 🔎 détail ; `/resume` ne montre que les runs en pause ou bloqués |
 | `/schedules` | ⚡ déclencher, ⏸/▶️, 📍 livrer dans cette conversation, 🗑 (confirmé) ; où livre chaque planification, sa dernière erreur et ses échecs de suite ; 🔔 : `urgent`, part même pendant les heures calmes ; `/schedules ici <id>` dans un sujet l'y déplace ; une exécution en échec arrive en alerte avec « Relancer maintenant » au premier échec, quand la raison change et aux paliers (5, 20, 100), puis « rétablie » au retour |
 | `/mcp` | par serveur : détail, 🔄 redémarrer, 🧪 tester ; le détail ajoute 📜 journal, ⏻ activer ou désactiver, 🔐 autoriser |
 | `/model` | profil actif et principal ; ● l'actif (dupliquer, renommer, garde Codex confirmée, supprimer confirmé), ○ un autre (bascule confirmée), « + Nouveau profil » ; familles 💬 Conversation, ⚙️ Travail de fond, 🎨 Médias, 🏠 Local / voix, chaque rôle avec son modèle effectif et sa raison (✓ suit le principal, ✎ surcharge, ⚡ capacité, 🏠 local, ⛔ garde Codex), un appui : « suivre le principal » ou « choisir un modèle » (fournisseur, puis modèle avec prix et fenêtre, 🔎 chercher) ; 🔁 modèle principal, 📋 tout voir, ⚠️ écarts des 24 h ; 📌 cette session (épinglage) ; `/model profil <nom>`, `/model profil nouveau <nom>`, `/model <cible> <modèle>` (#334) |
@@ -358,15 +345,7 @@ pas seul), puis dit ce qui a été arrêté (« ⏹ Tour arrêté, 26 message(s)
 annulé(s). ») et nomme les autres runs qui restent ouverts, avec leur identifiant et leur
 état.
 
-`/stop tout` vide en plus les files des autres sessions du chat **et des sous-agents dont
-le parent est dans ce chat**, met en pause les runs `running`, et **nomme** les runs
-ouverts qu'il ne touche pas (`blocked`, `paused`) : ceux-là ne sont jamais annulés à ta
-place, puisqu'un run annulé ne se reprend pas. `/run cancel <id>` en finit, la carte du
-run permet de réessayer ou de passer l'étape.
-
-Quand des runs restent ouverts, l'écran des runs suit la réponse : un bouton par run
-(⏸ mettre en pause, ▶️ reprendre, ⏹ arrêter sous confirmation). « Laisser », c'est ne pas
-cliquer.
+`/stop tout` vide aussi les files des autres sessions du chat et des sous-agents dont le parent est dans ce chat.
 
 Un run ouvert, quel que soit son état, empêche la réponse « Rien à arrêter » : c'est
 précisément le run **bloqué** qui paraît « en cours » (issue #155). Les **ingestions de
@@ -451,49 +430,12 @@ Derrière le canal, la file refuse un tour `message` sans texte ni image
 Une adresse de retour OAuth collée (`code=` et `state=`, avec ou sans `http://`) termine
 l'autorisation en attente et ne part jamais vers le modèle.
 
-Un workflow proposé en conversation passe par `workflow_plan`. Sa carte affiche le but,
-les étapes typées, la version et l'empreinte de la révision dans le même sujet. Une
-réponse corrige le plan ; une nouvelle carte remplace la version courante. « Vas-y (vN) »
-approuve la révision montrée et lance **un** run qui l'exécute en phases (voir
-[Workflows](workflows.md#plan-approuvé-exécuté-en-phases)) ; un second clic est déjà
-traité. Le bouton d'une autre révision est refusé comme clic périmé, même si son numéro
-de version est repris par un plan suivant. Après la spécification, les tests et le code,
-une carte d'OK attend dans le sujet avec la sortie de la phase : « Continuer », « Laisse
-filer » (plus de carte d'OK jusqu'au prochain point dur) ou « Arrêter ». Un plan qui écrit
-du code est ensuite livré en dev (PR, CI, E2E) : chaque étape qui échoue pose une carte
-« livraison bloquée » avec « Réessayer » et « Arrêter », et ce qui manque (forgeur,
-branche, jeton) est demandé clé par clé sur la carte. Après l'E2E, le bilan vérifié arrive
-avec « Proposer la PR prod », « Re-vérifier » et « Refuser » : rien ne part vers la
-production sans ce clic, et un bilan périmé refait PR, CI et E2E avant de reposer une
-carte neuve (voir [Gate de production](workflows.md#gate-de-production)). `/stop` dans la
-conversation met en pause les runs des plans qu'elle a lancés.
-`workflow_start` ne lance plus directement depuis Telegram.
-Les approbations d'outils d'un run gardent aussi cette destination : la carte, le clic
-Autoriser ou Refuser, « Déjà tranché », la seconde confirmation destructive et la réponse
-de budget reviennent dans le sujet du run. La destination de la carte est conservée en
-base pour un clic après redémarrage ; si elle manque, l'origine enregistrée du run sert
-de repli, puis la session. Une raison de refus tapée dans un autre sujet ne tranche pas
-l'approbation.
-
-```
-▶️ Lancer « Ticket → correctif → déploiement » ? (ticket-to-deploy)
-Paramètres
-- ticket_id : 7647
-- ticket_url : https://…/issues/7647
-Brief
-Export CSV vide depuis la 2.3 ; piste : filtre de dates.
-[ ▶️ Lancer ] [ ⏸ Pas encore ]
-```
-
-Une question de workflow qui attend un formulaire (`input: "form:<id>"`) s'ouvre au
-clic sur le choix : un champ par écran, boutons pour une énumération ou un booléen, un
-message pour le reste, « Précédent » et « Passer », récapitulatif puis « Envoyer ». La
-saisie est validée contre son schéma avant de repartir au workflow.
+Les demandes d’accord reviennent dans la conversation concernée. Une ancienne carte ne permet pas de lancer un graphe.
 
 ## Sujets
 
-Dans un groupe avec sujets activés, chaque run ou session longue peut recevoir son propre
-fil. Les cartes du run y restent groupées au lieu de se mélanger à la conversation.
+Dans un groupe avec sujets activés, chaque session longue peut recevoir son propre
+fil. Les cartes de la session y restent groupées au lieu de se mélanger à la conversation.
 
 Changer de session dans un fil (`/switch`, `/sessions`, `/fork`) ne coupe plus celle
 qu'on quitte : ses tours en file s'exécutent en fond, ce qu'elle produit est retenu, une
@@ -561,7 +503,7 @@ porte en plus une ligne d'état sur l'outil en cours (« ⚙️ shell_exec · ca
 
 **Écarts de modèle** (1.0.47, #333). Un appel servi par un autre modèle que celui du
 profil est dit **une fois**, au moment où il arrive, dans la conversation qu'il concerne
-(celle du tour, du run ; le foyer pour le travail de fond) : « ⚠️ repli sur
+(celle du tour ; le foyer pour le travail de fond) : « ⚠️ repli sur
 `deepseek-v4.1-flash` : `gpt-5.6-sol` en échec après 5 tentatives (…) », « ⚠️ `rêve` part
 sur `deepseek-v4.1-flash` : garde Codex (travail de fond) ». Le retour est dit aussi :
 « ✅ retour sur `gpt-5.6-sol` ». Le cœur verse l'annonce au journal (`model.notice`), le

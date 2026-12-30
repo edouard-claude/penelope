@@ -37,7 +37,13 @@ impl penelope_agent::SessionModes for KvModes {
 
     async fn of_turn(&self, session_id: &str, run_id: Option<&str>) -> ApprovalMode {
         let unattended = match run_id {
-            Some(run) => penelope_app::autonomy::checked(&self.0, run).await,
+            Some(run) => penelope_app::mission::load(&self.0, session_id)
+                .await
+                .filter(|m| {
+                    m.state == penelope_app::mission::State::Running
+                        && m.public_id().as_deref() == Some(run)
+                })
+                .map(|_| true),
             None => penelope_app::mission::checked_running(&self.0, session_id).await,
         };
         match unattended {
@@ -110,7 +116,7 @@ pub fn rule_note(r: &penelope_hitl::PolicyRule, now_ms: i64) -> Option<String> {
 
 #[cfg(test)]
 mod list_allow_tests {
-    use penelope_agent::{declared_allow, local_draft_allow};
+    use penelope_agent::declared_allow;
 
     fn cfg_with(allow: &[&str], network: &[&str]) -> penelope_kernel::config::Config {
         let mut c = penelope_kernel::config::Config::default();
@@ -161,9 +167,10 @@ mod list_allow_tests {
     }
 
     #[test]
-    fn preparing_a_plan_needs_no_prior_approval_but_starting_does() {
-        assert!(local_draft_allow("workflow_plan").is_some());
-        assert!(local_draft_allow("workflow_start").is_none());
+    fn retired_tools_have_no_declared_permission() {
+        for name in ["workflow_plan", "workflow_start"] {
+            assert!(declared_allow(&cfg_with(&[], &[]), name, &serde_json::json!({})).is_none());
+        }
     }
 
     /// #545 : un choix de session illisible ne retombe pas sur une configuration plus large.

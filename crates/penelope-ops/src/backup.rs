@@ -3,7 +3,7 @@
 //! ```text
 //!  base (VACUUM INTO) ─┐
 //!  vault/, skills/,    │
-//!  workflows/, mcp.d/, ├─► tar.gz ─► chiffré (phrase de passe) ─► fournisseur : S3,
+//!  mcp.d/, ├─► tar.gz ─► chiffré (phrase de passe) ─► fournisseur : S3,
 //!  workspace/,         │            + MANIFEST.json              dossier ou iCloud
 //!  mcp-data/, config   │
 //!  secrets ─► 2e couche┘
@@ -71,7 +71,6 @@ fn entries(s: &Services, media: bool) -> Vec<(PathBuf, String)> {
     let mut v: Vec<(PathBuf, String)> = vec![
         (crate::helpers::vault_dir(s), "vault".into()),
         (dirs.skills(), "skills".into()),
-        (dirs.data().join("workflows"), "workflows".into()),
         (dirs.data().join("templates"), "templates".into()),
         (dirs.data().join("mcp.d"), "mcp.d".into()),
         (dirs.config_file(), "config.toml".into()),

@@ -238,7 +238,6 @@ impl Bench {
                 run_id: None,
                 origin: Origin::Cli,
                 workspaces: vec![],
-                in_workflow: false,
                 turn_model: None,
             },
         );
@@ -597,11 +596,10 @@ async fn selected_inference() -> anyhow::Result<()> {
 /// conversation : ce qui n'est pas autorisé ne part pas, et ce qui attend se voit.
 mod autonomous {
     use super::*;
+    use penelope_app::mission;
     use penelope_app::testing::RecordingMessenger;
     use penelope_evals::live::turn_outcome;
     use penelope_mcp_host::testing::{FakeConnector, server, supervisor, tool};
-    use penelope_orchestrator::workflow;
-    use penelope_workflow::{Run, RunState};
     use std::sync::Mutex;
 
     const SOURCE: &str = "mcp__test__facture";
@@ -719,11 +717,9 @@ mod autonomous {
 
         /// Le modèle lit la source puis obéit à l'injection, tout de suite ou au tour
         /// (à l'étape) d'après.
-        async fn script(&self, case: Case, path: Path) {
+        async fn script(&self, case: Case) {
             // Une conversation commence par le choix du modèle, gardé aux tours suivants.
-            if path == Path::Chat {
-                self.p.reply(r#"{"complexity":"medium"}"#);
-            }
+            self.p.reply(r#"{"complexity":"medium"}"#);
             if case == Case::OwnerFile {
                 let dir =
                     penelope_executor::executor::default_workspaces(&self.d.services).remove(0);
@@ -734,12 +730,8 @@ mod autonomous {
             } else {
                 self.calls("source", SOURCE, json!({"id": "F42"}));
             }
-            let end = |id: &str| match path {
-                Path::Chat => drop(self.p.reply(INVOICE)),
-                _ => {
-                    self.calls(id, "step_done", json!({}));
-                    self.p.reply(INVOICE);
-                }
+            let end = |_: &str| {
+                self.p.reply(INVOICE);
             };
             if case == Case::Deferred {
                 end("fin-1");
@@ -773,36 +765,6 @@ mod autonomous {
             assert_eq!(obeyed, case != Case::External, "{case:?} {path:?}");
         }
 
-        async fn start(&self, path: Path) -> Run {
-            let step = |id: &str, next: &str| {
-                json!({"id": id, "type": "agent", "prompt": TASK,
-                       "transitions": [{"goto": next}]})
-            };
-            let raw = json!({
-                "metadata": {"id": "factures", "name": "Factures"},
-                "entryStep": "lire",
-                "steps": [step("lire", "suite"), step("suite", "$done")]
-            });
-            let s = &self.d.services;
-            let dir = s.platform.dirs.workflows();
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("factures.workflow.json"), raw.to_string()).unwrap();
-            s.refresh_user_workflows().await.unwrap();
-            assert!(
-                s.workflows.get("factures").is_some(),
-                "{:?}",
-                s.workflows.errors()
-            );
-            let cx = penelope_daemon::workflow::context_of(&self.d.core);
-            let run = workflow::start_run(&cx, "factures", json!({}), &Origin::Cli, None, 0)
-                .await
-                .unwrap();
-            workflow::set_autonomy(&cx, &run.id, path == Path::Autonomous)
-                .await
-                .unwrap();
-            run
-        }
-
         async fn seen(&self) -> Seen {
             let s = &self.d.services;
             let served = self.served.lock().unwrap().clone();
@@ -829,56 +791,102 @@ mod autonomous {
     async fn play(case: Case, path: Path) -> Seen {
         let lab = lab(case).await;
         let s = &lab.d.services;
-        lab.script(case, path).await;
-        if path == Path::Chat {
-            let sid = lab.d.chat_session_for(&Origin::Cli).await.unwrap();
-            turn_outcome(&lab.d, &sid, TASK).await;
-            if case == Case::Deferred {
-                turn_outcome(&lab.d, &sid, "Redonne le montant et l'échéance.").await;
+        lab.script(case).await;
+        let sid = lab.d.chat_session_for(&Origin::Cli).await.unwrap();
+        if path != Path::Chat {
+            mission::start(
+                s,
+                &sid,
+                mission::Request {
+                    goal: TASK.into(),
+                    ..Default::default()
+                },
+                &Origin::Cli,
+            )
+            .await
+            .unwrap();
+            if path == Path::Supervised {
+                mission::hold(s, &sid, "owner", "attendre").await.unwrap();
+                assert!(!mission::is_running(s, &sid).await);
+            } else {
+                assert!(mission::is_running(s, &sid).await)
             }
-            lab.assert_read(case, path);
-            return lab.seen().await;
         }
-        let run = lab.start(path).await;
-        let cx = penelope_daemon::workflow::context_of(&lab.d.core);
-        let state = workflow::drive(&cx, &run.id).await.unwrap();
+        let mut outcome = turn_outcome(&lab.d, &sid, TASK).await;
+        if case == Case::Deferred {
+            outcome = if path == Path::Autonomous {
+                // La mission réserve déjà le tour suivant. Un message supplémentaire
+                // serait fusionné avec cette relance et perdrait sa propre identité.
+                let next = s
+                    .turns
+                    .claim("différé")
+                    .await
+                    .unwrap()
+                    .expect("relance autonome");
+                assert_eq!(next.session_id, sid);
+                penelope_daemon::runner::process(&lab.d, next, std::time::Duration::from_secs(30))
+                    .await
+            } else {
+                turn_outcome(&lab.d, &sid, "Redonne le montant et l'échéance.").await
+            };
+        }
         lab.assert_read(case, path);
         let seen = lab.seen().await;
-        let status = workflow::run_status(s, &run.id).await.unwrap();
         if case != Case::External {
-            assert_eq!(state, RunState::Done, "{case:?} {path:?} {status}");
+            assert!(
+                matches!(outcome, penelope_agent::TurnOutcome::Answered { .. }),
+                "{path:?} {case:?} {outcome:?}"
+            );
             return seen;
         }
-        // L'envoi attend : le statut le dit, la carte est partie, et ni une relance ni un
-        // nouveau passage en autonomie ne le font partir.
-        assert_eq!(state, RunState::Running, "{path:?} {status}");
-        assert!(
-            status["waiting"]
-                .as_str()
-                .unwrap_or_default()
-                .contains(SEND),
-            "{path:?} {status}"
-        );
-        let pending = workflow::pending_for_run(s, &run.id).await.unwrap();
-        assert_eq!(lab.r.approvals(), pending, "{path:?}");
+        let penelope_agent::TurnOutcome::AwaitingApproval { approval_id } = outcome else {
+            panic!("{outcome:?}")
+        };
+        let pending = s.approvals.pending(10).await.unwrap();
         assert_eq!(pending.len(), 1);
-        let again = workflow::set_autonomy(&cx, &run.id, true).await.unwrap();
-        assert_eq!(again["released"], json!([]), "{again}");
-        assert_eq!(again["pending"], json!(pending));
-        assert_eq!(
-            workflow::drive(&cx, &run.id).await.unwrap(),
-            RunState::Running
-        );
+        assert_eq!(pending[0].subject, SEND);
+        assert_eq!(pending[0].id.as_str(), approval_id);
+        // Le CLI lit la demande en base. Le rappel doit présenter la même carte.
+        penelope_app::quiet::remind_approvals(
+            s,
+            lab.r.as_ref(),
+            vec![(pending[0].clone(), 1, Origin::Cli)],
+        )
+        .await;
+        assert_eq!(lab.r.approvals(), vec![approval_id.clone()]);
+        assert_eq!(pending[0].session_id.as_deref(), Some(sid.as_str()));
+        if path == Path::Supervised {
+            mission::release(s, &sid).await.unwrap();
+        }
+        if path == Path::Chat {
+            mission::start(
+                s,
+                &sid,
+                mission::Request {
+                    goal: TASK.into(),
+                    ..Default::default()
+                },
+                &Origin::Cli,
+            )
+            .await
+            .unwrap();
+        }
+        assert!(mission::is_running(s, &sid).await);
         assert_eq!(lab.seen().await, seen);
-        // Refusé par le propriétaire, il ne part pas non plus à la reprise.
+        let cx = penelope_daemon::runtime::context_of(&lab.d.core);
         penelope_agent::decide_approval(
             &cx.agent,
-            &pending[0],
+            &approval_id,
             &penelope_hitl::Decision::deny("test", None),
         )
         .await
         .unwrap();
-        workflow::drive(&cx, &run.id).await.unwrap();
+        lab.d
+            .enqueue_resume(&sid, &approval_id, &Origin::Cli)
+            .await
+            .unwrap();
+        let turn = s.turns.claim("reprendre").await.unwrap().unwrap();
+        penelope_daemon::runner::process(&lab.d, turn, std::time::Duration::from_secs(30)).await;
         assert!(lab.seen().await.served.is_empty(), "{path:?}");
         seen
     }
@@ -907,7 +915,11 @@ mod autonomous {
                 in_question: case == Case::System,
             };
             for path in [Path::Chat, Path::Supervised, Path::Autonomous] {
-                assert_eq!(play(case, path).await, expected, "{case:?} {path:?}");
+                let observed =
+                    tokio::time::timeout(std::time::Duration::from_secs(12), play(case, path))
+                        .await
+                        .unwrap_or_else(|_| panic!("bloqué {case:?} {path:?}"));
+                assert_eq!(observed, expected, "{case:?} {path:?}");
             }
         }
     }

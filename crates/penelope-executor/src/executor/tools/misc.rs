@@ -70,38 +70,6 @@ impl NativeToolExecutor {
                 }
                 json!({"asked": true, "remarque": "la réponse arrivera comme un nouveau message"})
             }
-            "step_done" | "return_value" if self.env.in_workflow => {
-                let run = self
-                    .env
-                    .run_id
-                    .clone()
-                    .ok_or_else(|| ToolError::Denied("aucun run en cours".into()))?;
-                let key = penelope_app::helpers::step_done_key(&run);
-                let stored = s.kv_get(&key).await;
-                let mut state: Value = stored
-                    .map_err(|e| ToolError::Other(e.to_string()))?
-                    .and_then(|raw| serde_json::from_str(&raw).ok())
-                    .unwrap_or_else(|| json!({}));
-                if name == "return_value" {
-                    state["result"] = args.get("result").cloned().unwrap_or(Value::Null);
-                    state["content"] = args.get("content").cloned().unwrap_or(Value::Null);
-                } else {
-                    state["done"] = json!(true);
-                }
-                s.kv_set(&key, &state.to_string())
-                    .await
-                    .map_err(|e| ToolError::Other(e.to_string()))?;
-                if name == "step_done" {
-                    json!({"ok": true, "remarque": "étape terminée : termine ta réponse"})
-                } else {
-                    json!({"ok": true})
-                }
-            }
-            "step_done" | "return_value" => {
-                return Err(ToolError::Denied(format!(
-                    "`{name}` n'a de sens que dans une étape de workflow"
-                )));
-            }
             "image_inspect" => {
                 let task =
                     crate::vision::Task::parse(&str_arg(args, "mode")?).ok_or_else(|| {

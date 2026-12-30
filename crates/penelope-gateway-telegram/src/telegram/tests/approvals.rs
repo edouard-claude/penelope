@@ -267,7 +267,6 @@ async fn every_command_shape_reaches_its_card_without_panic() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: vec![ws.clone()],
-            in_workflow: false,
             turn_model: None,
         },
     );

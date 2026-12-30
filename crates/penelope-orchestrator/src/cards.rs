@@ -143,12 +143,12 @@ pub async fn budget_card(
             s.budget.raise_daily(raised).await?;
         }
         Some("run") => {
-            let run = p["run_id"]
-                .as_str()
-                .or(a.run_id.as_deref())
-                .ok_or_else(|| anyhow::anyhow!("Exécution absente"))?;
-            s.budget.raise_run(run, raised).await?;
-            crate::workflow::control(ctx, run, &penelope_workflow::Control::Resume).await?;
+            let id = a
+                .run_id
+                .as_deref()
+                .filter(|id| id.starts_with("m_"))
+                .ok_or_else(|| anyhow::anyhow!("budget historique en lecture seule"))?;
+            s.budget.raise_run(id, raised).await?;
         }
         _ => {
             let sid = a

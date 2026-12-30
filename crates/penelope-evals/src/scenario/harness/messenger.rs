@@ -7,7 +7,6 @@
 
 use super::{Shared, lock};
 use penelope_app::bus::Origin;
-use penelope_workflow::plan::PlanDraft;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -48,20 +47,6 @@ impl penelope_executor::executor::Messenger for Recorder {
     async fn send_approval(&self, o: &Origin, approval_id: &str) -> Result<(), String> {
         self.push(json!({
             "type": "sent", "kind": "approval", "origin": origin(o), "approval": approval_id,
-        }));
-        Ok(())
-    }
-
-    async fn send_plan_card(
-        &self,
-        o: &Origin,
-        session: &str,
-        draft: &PlanDraft,
-    ) -> Result<(), String> {
-        self.push(json!({
-            "type": "sent", "kind": "plan", "origin": origin(o), "session": session,
-            "workflow": draft.workflow_id, "version": draft.plan.version(),
-            "goal": draft.plan.goal(),
         }));
         Ok(())
     }

@@ -8,7 +8,7 @@
 
 pub mod activity;
 pub mod attempts;
-pub mod autonomy;
+
 pub mod backup_state;
 pub mod bus;
 pub mod catalog_refresh;

@@ -3,18 +3,6 @@
 use super::*;
 use penelope_kernel::time::InstantExt as _;
 
-/// Un déclencheur poussé ou sondé remplit les paramètres d'un run avec un contenu tiers
-/// (#542) : la source que ce run porte dès son lancement.
-fn external_params(kind: TriggerKind) -> Vec<String> {
-    match kind {
-        TriggerKind::Cron | TriggerKind::Interval | TriggerKind::WatchFile => Vec::new(),
-        TriggerKind::McpPoll
-        | TriggerKind::McpSubscribe
-        | TriggerKind::Webhook
-        | TriggerKind::Event => vec![kind.as_str().to_string()],
-    }
-}
-
 /// Déclenche la cible d'un schedule. `items` : éléments d'un `mcp_poll` ; `vars` :
 /// valeurs propres au déclencheur (chemin, événement) ; `batch` : la fournée des heures
 /// calmes du passage, où un tir retenu (#296) dépose sa mention au lieu d'écrire seul.
@@ -27,6 +15,10 @@ pub(super) async fn fire(
     mut batch: Option<&mut Batch>,
 ) -> anyhow::Result<()> {
     let s = &d.services;
+    anyhow::ensure!(
+        sched.target_kind().is_some(),
+        "cible de calendrier non prise en charge"
+    );
     let mut vars = vars.clone();
     // Le corps d'un webhook (#294) ne se substitue dans aucun gabarit : un prompt le
     // reçoit après son texte, encadré comme non fiable (#92).
@@ -47,8 +39,8 @@ pub(super) async fn fire(
         }
     }
     let origin = target_origin(&d.services, sched);
-    // Créneau en retard (#228) : la notification le dit en tête ; un prompt ou un workflow,
-    // dont la réponse viendra plus tard, le disent d'abord au propriétaire. Retenu par les
+    // Créneau en retard (#228) : la notification le dit en tête ; un prompt,
+    // dont la réponse viendra plus tard, le dit d'abord au propriétaire. Retenu par les
     // heures calmes (#296) : la mention courte rejoint la fournée du passage, un seul
     // message par conversation sous l'en-tête, au lieu d'un message par planification.
     let late = vars.get(LATE).cloned();
@@ -59,10 +51,7 @@ pub(super) async fn fire(
         let name = label(&d.services, sched).await;
         match (&held, batch.as_deref_mut(), ports.messenger.get()) {
             (Some(short), Some(batch), _) => {
-                let follow = match sched.target_kind() {
-                    Some(TargetKind::Workflow) => "le workflow démarre maintenant",
-                    _ => "elle part maintenant, sa réponse suivra",
-                };
+                let follow = "elle part maintenant, sa réponse suivra";
                 batch.push(
                     origin.clone(),
                     format!("{name} ({short}) : {follow}."),
@@ -204,24 +193,6 @@ pub(super) async fn fire(
                 .await?;
             d.bus.notify_enqueued();
         }
-        Some(TargetKind::Workflow) => {
-            let orchestrator = ports
-                .orchestrator
-                .get()
-                .ok_or_else(|| anyhow::anyhow!("moteur de workflows non démarré"))?;
-            let params = template_params(&sched.target["params"], &vars, items.first());
-            let sources = external_params(sched.kind);
-            let start = orchestrator.start_workflow(
-                sched.target["workflowId"].as_str().unwrap_or_default(),
-                params,
-                None,
-                &origin,
-                &sources,
-            );
-            crate::workflow::scheduled(&sched.id, start)
-                .await
-                .map_err(anyhow::Error::msg)?;
-        }
         None => anyhow::bail!("cible inconnue"),
     }
     let mut fired = json!({"schedule": sched.id, "target": sched.target["type"]});
@@ -252,6 +223,9 @@ pub async fn create(
     target: Value,
     dedup: Value,
 ) -> Result<Value, String> {
+    if TargetKind::of(&target).is_none() {
+        return Err("cible non prise en charge".into());
+    }
     let twins = s
         .schedules
         .similar(kind, &spec, &target)
@@ -355,7 +329,6 @@ pub async fn label(s: &Services, sched: &Schedule) -> String {
     let text = sched.target["prompt"]
         .as_str()
         .or_else(|| sched.target["template"].as_str())
-        .or_else(|| sched.target["workflowId"].as_str())
         .unwrap_or_default();
     let words: Vec<&str> = text.split_whitespace().take(6).collect();
     if words.is_empty() {

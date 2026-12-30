@@ -208,11 +208,6 @@ pub async fn pinned_model(s: &Services, session_id: &str) -> Option<penelope_llm
 /// lise celle-ci (T30).
 pub const CACHE_TTL_MS: i64 = 5 * 60_000;
 
-/// Clé du `step_done()` / `return_value` d'un run.
-pub fn step_done_key(run_id: &str) -> String {
-    format!("wf.step_done.{run_id}")
-}
-
 // ---------------------------------------- Workspaces et bac à sable (depuis executor/mod.rs)
 
 /// Chemins dont la lecture est refusée aux commandes sous bac à sable (issue #68).

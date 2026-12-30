@@ -99,40 +99,6 @@ async fn a_test_run_is_digested_and_its_full_output_kept_as_an_artifact() {
     );
 }
 
-/// Issue #34 : un workflow à l'étape de type inconnu est refusé avec l'erreur et le lien
-/// vers « Les neuf types d'étapes » de la version compilée.
-#[tokio::test]
-async fn an_invalid_workflow_draft_points_to_its_documentation() {
-    let (_dir, e) = executor().await;
-    let draft = json!({
-        "metadata": {"id": "essai", "name": "Essai"},
-        "entryStep": "a",
-        "steps": [{"id": "a", "name": "A", "type": "teleportation"}]
-    });
-    let err = e
-        .execute("workflow_author", &json!({"draft": draft}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("teleportation"), "{err}");
-    assert!(err.contains("« Les neuf types d'étapes »"), "{err}");
-    assert!(
-        err.contains(&format!(
-            "https://github.com/edouard-claude/penelope/blob/v{}/docs/workflows.md#les-neuf-types-détapes",
-            crate::VERSION
-        )),
-        "{err}"
-    );
-    let docs = e
-        .execute(
-            "self_docs",
-            &json!({"action": "search", "query": "sous-groupe"}),
-        )
-        .await
-        .unwrap();
-    assert!(docs.text.contains("docs/workflows.md"), "{}", docs.text);
-}
-
 async fn executor() -> (tempfile::TempDir, NativeToolExecutor) {
     let dir = tempfile::tempdir().unwrap();
     let clock: penelope_kernel::clock::SharedClock = Arc::new(TestClock::default());
@@ -154,81 +120,9 @@ async fn executor() -> (tempfile::TempDir, NativeToolExecutor) {
         run_id: None,
         origin: Origin::Cli,
         workspaces: vec![penelope_platform::sandbox::normalise(&ws)],
-        in_workflow: false,
         turn_model: None,
     };
     (dir, NativeToolExecutor::new(s, env))
-}
-
-#[tokio::test]
-async fn workflow_plan_is_durable_revisable_and_gates_telegram_start() {
-    use penelope_workflow::plan::{PlanGate, PlanStore};
-    let (_dir, mut e) = executor().await;
-    e.env.origin = Origin::Telegram {
-        chat_id: 1,
-        topic_id: Some(2),
-        message_id: Some(3),
-    };
-    assert!(
-        e.execute("workflow_start", &json!({"id":"build-verify"}))
-            .await
-            .is_err()
-    );
-    let first = e
-        .execute(
-            "workflow_plan",
-            &json!({
-                "id":"build-verify", "goal":"Vérifier le projet",
-                "steps":[{"phase":"tests", "title":"Exécuter les tests"}]
-            }),
-        )
-        .await
-        .unwrap();
-    assert!(first.text.contains("Vérifier le projet"));
-    let plans = PlanStore::new(e.services.store.clone());
-    let saved = plans.get("s1").await.unwrap().unwrap();
-    assert_eq!(saved.plan.version(), 1);
-    assert_eq!(saved.plan.gate(), PlanGate::Review);
-    assert!(!saved.plan.can_execute());
-    e.execute(
-        "workflow_plan",
-        &json!({
-            "id":"build-verify", "expected_version":1,
-            "goal":"Vérifier et documenter le projet",
-            "steps":[{"phase":"tests", "title":"Exécuter les tests"},
-                     {"phase":"verification", "title":"Relire le résultat"}]
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(plans.get("s1").await.unwrap().unwrap().plan.version(), 2);
-    assert!(
-        e.execute(
-            "workflow_plan",
-            &json!({
-                "id":"build-verify", "expected_version":1,
-                "goal":"Version périmée", "steps":[{"phase":"tests", "title":"Test"}]
-            })
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(plans.get("s1").await.unwrap().unwrap().plan.version(), 2);
-    let mut approved = plans.get("s1").await.unwrap().unwrap();
-    let previous = approved.clone();
-    approved.approve(2).unwrap();
-    plans.replace("s1", &previous, &approved).await.unwrap();
-    e.execute(
-        "workflow_plan",
-        &json!({
-            "id":"build-verify", "goal":"Vérifier un autre changement",
-            "steps":[{"phase":"tests", "title":"Nouveaux tests"}]
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(plans.get("s1").await.unwrap().unwrap().plan.version(), 1);
-    assert_eq!(plans.approved("s1").await.unwrap(), vec![approved]);
 }
 
 /// #137 : le contrat des critères. `label` devient `text`, un statut manquant vaut
@@ -628,13 +522,13 @@ fn chat_tool_definitions_are_the_core_plus_what_the_session_found() {
 
 #[test]
 fn tool_definitions_hide_workflow_only_tools_in_chat() {
-    let chat = tool_defs(false, false);
+    let chat = tool_defs(false);
     assert!(chat.iter().any(|t| t.name == "fs_read"));
     assert!(!chat.iter().any(|t| t.name == "step_done"));
     assert!(!chat.iter().any(|t| t.name == "tool_search"));
-    let wf = tool_defs(true, true);
-    assert!(wf.iter().any(|t| t.name == "step_done"));
-    assert!(wf.iter().any(|t| t.name == "tool_call"));
+    let mcp = tool_defs(true);
+    assert!(!mcp.iter().any(|t| t.name == "step_done"));
+    assert!(mcp.iter().any(|t| t.name == "tool_call"));
 }
 
 #[test]
@@ -751,123 +645,6 @@ async fn a_restricted_sub_agent_does_not_get_the_vault() {
     assert!(!own.join("vault:sources").exists());
 }
 
-/// #302 : depuis un canal, `workflow_start` est refusé au précontrôle, avant toute carte,
-/// et le refus dit l'état réel : aucun plan, plan en revue, plan approuvé et son run (en
-/// cours, puis en pause) ; `workflow_plan` sur un plan approuvé le dit aussi. La CLI
-/// n'est pas concernée.
-#[tokio::test]
-async fn a_channel_start_is_refused_before_any_card_with_the_plan_state() {
-    use penelope_workflow::plan::execution::{self, Limits};
-    use penelope_workflow::plan::{PlanStore, plan_run_id};
-    let (_dir, mut e) = executor().await;
-    let args = json!({"id":"build-verify", "params": {"objectif": "stop"}});
-    assert!(
-        e.precheck("workflow_start", &args).await.is_ok(),
-        "CLI : pas de gate"
-    );
-    e.env.origin = Origin::Telegram {
-        chat_id: 1,
-        topic_id: Some(2),
-        message_id: Some(3),
-    };
-    let refused = |r: Result<(), ToolError>| match r {
-        Err(ToolError::Denied(m)) => m,
-        other => panic!("{other:?}"),
-    };
-    let none = refused(e.precheck("workflow_start", &args).await);
-    assert!(
-        none.contains("`workflow_plan`") && none.contains("vas-y"),
-        "{none}"
-    );
-    let via = refused(
-        e.precheck(
-            "tool_call",
-            &json!({"name": "workflow_start", "args": args}),
-        )
-        .await,
-    );
-    assert_eq!(via, none, "même refus par tool_call");
-
-    e.execute(
-        "workflow_plan",
-        &json!({
-            "id":"build-verify", "goal":"Corriger /stop",
-            "steps":[{"phase":"tests", "title":"Tester"}], "params": {"objectif":"stop"}
-        }),
-    )
-    .await
-    .unwrap();
-    let review = refused(e.precheck("workflow_start", &args).await);
-    assert!(
-        review.contains("en revue") && review.contains("Corriger /stop"),
-        "{review}"
-    );
-
-    let plans = PlanStore::new(e.services.store.clone());
-    let draft = plans.get("s1").await.unwrap().unwrap();
-    let mut approved = draft.clone();
-    approved.approve(1).unwrap();
-    plans.replace("s1", &draft, &approved).await.unwrap();
-    let waiting = refused(e.precheck("workflow_start", &args).await);
-    assert!(waiting.contains("approuvé et attend son run"), "{waiting}");
-
-    let wf = execution::compile(&approved, &Limits::default()).unwrap();
-    let id = plan_run_id("s1", &approved.fingerprint());
-    let run_session = e
-        .services
-        .sessions
-        .create(penelope_kernel::session::SessionKind::WorkflowRun, None)
-        .await
-        .unwrap();
-    e.services
-        .runs
-        .create_as(&id, &wf, run_session.id.as_str(), json!({}))
-        .await
-        .unwrap();
-    let running = refused(e.precheck("workflow_start", &args).await);
-    assert!(
-        running.contains(&format!("run `{id}`")) && running.contains("en cours"),
-        "{running}"
-    );
-    assert!(running.contains("`workflow_status`"), "{running}");
-    e.services
-        .runs
-        .control(&id, &penelope_workflow::Control::Pause)
-        .await
-        .unwrap();
-    let paused = refused(e.precheck("workflow_start", &args).await);
-    assert!(
-        paused.contains("en pause") && paused.contains("op `resume`"),
-        "{paused}"
-    );
-    // À l'exécution aussi, au cas où le précontrôle aurait été contourné.
-    let executed = e
-        .execute("workflow_start", &args)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(executed.contains(&id), "{executed}");
-    // Réviser un plan approuvé dit où en est son run, pas seulement « déjà approuvé ».
-    let revise = e
-        .execute(
-            "workflow_plan",
-            &json!({
-                "id":"build-verify", "expected_version":1, "goal":"Autre",
-                "steps":[{"phase":"tests", "title":"T"}]
-            }),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        revise.contains("déjà été approuvé") && revise.contains(&id),
-        "{revise}"
-    );
-    // Dans un run, le lancement n'est pas gardé par le plan de la conversation.
-    e.env.in_workflow = true;
-    assert!(e.precheck("workflow_start", &args).await.is_ok());
-}
-
 /// #352 : un secret collé entre dans une commande par `secrets`, en variable ; sa valeur
 /// est masquée dans ce que voit le modèle. Un secret interne, une variable réservée ou un
 /// secret absent sont refusés avant l'exécution.
@@ -917,66 +694,4 @@ async fn a_pasted_secret_reaches_a_command_as_a_variable_and_stays_masked() {
             .to_string();
         assert!(err.contains(why), "{why} : {err}");
     }
-}
-
-/// #354 : une étape de run ne met en pause ni n'annule son propre run ni la série qui l'a
-/// lancé ; un autre run reste pilotable.
-#[tokio::test]
-async fn a_run_cannot_stop_itself_or_its_series() {
-    let (_dir, mut e) = executor().await;
-    let wf = penelope_workflow::Workflow::from_json(
-        &json!({
-            "metadata": {"id": "serie", "name": "Série", "parameters": []},
-            "entryStep": "faire",
-            "steps": [{"id": "faire", "type": "shell", "command": "true",
-                       "transitions": [{"goto": "$done"}]}]
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let runs = &e.services.runs;
-    let parent = runs
-        .create(&wf, "s_p", json!({}), None, None, 0)
-        .await
-        .unwrap();
-    let child = runs
-        .create(&wf, "s_c", json!({}), None, Some(parent.id.as_str()), 1)
-        .await
-        .unwrap();
-    let other = runs
-        .create(&wf, "s_o", json!({}), None, None, 0)
-        .await
-        .unwrap();
-    e.env.in_workflow = true;
-    e.env.run_id = Some(child.id.clone());
-    for (target, op) in [
-        (&child.id, "cancel"),
-        (&parent.id, "pause"),
-        (&parent.id, "cancel"),
-    ] {
-        let err = e
-            .execute("workflow_control", &json!({"run_id": target, "op": op}))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("ne s'arrête pas lui-même"),
-            "{op} {target} : {err}"
-        );
-    }
-    let err = e
-        .execute("workflow_control", &json!({"run_id":other.id,"op":"pause"}))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("sans orchestrateur"));
-    assert_eq!(
-        e.services
-            .runs
-            .get(&other.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
-        other.revision
-    );
 }

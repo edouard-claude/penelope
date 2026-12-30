@@ -9,7 +9,7 @@ pub struct Budget {
     pub daily_usd: f64,
     /// Plafond de dépense par session, en dollars.
     pub session_usd: f64,
-    /// Plafond de dépense par run de workflow, en dollars.
+    /// Plafond de dépense par délégation, en dollars.
     pub run_usd: f64,
     /// Part d'un plafond à partir de laquelle une alerte part.
     pub alert_ratio: f64,
@@ -172,7 +172,7 @@ pub struct Memory {
     /// Temps accordé au rappel automatique avant de répondre sans lui, en millisecondes.
     pub recall_timeout_ms: u64,
     /// Temps accordé au rappel automatique d'un tour que personne n'attend (planification,
-    /// relance, étape de workflow), en millisecondes.
+    /// relance, sous-agent), en millisecondes.
     pub recall_timeout_unattended_ms: u64,
     /// Pertinence minimale d'une entrée pour être rappelée automatiquement, entre 0 et 1 :
     /// part des termes de la requête retrouvés, ou similarité vectorielle calibrée (#411).
@@ -608,38 +608,6 @@ impl Default for Tools {
             background_after: "120s".into(),
             jobs_per_session: 3,
             jobs_total: 10,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Workflows {
-    /// Durée de conservation de l'espace de travail d'un run terminé, en jours.
-    pub workspace_retention_days: i64,
-    /// Profondeur maximale de sous-workflows.
-    pub max_depth: u32,
-    /// Itérations au plus d'un run sans réglage propre. Sans effet dans cette version.
-    pub default_max_iterations: u32,
-    /// Appels au modèle d'un tour d'étape `agent` ou `sub_agent` sans `maxCalls` (#337).
-    pub step_max_calls: u32,
-    /// Tours de reprise d'une étape arrivée au plafond d'appels sans `step_done()`, sans
-    /// `maxTurns` (#337) : chacun lui redonne son plafond après un point d'étape.
-    pub step_max_turns: u32,
-    /// Un run mis en pause faute de crédits (quota Codex, budget journalier) reprend seul
-    /// au retour annoncé (#339) ; `false` : à la main, par « Reprendre ».
-    pub resume_on_quota: bool,
-}
-
-impl Default for Workflows {
-    fn default() -> Self {
-        Workflows {
-            workspace_retention_days: 7,
-            max_depth: 3,
-            default_max_iterations: 40,
-            step_max_calls: 60,
-            step_max_turns: 2,
-            resume_on_quota: true,
         }
     }
 }

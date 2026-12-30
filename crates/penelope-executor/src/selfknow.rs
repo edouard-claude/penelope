@@ -16,39 +16,8 @@ pub struct TurnModel {
     pub model_id: String,
 }
 
-/// Workflows disponibles : identifiant, rôle, paramètres requis et facultatifs, portée.
-pub fn workflows_inventory(s: &Services) -> Value {
-    let mut all = s.workflows.all();
-    all.sort_by(|a, b| a.workflow.metadata.id.cmp(&b.workflow.metadata.id));
-    json!(
-        all.iter()
-            .map(|e| {
-                let m = &e.workflow.metadata;
-                let params = |required: bool| {
-                    m.parameters
-                        .iter()
-                        .filter(|p| p.required == required)
-                        .map(|p| json!({"id": p.id, "label": p.label, "type": p.kind}))
-                        .collect::<Vec<_>>()
-                };
-                json!({
-                    "id": m.id,
-                    "name": m.name,
-                    "role": m.description,
-                    "required": params(true),
-                    "optional": params(false),
-                    "scope": e.scope.as_str(),
-                    "steps": e.workflow.steps.len(),
-                    "runs_here": e.workflow.runs_on(s.platform.os_name()),
-                })
-            })
-            .collect::<Vec<_>>()
-    )
-}
-
 /// Parties de l'inventaire de soi (issue #34).
-pub const INVENTORY: [&str; 9] = [
-    "workflows",
+pub const INVENTORY: [&str; 8] = [
     "skills",
     "plugins",
     "tools",
@@ -65,7 +34,6 @@ async fn inventory_section(
     section: &str,
 ) -> anyhow::Result<Option<Value>> {
     Ok(Some(match section {
-        "workflows" => workflows_inventory(s),
         "skills" => json!(
             s.skills
                 .all()
@@ -80,7 +48,6 @@ async fn inventory_section(
                     "name": t.name,
                     "role": t.description,
                     "risk": t.risk.as_str(),
-                    "workflow_only": t.workflow_only,
                 }))
                 .collect::<Vec<_>>(),
             // Les hooks du propriétaire et leurs événements (#383).
@@ -247,11 +214,10 @@ pub async fn status(
             out.insert(
                 "inventory".into(),
                 json!({
-                    "workflows": s.workflows.all().iter().map(|e| e.workflow.metadata.id.clone()).collect::<Vec<_>>(),
                     "skills": s.skills.all().len(),
                     "native_tools": penelope_tools::all_tools().len(),
                     "channel_commands": s.channel.commands().len(),
-                    "detail": "self_status section=workflows|skills|tools|mcp|commands|schedules|install|limits, ou inventory ; documentation : self_docs",
+                    "detail": "self_status section=skills|tools|mcp|commands|schedules|install|limits, ou inventory ; documentation : self_docs",
                 }),
             );
         }
@@ -572,31 +538,12 @@ mod tests {
         }
     }
 
-    /// Issue #34 : l'inventaire liste `ticket-to-deploy` avec ses paramètres requis et
-    /// facultatifs, et le prompt d'un tour indexe les workflows sans bouger d'un octet.
     #[tokio::test]
-    async fn the_inventory_and_the_prompt_know_the_workflows() {
+    async fn inventory_and_prompt_exclude_the_former_engine() {
         let (_d, s) = services().await;
-        let v = status(&s, "s1", None, None, "workflows").await.unwrap();
-        let ttd = v["workflows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|w| w["id"] == "ticket-to-deploy")
-            .expect("ticket-to-deploy inventorié")
-            .clone();
-        let ids = |key: &str| -> Vec<String> {
-            ttd[key]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| p["id"].as_str().unwrap().to_string())
-                .collect()
-        };
-        assert_eq!(ids("required"), vec!["ticket_url", "ticket_id"]);
-        assert_eq!(ids("optional"), vec!["repo", "tracker"]);
-        assert!(v.get("model").is_none(), "seule la section demandée");
-
+        let v = status(&s, "s1", None, None, "tools").await.unwrap();
+        assert!(v.get("model").is_none());
+        assert!(!v.to_string().contains("workflow_start"));
         let all = status(&s, "s1", None, None, "inventory").await.unwrap();
         for part in INVENTORY {
             assert!(all.get(part).is_some(), "{part}");
@@ -616,18 +563,7 @@ mod tests {
         assert!(!all["limits"].as_array().unwrap().is_empty());
 
         let first = penelope_vault::tiers::build_tiers(&s, "bonjour", &[], None).await;
-        assert!(
-            first.index.contains("## Workflows disponibles"),
-            "{}",
-            first.index
-        );
-        assert!(
-            first
-                .index
-                .contains("`ticket-to-deploy` : Du ticket au déploiement, avec approbations aux points sensibles. (paramètres requis : ticket_url, ticket_id)"),
-            "{}",
-            first.index
-        );
+        assert!(!first.index.contains("Workflows") && !first.identity.contains("workflow_plan"));
         assert!(first.identity.contains("self_docs"), "règle du harnais");
         let second = penelope_vault::tiers::build_tiers(&s, "autre message", &[], None).await;
         assert_eq!(

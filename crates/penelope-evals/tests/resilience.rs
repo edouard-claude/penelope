@@ -361,57 +361,115 @@ async fn ca_17_4_llm_calls_are_classified_by_where_the_crash_happened() {
     assert!(!strict.may_retry("openrouter"));
 }
 
-/// CA 17 : un run de workflow reprend à son étape courante, pas au début.
+// Le curseur et les preuves V1 restent consultables après reprise, sans aucun pilote.
+async fn archived(dir: &std::path::Path, state: &'static str) -> String {
+    let s = boot(dir).await;
+    let sid = s
+        .sessions
+        .create(SessionKind::WorkflowRun, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let key = sid.clone();
+    s.store.write(move|tx|{
+        tx.execute("INSERT INTO workflow_runs(id,workflow_id,session_id,state,current_step,iterations,step_outputs,started_at,updated_at) VALUES('r_old','ticket',?1,?2,'deux',1,?3,'2025-01-01','2025-01-02')",penelope_store::rusqlite::params![key,state,json!({"__last":{"ok":true}}).to_string()])?;
+        tx.execute("INSERT INTO workflow_step_log(run_id,step_id,started_at,output) VALUES('r_old','un','2025-01-01',?1)",[json!({"ok":true}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    sid
+}
+#[tokio::test]
+async fn a_legacy_turn_cannot_reactivate_an_archived_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let sid = archived(dir.path(), "running").await;
+    let s = boot(dir.path()).await;
+    let d = Arc::new(Daemon::from_services(s.clone()));
+    s.turns
+        .enqueue(
+            &sid,
+            TurnKind::Message,
+            json!({"text":"reprendre","origin":{"channel":"cli"}}),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    let turn = s.turns.claim("legacy").await.unwrap().unwrap();
+    let outcome =
+        penelope_daemon::runner::process(&d, turn, std::time::Duration::from_secs(30)).await;
+    assert!(
+        matches!(outcome,penelope_agent::TurnOutcome::Failed{error} if error.contains("lecture seule"))
+    );
+    assert_eq!(s.turns.pending_count().await.unwrap(), 0);
+    assert!(
+        penelope_app::mission::start(
+            &s,
+            &sid,
+            penelope_app::mission::Request {
+                goal: "reprise".into(),
+                ..Default::default()
+            },
+            &penelope_app::bus::Origin::Cli
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        penelope_app::mission::read(&s, &sid)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn ca_17_5_a_run_resumes_at_its_current_step() {
-    use penelope_workflow::model::StepResult;
-
     let dir = tempfile::tempdir().unwrap();
-    let (run_id, second_step) = {
+    let sid = archived(dir.path(), "running").await;
+    for _ in 0..2 {
         let s = boot(dir.path()).await;
-        let wf = s
-            .workflows
-            .get("ticket-to-deploy")
-            .expect("workflow fourni");
-        let sid = a_session(&s).await;
-        let run = s
-            .runs
-            .create(&wf, &sid, json!({"ticket": 4312}), None, None, 0)
-            .await
-            .unwrap();
-        let first = run.current_step.clone().unwrap();
-        // Une transition sortante quelconque, pour avancer d'une étape réelle.
-        let next = wf
-            .step(&first)
-            .unwrap()
-            .transitions
-            .first()
-            .map(|t| t.goto.clone())
-            .expect("au moins une transition");
-        s.runs
-            .advance(
-                &run.id,
-                &first,
-                &StepResult::Success,
-                json!({"ok": true}),
-                &next,
-                None,
+        Daemon::from_services(s.clone()).recover().await.unwrap();
+        let snapshot=s.store.read(|c|Ok(c.query_row("SELECT session_id,state,current_step,iterations,step_outputs,(SELECT COUNT(*) FROM workflow_step_log WHERE run_id=r.id) FROM workflow_runs r WHERE id='r_old'",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?)))?)).await.unwrap();
+        assert_eq!(
+            snapshot,
+            (
+                sid.clone(),
+                "running".into(),
+                "deux".into(),
+                1,
+                json!({"__last":{"ok":true}}).to_string(),
+                1
             )
-            .await
-            .unwrap();
-        (run.id, next)
-    };
-
+        );
+        assert_eq!(s.turns.pending_count().await.unwrap(), 0);
+    }
+}
+#[tokio::test]
+async fn ca_12_2_runs_are_recovered_at_their_current_step() {
+    let dir = tempfile::tempdir().unwrap();
+    archived(dir.path(), "paused").await;
     let s = boot(dir.path()).await;
-    let d = Daemon::from_services(s.clone());
-    assert_eq!(d.recover().await.unwrap().runs_resumed, 1);
-
-    let run = s.runs.get(&run_id).await.unwrap().unwrap();
-    assert_eq!(run.state, penelope_workflow::RunState::Running);
-    assert_eq!(run.current_step.as_deref(), Some(second_step.as_str()));
-    assert_eq!(run.iterations, 1, "l'étape franchie n'est pas refaite");
-    assert_eq!(run.step_outputs["__last"]["ok"], true);
-    assert_eq!(s.runs.trace(&run_id).await.unwrap().len(), 1);
+    Daemon::from_services(s.clone()).recover().await.unwrap();
+    let r = penelope_ops::session_ops::export(&s, "run", Some("r_old"))
+        .await
+        .unwrap();
+    let text = std::fs::read_to_string(r["path"].as_str().unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows[0]["run"]["state"], "paused");
+    assert_eq!(rows[0]["run"]["current_step"], "deux");
+    assert_eq!(rows[0]["run"]["iterations"], 1);
+    assert_eq!(rows[1]["step"]["output"]["ok"], true);
+    assert_eq!(rows.iter().filter(|v| v["type"] == "step").count(), 1);
+    assert!(
+        penelope_ops::session_ops::export(&s, "run", Some("../escape"))
+            .await
+            .is_err()
+    );
+    assert_eq!(s.turns.pending_count().await.unwrap(), 0);
 }
 
 /// Le journal d'événements reste vérifiable après le crash, et une altération se voit.

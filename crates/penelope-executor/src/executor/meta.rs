@@ -109,13 +109,6 @@ impl NativeToolExecutor {
         Ok(())
     }
 
-    /// Le résultat d'un outil qui rend l'état d'un run : encadré si ce run a lu une source
-    /// externe, tel quel sinon.
-    pub(super) async fn run_outcome(&self, run: &str, value: Value) -> ToolOutcome {
-        let sources = penelope_vault::turn_trust::shown_run_sources(&self.services, run).await;
-        exposed_outcome(value, &format!("run {run}"), &sources)
-    }
-
     pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {
         let s = &self.services;
         let internal = matches!(self.env.origin, Origin::Internal { .. });

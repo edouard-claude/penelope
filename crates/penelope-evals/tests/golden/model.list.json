@@ -25,7 +25,6 @@
       "codex_risk": "string",
       "roles": [
         {
-          "family": "string",
           "name": "string",
           "label": "string",
           "model": "string",
@@ -33,6 +32,7 @@
           "icon": "string",
           "why": "string",
           "role": "string",
+          "family": "string",
           "guarded": "null"
         }
       ],
