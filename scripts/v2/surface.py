@@ -173,7 +173,7 @@ def projection(db):
                 {"session": "ui-titles-v1", "name": f.name, "value": session[0][:60]}
             )
         last = ledger.execute(
-            "select state,boundary,approval from receipts where thread=? order by rowid desc limit 1",
+            "select state,boundary,approval from receipts where thread=? and state<>'note' order by rowid desc limit 1",
             (f.name,),
         ).fetchone()
         pending |= bool(last and last[0] == "started")
