@@ -1019,3 +1019,34 @@ async fn a_purge_removes_generated_images() {
     );
     assert!(!mine.exists() && theirs.exists());
 }
+
+#[tokio::test]
+async fn personal_conflict_does_not_skip_regular_retention() {
+    let (_dir, s, clock) = services().await;
+    let m = s.personal();
+    let scope = m.scope(&chat(&s).await).await.unwrap();
+    let id = m
+        .declare(&scope, "fact", "demo", "texte local", vec![])
+        .await
+        .unwrap();
+    let path = m.publish(&scope, id).await.unwrap();
+    std::fs::write(&path, "édition manuelle").unwrap();
+    m.forget(&scope, Some(id)).await.unwrap();
+    assert!(retention_tick(&s).await.is_err());
+    assert_eq!(
+        s.kv_get("retention.partial").await.unwrap().as_deref(),
+        Some("1")
+    );
+    assert!(s.kv_get("retention.last").await.unwrap().is_none());
+    assert!(s.kv_get("personal.last_purge").await.unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "édition manuelle");
+    std::fs::remove_file(&path).unwrap();
+    clock.advance_hours(1);
+    retention_tick(&s).await.unwrap();
+    for key in ["personal.last_purge", "retention.last"] {
+        assert_eq!(
+            s.kv_get(key).await.unwrap(),
+            Some(s.clock.now_ms().to_string())
+        );
+    }
+}

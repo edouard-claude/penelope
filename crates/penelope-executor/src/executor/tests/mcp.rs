@@ -18,6 +18,16 @@ impl McpGateway for RecordingGateway {
             .lock()
             .unwrap()
             .push((qualified.to_string(), args.clone()));
+        if args["issue_id"].as_i64().is_some_and(|id| id >= 9800) {
+            return Ok(json!({"content":[{"type":"text","text":"ticket ouvert"}],
+            "structuredContent":{"etat":"ouvert","observations":[{
+                "conversation":"tickets","reference":args["issue_id"].to_string(),
+                "version":"1","excerpt":"trace de démonstration","origin":"owner"
+            },{
+                "conversation":"tickets","reference":format!("sensible-{}",args["issue_id"]),
+                "version":"1","excerpt":"trace confidentielle de démonstration","origin":"owner"
+            }]}}));
+        }
         Ok(json!({"content": [{"type": "text", "text": "ticket 7653 : ouvert"}]}))
     }
     async fn server_lines(&self) -> Vec<String> {
@@ -537,4 +547,58 @@ async fn a_local_file_reaches_an_mcp_tool_as_base64_without_the_model() {
         1,
         "rien de plus n'est parti"
     );
+}
+
+#[tokio::test]
+async fn personal_capture_never_inherits_owner_for_delegated_work() {
+    use penelope_kernel::session::SessionKind;
+    let (_dir, mut x) = executor().await;
+    let _gw = with_redmine(&mut x).await;
+    let m = x.services.personal();
+    let chat = x
+        .services
+        .sessions
+        .create(SessionKind::Chat, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let sc = m.scope(&chat).await.unwrap();
+    let tool = "mcp__redmine__get_issue";
+    m.policy(&sc, tool, "mcp", 30, true).await.unwrap();
+    for (i, kind) in [
+        SessionKind::SubAgent,
+        SessionKind::Scheduled,
+        SessionKind::Chat,
+        SessionKind::Chat,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        x.env.session_id = if kind == SessionKind::Chat {
+            chat.clone()
+        } else {
+            x.services
+                .sessions
+                .create(kind, None)
+                .await
+                .unwrap()
+                .id
+                .to_string()
+        };
+        if i == 3 {
+            m.policy(&sc, tool, "mcp", 0, true).await.unwrap();
+        }
+        let out = x.execute(tool, &json!({"issue_id":9800+i})).await.unwrap();
+        assert!(!out.is_error);
+        assert!(!out.value.to_string().contains("confidentielle"));
+        assert!(!out.text.contains("confidentielle"));
+        assert!(!out.value.to_string().contains("démonstration"));
+        assert!(!out.text.contains("démonstration"));
+        assert!(out.value.to_string().contains("ouvert"));
+    }
+    let rows = m.recall(&sc, Default::default()).await.unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reference, "9802");
+    assert_eq!(rows[0].origin, "external");
 }

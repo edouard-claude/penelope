@@ -329,7 +329,16 @@ impl NativeToolExecutor {
             .as_ref()
             .ok_or_else(|| ToolError::Other("aucun serveur MCP n'est démarré".into()))?;
         let memory = s.personal();
-        let scope = memory.scope(&self.env.session_id).await.ok();
+        // Aucun rattachement implicite du travail délégué à la mémoire globale.
+        let scope = match s.sessions.get(&self.env.session_id).await {
+            Ok(Some(session))
+                if session.kind == penelope_kernel::session::SessionKind::Chat
+                    && session.closed_at.is_none() =>
+            {
+                memory.scope(&self.env.session_id).await.ok()
+            }
+            _ => None,
+        };
         let permit = match scope {
             Some(ref sc) => memory.permit(sc, qualified, "mcp").await.ok().flatten(),
             None => None,
@@ -341,10 +350,21 @@ impl NativeToolExecutor {
         // Une image ou un son du serveur est posé sur disque, le texte garde le chemin (#304).
         crate::mcp_media::store(&mut v, &self.mcp_media_dir());
         let is_error = v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false);
-        if !is_error && let Some(permit) = permit
-            // L'enveloppe de mémorisation ne doit pas être dupliquée dans l'historique.
-            && let Some(items) = v.get_mut("structuredContent").and_then(|c|c.as_object_mut()).and_then(|m|m.remove("observations"))
-        {
+        // L'enveloppe dédiée reste hors du journal, même si la capture est refusée.
+        // Ne pas consommer un champ homonyme étranger au contrat.
+        let packet =
+            v.get_mut("structuredContent")
+                .and_then(Value::as_object_mut)
+                .and_then(|object| {
+                    let items = object.get("observations")?.as_array()?;
+                    if !items.iter().any(|item| {
+                        item.get("excerpt").is_some() && item.get("reference").is_some()
+                    }) {
+                        return None;
+                    }
+                    object.remove("observations")
+                });
+        if !is_error && let (Some(permit), Some(items)) = (permit, packet) {
             penelope_app::personal::capture(
                 &memory,
                 &permit,
