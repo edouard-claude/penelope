@@ -157,6 +157,10 @@ pub const MIGRATIONS: &[Migration] = &[
               PRIMARY KEY(session_id,path));
               DELETE FROM kv WHERE k='retention.last';",
     },
+    Migration {
+        version: "0034_personal",
+        sql: include_str!("migrations/0034_personal.sql"),
+    },
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {
