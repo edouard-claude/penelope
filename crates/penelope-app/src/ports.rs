@@ -226,6 +226,19 @@ pub struct ReloadReport {
     pub invalid: Vec<(String, String)>,
 }
 
+/// Le rang ne fait pas partie de la clé d'idempotence de l'occurrence.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeliveryAttempt {
+    pub effect_id: penelope_kernel::EffectId,
+    pub number: i64,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DeliveryReceipt {
+    pub attempt: DeliveryAttempt,
+    pub receipt: String,
+}
+
 /// Envoi d'un message au propriétaire, par le canal d'origine du tour.
 #[async_trait::async_trait]
 pub trait Messenger: Send + Sync {
@@ -238,6 +251,30 @@ pub trait Messenger: Send + Sync {
         _text: &str,
     ) -> Result<String, String> {
         Err("ce canal ne fournit pas de reçu".into())
+    }
+    /// Les canaux synchrones de la fiche 02 ne savent répondre qu'à
+    /// l'appel en cours. Un canal interrogeable transmet aussi la tentative.
+    async fn send_attempt(
+        &self,
+        origin: &Origin,
+        key: &str,
+        text: &str,
+        attempt: &DeliveryAttempt,
+    ) -> Result<DeliveryReceipt, String> {
+        let receipt = self.send_with_receipt(origin, key, text).await?;
+        Ok(DeliveryReceipt {
+            attempt: attempt.clone(),
+            receipt,
+        })
+    }
+    /// Consultation seule. Une absence de preuve ne vaut jamais permission de renvoi.
+    async fn lookup_receipt(
+        &self,
+        _origin: &Origin,
+        _key: &str,
+        _attempt: &DeliveryAttempt,
+    ) -> Result<Option<DeliveryReceipt>, String> {
+        Err("vérification indisponible".into())
     }
     async fn send_file(
         &self,

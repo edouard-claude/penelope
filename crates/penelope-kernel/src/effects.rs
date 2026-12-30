@@ -231,6 +231,11 @@ impl<'a> Ready<'a> {
 }
 
 impl Dispatched<'_> {
+    /// Rang attribué par la réservation durable, jamais calculé par l'appelant.
+    pub fn number(&self) -> i64 {
+        self.attempt
+    }
+
     pub async fn complete(self, value: Value) -> Result<()> {
         self.ready
             .ledger
@@ -445,6 +450,27 @@ impl EffectLedger {
                 |r| r.get(0),
             )?;
             Ok(state == "unknown")
+        })
+        .await
+    }
+
+    /// Rapproche une preuve externe avec la tentative observée. La réponse
+    /// peut arriver après une décision humaine ou un nouveau départ. Dans
+    /// ce cas le demandeur doit relire le registre, sans écraser la décision.
+    pub async fn confirm_attempt(
+        &self,
+        id: &EffectId,
+        attempt: i64,
+        result: Value,
+    ) -> Result<bool> {
+        let key = id.0.clone();
+        let now = self.clock.now_rfc3339();
+        self.transition(id, move |tx| {
+            Ok(tx.execute(
+                "UPDATE effects SET state='completed',result=?3,error=NULL,updated_at=?4
+                 WHERE id=?1 AND attempts=?2 AND attempts>0 AND state IN ('dispatching','unknown')",
+                params![key, attempt, canonical_json(&result), now],
+            )? == 1)
         })
         .await
     }

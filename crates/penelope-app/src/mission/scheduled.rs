@@ -117,7 +117,7 @@ pub(crate) async fn admit(
             }
             .insert(tx, &now.iso_millis())?;
             events.push(EventDraft::new("reminder.created", json!({
-                "v": 1, "id": id, "revision": 1, "schedule": spec, "next_ms": next.as_millisecond(),
+                "v": 1, "id": id, "revision": 1, "updated_at": now.iso_millis(), "schedule": spec, "next_ms": next.as_millisecond(),
                 "target": target, "catch_up": "latest", "max_deliveries": 1
             })));
             (None, next)
@@ -165,7 +165,7 @@ pub(crate) async fn admit(
                 &now.iso_millis(),
             )?;
             let payload = json!({
-                "v": 1, "id": id, "revision": 1, "due_ms": due_ms, "timezone": tz.name(),
+                "v": 1, "id": id, "revision": 1, "updated_at": now.iso_millis(), "due_ms": due_ms, "timezone": tz.name(),
                 "mission": m, "schedule": spec, "next_ms": next_ms
             });
             events.push(EventDraft::new("reminder.occurrence", payload).session(&session));
@@ -236,6 +236,7 @@ pub(crate) async fn finish(
     log: &EventLog,
     mission: &Mission,
     proof: &str,
+    attempt: crate::ports::DeliveryAttempt,
 ) -> penelope_kernel::Result<()> {
     let expected = mission.clone();
     let proof = proof.to_owned();
@@ -263,7 +264,7 @@ pub(crate) async fn finish(
         save_in(tx, &m)?;
         let event = EventDraft::new(
             "reminder.delivered",
-            json!({"v": 1, "mission": m, "receipt": m.note}),
+            json!({"v": 1, "mission": m, "receipt": m.note, "attempt": attempt}),
         )
         .session(m.session_id);
         Ok(((), vec![event]))
