@@ -170,69 +170,7 @@ async fn corpus() {
             );
             assert_eq!((leaks, bad_dates, bad_quotes), (0, 0, 0));
         }
-        // Échantillon disjoint des mesures de classement, sur la même base.
-        let mut detected = 0;
-        let mut corrected = 0;
-        for i in 0..12 {
-            let entity = format!("event{i}");
-            let mut pair = vec![];
-            for (day, source) in ["mail", "doc"].into_iter().enumerate() {
-                let permit = mem.permit(&scope, source, "demo").await.unwrap().unwrap();
-                let id = mem
-                    .observe(
-                        &permit,
-                        Observation {
-                            source: source.into(),
-                            account: "demo".into(),
-                            conversation: "dates".into(),
-                            reference: entity.clone(),
-                            version: "1".into(),
-                            excerpt: format!("Réunion jour {day}"),
-                            category: "event".into(),
-                            entity: entity.clone(),
-                            event_ms: Some(now + day as i64 * 86400000),
-                            ..Default::default()
-                        },
-                        vec![],
-                    )
-                    .await
-                    .unwrap();
-                pair.push(id);
-            }
-            let q = Query {
-                entity: Some(entity.clone()),
-                ..Default::default()
-            };
-            let before = mem.recall(&scope, q.clone()).await.unwrap();
-            detected += usize::from(
-                before.rows.len() == 2 && before.rows.iter().all(|t| t.state == "disputed"),
-            );
-            mem.declare(
-                &scope,
-                "event",
-                &entity,
-                "jour 1 confirmé",
-                vec![(pair[0], Link::Replaces), (pair[1], Link::Confirms)],
-            )
-            .await
-            .unwrap();
-            let after = mem.recall(&scope, q).await.unwrap();
-            corrected += usize::from(
-                after
-                    .rows
-                    .iter()
-                    .any(|t| t.id == pair[0] && t.state == "replaced")
-                    && after
-                        .rows
-                        .iter()
-                        .any(|t| t.id == pair[1] && t.state == "confirmed"),
-            );
-        }
-        println!(
-            "{}",
-            json!({"n":n,"conflicts":12,"detected":detected,"corrected":corrected})
-        );
-        assert_eq!((detected, corrected), (12, 12));
+        check_conflicts(&mem, &scope, n, now).await;
         mem.forget(&scope, Some(1)).await.unwrap();
         mem.purge().await.unwrap();
         mem.rebuild().await.unwrap();
@@ -253,4 +191,75 @@ async fn corpus() {
         }
         println!("n={n} oubli, inconnu et autre projet sans résultat");
     }
+}
+
+async fn check_conflicts(
+    mem: &Personal,
+    scope: &penelope_memory::personal::Scope,
+    n: usize,
+    now: i64,
+) {
+    // Échantillon disjoint des mesures de classement, sur la même base.
+    let mut detected = 0;
+    let mut corrected = 0;
+    for i in 0..12 {
+        let entity = format!("event{i}");
+        let mut pair = vec![];
+        for (day, source) in ["mail", "doc"].into_iter().enumerate() {
+            let permit = mem.permit(scope, source, "demo").await.unwrap().unwrap();
+            let id = mem
+                .observe(
+                    &permit,
+                    Observation {
+                        source: source.into(),
+                        account: "demo".into(),
+                        conversation: "dates".into(),
+                        reference: entity.clone(),
+                        version: "1".into(),
+                        excerpt: format!("Réunion jour {day}"),
+                        category: "event".into(),
+                        entity: entity.clone(),
+                        event_ms: Some(now + day as i64 * 86400000),
+                        ..Default::default()
+                    },
+                    vec![],
+                )
+                .await
+                .unwrap();
+            pair.push(id);
+        }
+        let q = Query {
+            entity: Some(entity.clone()),
+            ..Default::default()
+        };
+        let before = mem.recall(scope, q.clone()).await.unwrap();
+        detected += usize::from(
+            before.rows.len() == 2 && before.rows.iter().all(|t| t.state == "disputed"),
+        );
+        mem.declare(
+            scope,
+            "event",
+            &entity,
+            "jour 1 confirmé",
+            vec![(pair[0], Link::Replaces), (pair[1], Link::Confirms)],
+        )
+        .await
+        .unwrap();
+        let after = mem.recall(scope, q).await.unwrap();
+        corrected += usize::from(
+            after
+                .rows
+                .iter()
+                .any(|t| t.id == pair[0] && t.state == "replaced")
+                && after
+                    .rows
+                    .iter()
+                    .any(|t| t.id == pair[1] && t.state == "confirmed"),
+        );
+    }
+    println!(
+        "{}",
+        json!({"n":n,"conflicts":12,"detected":detected,"corrected":corrected})
+    );
+    assert_eq!((detected, corrected), (12, 12));
 }
