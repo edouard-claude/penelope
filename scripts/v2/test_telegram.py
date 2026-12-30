@@ -6,6 +6,7 @@ import json
 import secrets
 import tempfile
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,6 +56,45 @@ def test_gateway():
             assert get(29) == 409
             assert get(30) == 200
             assert call.call_count == 1
+            server.grants = tg.captions.Grants(
+                {"chat": -10, "topic": 6, "owner": 42}, "testbot"
+            )
+            item = {
+                "update_id": 31,
+                "message": {
+                    "from": {"id": 42},
+                    "chat": {"id": -10},
+                    "message_thread_id": 6,
+                    "text": "/youtube https://youtu.be/abc_DEF-129",
+                },
+            }
+            call.return_value = (
+                200,
+                json.dumps({"ok": True, "result": [item]}).encode(),
+                "application/json",
+            )
+
+            def send(method, payload):
+                with closing(
+                    http.client.HTTPConnection(*server.server_address, timeout=3)
+                ) as c:
+                    c.request(
+                        "POST",
+                        "/bot" + key + "/" + method,
+                        json.dumps(payload),
+                        {"Host": "127.0.0.1:18285"},
+                    )
+                    return json.load(c.getresponse())["result"]
+
+            marked = send("getUpdates", {"offset": 30})
+            assert marked[0]["_local_captions"] == "read"
+            with patch.object(
+                tg.captions, "fetch", return_value={"body": "texte"}
+            ) as fetch:
+                assert send(tg.captions.METHOD, {"update_id": 31}) == {"body": "texte"}
+                assert "error" in send(tg.captions.METHOD, {"update_id": 31})
+                fetch.assert_called_once_with("abc_DEF-129")
+            assert call.call_count == 2
         finally:
             server.shutdown()
 

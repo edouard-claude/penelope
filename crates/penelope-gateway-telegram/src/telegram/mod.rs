@@ -36,6 +36,7 @@ use tokio::sync::Notify;
 mod approvals;
 mod bursts;
 mod callbacks;
+mod captions;
 mod cards;
 pub mod channel;
 mod commands;
@@ -513,7 +514,9 @@ impl TelegramGateway {
             }
         }
         let incoming = classify(update, &access);
-        self.handle(incoming).await?;
+        if !self.captions(update, &incoming).await? {
+            self.handle(incoming).await?;
+        }
 
         // Traité : seul `update_id` sert encore (déduplication). Le texte intégral n'a
         // plus de raison d'être gardé (issue #46). Un update retenu dans une rafale garde

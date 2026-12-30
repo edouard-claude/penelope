@@ -7,12 +7,19 @@ import json
 import os
 import re
 import subprocess as sp
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    # -I exclut le dossier du script. Seul le répertoire privé V2 est ajouté.
+    sys.path.append(str(BASE))
+
+import captions
+
 DIR = BASE / "telegram"
 HOST = "api.telegram.org"
 PORT = 18285
@@ -101,7 +108,7 @@ def route(path, signature, verb):
         if verb != "GET" or any(s in ("", ".", "..") for s in name.split("/")):
             return None
         return "file/", name
-    if verb != "POST" or name not in METHODS:
+    if verb != "POST" or (name not in METHODS and name != captions.METHOD):
         return None
     return "", name
 
@@ -129,6 +136,7 @@ def call(token, folder, name, verb, data, mime):
 
 
 def probe(token):
+    username = ""
     for method in ["getMe", "getWebhookInfo"]:
         status, content, _ = call(token, "", method, "POST", b"{}", "application/json")
         data = json.loads(content)
@@ -139,8 +147,11 @@ def probe(token):
             or str(data["result"]["id"]) != token.split(":")[0]
         ):
             raise ValueError()
+        if method == "getMe":
+            username = data["result"]["username"]
         if method == "getWebhookInfo" and data["result"]["url"]:
             raise ValueError()
+    return username
 
 
 def measure(name, code):
@@ -185,16 +196,28 @@ class Handler(BaseHTTPRequestHandler):
                 or int(json.loads(payload)["offset"]) < self.server.floor
             ):
                 return self.send_error(409)
-            status, body, mime = call(
-                self.server.credential,
-                folder,
-                name,
-                self.command,
-                payload,
-                self.headers.get("Content-Type", "application/json"),
-            )
-            if name in ("getMe", "getUpdates"):
-                measure(name, status if json.loads(body).get("ok") else 502)
+            if name == captions.METHOD:
+                if not exclusive() or n > 128 or not self.server.grants:
+                    return self.send_error(403)
+                result = self.server.grants.redeem(json.loads(payload))
+                status, mime = 200, "application/json"
+                body = json.dumps({"ok": True, "result": result}).encode()
+            else:
+                status, body, mime = call(
+                    self.server.credential,
+                    folder,
+                    name,
+                    self.command,
+                    payload,
+                    self.headers.get("Content-Type", "application/json"),
+                )
+                if name in ("getMe", "getUpdates"):
+                    measure(name, status if json.loads(body).get("ok") else 502)
+                if name == "getUpdates" and status == 200 and self.server.grants:
+                    response = json.loads(body)
+                    for update in response.get("result", []):
+                        self.server.grants.mark(update)
+                    body = json.dumps(response).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Content-Type", mime)
@@ -216,6 +239,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    grants = None
+
     def handle_error(self, request, client_address):
         pass
 
@@ -225,8 +250,11 @@ if __name__ == "__main__":
     if not (DIR / "enabled").is_file() or not exclusive():
         raise SystemExit("Consommateur V1 non libéré")
     token = credential()
-    probe(token)
+    username = probe(token)
     with Server(("127.0.0.1", PORT), Handler) as server:
+        scope = DIR / "captions.json"
+        if scope.is_file():
+            server.grants = captions.Grants(json.loads(scope.read_text()), username)
         server.credential = token
         server.signature = (DIR / "client.sha256").read_text().strip()
         server.floor = int((DIR / "enabled").read_text())

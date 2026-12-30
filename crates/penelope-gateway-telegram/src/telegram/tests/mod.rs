@@ -17,6 +17,7 @@ mod approvals;
 mod background;
 mod burst_topics;
 mod bursts;
+mod captions;
 mod clicks;
 mod commands_more;
 mod commands_ops;

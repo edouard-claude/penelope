@@ -121,8 +121,13 @@ impl TelegramGateway {
                 Err(_) => String::new(),
             };
             let up = st.uptime_s;
+            let product = if s.config.config().telegram.api_base == "http://127.0.0.1:18285" {
+                "Pénélope V2"
+            } else {
+                "Pénélope"
+            };
             let mut sc = Screen::new(format!(
-                "**Pénélope** · version {} · en route depuis {} h {:02} min\n\
+                "**{product}** · version {} · en route depuis {} h {:02} min\n\
                  - Sessions actives : {}\n- Tours en file : {}\n\
                  - Demandes en attente : {}\n- Serveurs MCP prêts : {}/{}\n\
                  - Dépense du jour : {:.2} $\n- Mémoire : {:.0} Mo\n- Telegram : {}",
