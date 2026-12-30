@@ -93,6 +93,7 @@ pub(super) fn render_schedule_list(v: &Value) -> String {
                 .as_str()
                 .or(t["prompt"].as_str())
                 .or(t["template"].as_str())
+                .or(t["workflowId"].as_str()) // Affichage seul des cibles V1 inertes.
                 .unwrap_or("")
                 .chars()
                 .take(40)
