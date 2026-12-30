@@ -336,12 +336,20 @@ impl TelegramGateway {
         let mut tails = HashMap::<_, tokio::sync::oneshot::Receiver<()>>::new();
         while !self.shutting_down() {
             let previous = offset;
-            while pending
-                .first_key_value()
-                .is_some_and(|(_, job)| job.is_finished())
-            {
-                let (id, job) = pending.pop_first().unwrap();
-                if let Err(e) = job.await {
+            while let Some(mut next) = pending.first_entry() {
+                // Un lot encore non acquitté serait immédiatement renvoyé.
+                // Attendre la fin du premier traitement ou une nouvelle scrutation,
+                // sans retarder son acquittement derrière un long polling réseau.
+                let delay = if previous == offset {
+                    Duration::from_millis(350)
+                } else {
+                    Duration::ZERO
+                };
+                let Ok(result) = tokio::time::timeout(delay, next.get_mut()).await else {
+                    break;
+                };
+                let (id, _) = next.remove_entry();
+                if let Err(e) = result {
                     tracing::error!(update=id,error=%e,"tâche Telegram interrompue");
                     for job in pending.values() {
                         job.abort();
@@ -362,7 +370,6 @@ impl TelegramGateway {
             match self.bot.get_updates(offset, self.poll_timeout_s).await {
                 Ok(updates) => {
                     backoff = Duration::from_secs(1);
-                    let before = pending.len();
                     for u in updates {
                         let Some(id) = u["update_id"].as_i64() else {
                             continue;
@@ -396,8 +403,7 @@ impl TelegramGateway {
                             }),
                         );
                     }
-                    // Un offset en attente peut renvoyer le même lot immédiatement.
-                    if before == pending.len() {
+                    if pending.is_empty() {
                         tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
