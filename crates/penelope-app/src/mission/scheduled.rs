@@ -65,6 +65,14 @@ fn authorized(
     Ok((spec, target))
 }
 
+fn stopped(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub(crate) async fn admit(
     log: &EventLog,
     id: String,
@@ -72,6 +80,7 @@ pub(crate) async fn admit(
     now: Timestamp,
 ) -> penelope_kernel::Result<(i64, Option<Mission>, Vec<Mission>)> {
     log.commit_with_events(move |tx| {
+        if stopped(tx)? {return Err(StoreError::other("autonomie suspendue"))}
         let name = format!("reminder:{id}");
         let mut events = Vec::new();
         let policy = policy();
@@ -183,6 +192,9 @@ pub(crate) async fn admit(
 /// À lire dans la transaction de réservation, jamais pour clôturer un
 /// effet déjà parti. L'horloge du réveil peut être en retard sur le curseur.
 pub(crate) fn eligible(tx: &Transaction<'_>, id: &str, expected: &Mission) -> Result<bool> {
+    if stopped(tx)? {
+        return Ok(false);
+    }
     let name = format!("reminder:{id}");
     let row = schedules::get(tx, &name, ScheduleRow::read)?;
     let (_, target) = authorized(row.as_ref(), None, &policy())?;

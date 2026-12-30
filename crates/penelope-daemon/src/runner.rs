@@ -194,7 +194,7 @@ async fn run_and_deliver(
         .as_ref()
         .ok()
         .and_then(|m| m.as_ref())
-        .filter(|m| m.live())
+        .filter(|m| m.owns_turn())
         .map(|m| m.generation.clone());
     // Une panique pendant le tour ne tue ni le runner ni le verrou de session : le tour
     // échoue, le propriétaire le sait, le bail est rendu (#84).

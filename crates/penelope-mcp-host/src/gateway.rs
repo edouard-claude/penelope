@@ -10,6 +10,49 @@ impl penelope_app::ports::McpGateway for McpSupervisor {
         let cfg = slot.config();
         cfg.memory_account(&tool.name, args)
     }
+    async fn watch_read(&self, qualified: &str, id: i64, revision: i64) -> Result<Value, String> {
+        let denied = || "veille modifiée ou non autorisée".to_string();
+        let initial = self
+            .services
+            .mcp_tools
+            .get(qualified)
+            .await
+            .map_err(|_| denied())?
+            .ok_or_else(denied)?;
+        let slot = self.slot(&initial.server).await.ok_or_else(denied)?;
+        let _usage = slot.in_use();
+        let client = self.ensure_live(&slot).await?;
+        let live = slot.live.lock().await;
+        if !live
+            .as_ref()
+            .is_some_and(|v| Arc::ptr_eq(&client, &v.client))
+        {
+            return Err(denied());
+        }
+        let (tool, args) =
+            penelope_app::vigilance::validate_read(&self.services, self, qualified, id, revision)
+                .await
+                .ok_or_else(denied)?;
+        if initial.server != tool.server
+            || initial.fingerprint() != tool.fingerprint()
+            || !slot.config().enabled
+        {
+            return Err(denied());
+        }
+        let result = client
+            .call_tool(
+                &tool.name,
+                args,
+                tool.output_schema.as_ref(),
+                Some(slot.config().timeout_for(&tool.name)),
+            )
+            .await
+            .map_err(|_| "lecture incomplète".to_string())?;
+        if result.needs_input() {
+            return Err("saisie requise".into());
+        }
+        Ok(result_json(&result))
+    }
     async fn call_tool(
         &self,
         qualified: &str,

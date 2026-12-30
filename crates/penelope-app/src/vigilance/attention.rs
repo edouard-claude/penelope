@@ -48,8 +48,11 @@ pub(super) fn record(
     t: &Moment,
 ) -> Result<()> {
     let until = t.now.saturating_add(w.spec.ttl_ms).min(w.spec.expires);
-    tx.execute("INSERT OR IGNORE INTO vigilance(watch,proof,previous,decision,reason,at_ms,visible,until_ms)
- VALUES(?,?,?,?,?,?,?,?)",params![w.id,proof,previous,d.kind,d.reason,t.now,t.now,until])?;
+    tx.execute(
+        "INSERT OR IGNORE INTO vigilance(watch,proof,previous,decision,reason,at_ms,visible,until_ms)
+ VALUES(?,?,?,?,?,?,?,?)",
+        params![w.id, proof, previous, d.kind, d.reason, t.now, t.now, until],
+    )?;
     Ok(())
 }
 
@@ -139,13 +142,27 @@ pub(super) fn publish(tx: &Transaction, w: &Watch, t: &Moment) -> Result<()> {
 
 pub(super) async fn release(s: &Services) -> Result<()> {
     let t = Moment::get(s);
-    s.store.write(move|tx|{
- let mut st=tx.prepare("SELECT DISTINCT w.id FROM watches w JOIN vigilance v ON w.id=v.watch WHERE
- (w.state IN ('active','done') OR (w.state='paused' AND v.decision='outage'))
- AND v.batch IS NULL AND v.seen IS NULL AND v.visible<=?1 AND v.until_ms>?1 AND v.decision<>'remember'
- AND (?2=0 OR json_extract(w.spec,'$.urgent')) ORDER BY json_extract(w.spec,'$.priority') DESC,w.id LIMIT 64")?;
- let ids=st.query_map(params![t.now,t.quiet],|r|r.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
- for id in ids{publish(tx,&load(tx,id)?,&t)?}
- Ok(())
- }).await
+    const READY: &str = "SELECT DISTINCT w.id FROM watches w JOIN vigilance v ON w.id=v.watch WHERE
+        (w.state IN ('active','done') OR (w.state='paused' AND v.decision='outage' AND w.result='panne persistante'))
+        AND v.batch IS NULL AND v.seen IS NULL AND v.visible<=?1 AND v.until_ms>?1 AND v.decision<>'remember'
+        AND NOT EXISTS(SELECT 1 FROM autonomy_stops WHERE scope IN ('*','watches',w.scope))
+        AND (?2=0 OR json_extract(w.spec,'$.urgent'))
+        AND NOT EXISTS(SELECT 1 FROM vigilance a WHERE a.watch=w.id AND a.batch IS NOT NULL AND a.visible>?3)
+        AND (SELECT count(DISTINCT a.batch) FROM vigilance a WHERE a.watch=w.id AND a.batch IS NOT NULL AND a.visible>?4)
+            < json_extract(w.spec,'$.per_day')
+        ORDER BY json_extract(w.spec,'$.priority') DESC,w.id LIMIT 64";
+    s.store
+        .write(move |tx| {
+            let mut st = tx.prepare_cached(READY)?;
+            let ids = st
+                .query_map(params![t.now, t.quiet, t.now - 60_000, t.now - DAY], |r| {
+                    r.get::<_, i64>(0)
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for id in ids {
+                publish(tx, &load(tx, id)?, &t)?
+            }
+            Ok(())
+        })
+        .await
 }

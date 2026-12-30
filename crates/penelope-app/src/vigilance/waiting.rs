@@ -8,9 +8,12 @@ use crate::{
 use penelope_kernel::ids::Ulid;
 
 pub(super) fn start(tx: &Transaction, w: &Watch, now: i64) -> Result<()> {
-    require(available(tx,&w.scope)? && !mission::current(tx,&w.sid)?.is_some_and(|m|m.live())
- && !tx.query_row("SELECT EXISTS(SELECT 1 FROM turn_queue WHERE session_id=? AND state IN ('pending','leased'))",[&w.sid],|r|r.get::<_,bool>(0))?,
- "mission ou tour actif, ou autonomie suspendue")?;
+    require(
+        available(tx, &w.scope)?
+            && !mission::current(tx, &w.sid)?.is_some_and(|m| m.live())
+            && !tx.query_row("SELECT EXISTS(SELECT 1 FROM turn_queue WHERE session_id=? AND state IN ('pending','leased'))", [&w.sid], |r| r.get::<_, bool>(0))?,
+        "mission ou tour actif, ou autonomie suspendue",
+    )?;
     let generation = Ulid::new().to_string();
     let mut m = Mission::running(
         &w.sid,
@@ -43,6 +46,9 @@ fn bound(w: &Watch, m: &Mission) -> bool {
         && m.hold
             .as_ref()
             .is_some_and(|h| h.by == format!("watch:{}", w.id))
+}
+pub(super) fn active(c: &Connection, w: &Watch) -> Result<bool> {
+    Ok(mission::current(c, &w.sid)?.is_some_and(|m| bound(w, &m)))
 }
 pub(super) fn cancel(tx: &Transaction, w: &Watch) -> Result<()> {
     if w.mission.is_some()

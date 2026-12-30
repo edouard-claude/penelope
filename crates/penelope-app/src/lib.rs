@@ -17,6 +17,7 @@ pub mod child;
 pub mod codex_scope;
 pub mod conversation;
 pub mod credits;
+pub mod delegation;
 pub mod elicitation;
 pub mod engine;
 pub mod environment;

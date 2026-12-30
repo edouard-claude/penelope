@@ -115,11 +115,24 @@ impl TurnGuard for CancelGuard {
     }
 
     async fn check(&self, cx: &TurnContext<'_>) -> anyhow::Result<GuardVerdict> {
-        Ok(if cx.spec.cancel.is_cancelled() {
-            GuardVerdict::Stop(TurnOutcome::Cancelled)
-        } else {
-            GuardVerdict::Proceed
-        })
+        let s = &cx.agent.services;
+        Ok(
+            if cx.spec.cancel.is_cancelled()
+                || !penelope_app::delegation::admit_call(
+                    &s.store,
+                    &s.budget,
+                    cx.spec.session_id.as_str(),
+                    cx.spec.run(),
+                    s.clock.now_ms(),
+                    cx.spec.turn_id.is_some(),
+                )
+                .await
+            {
+                GuardVerdict::Stop(TurnOutcome::Cancelled)
+            } else {
+                GuardVerdict::Proceed
+            },
+        )
     }
 }
 

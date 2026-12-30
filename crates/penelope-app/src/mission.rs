@@ -193,16 +193,18 @@ impl Mission {
         self.state == State::Running || self.parked()
     }
 
+    /// Une réception déléguée ne possède aucun tour de conversation.
+    pub fn owns_turn(&self) -> bool {
+        self.live()
+            && !self
+                .hold
+                .as_ref()
+                .is_some_and(|h| h.by.starts_with("watch:"))
+    }
+
     /// Identité publique stable, indépendante de l'ordre des fils et du temps de lecture.
     pub fn public_id(&self) -> Option<String> {
-        if self.generation.is_empty() {
-            return None;
-        }
-        let input = serde_json::to_vec(&(&self.session_id, &self.generation)).ok()?;
-        Some(format!(
-            "m_{}",
-            penelope_kernel::canonical::sha256_hex(&input)
-        ))
+        crate::delegation::public_id(&self.session_id, &self.generation)
     }
 
     pub fn origin(&self) -> Origin {
@@ -557,6 +559,16 @@ pub async fn stop_expected(
         }
         // La vérification en cours meurt avec la mission : son verdict ne relance rien.
         check::interrupt(s, &m);
+        if let Some(parent) = m.public_id() {
+            let sid = session_id.to_owned();
+            let jobs = s.store.read(move |c| {
+                let mut st=c.prepare("SELECT id FROM tool_jobs WHERE session_id=? AND run_id=? AND state IN ('working','input_required')")?;
+                Ok(st.query_map([sid,parent],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
+            }).await?;
+            for job in jobs {
+                s.jobs.cancel(&job);
+            }
+        }
         finished(s, &m).await;
         return Ok((m, true));
     }

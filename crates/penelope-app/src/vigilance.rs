@@ -17,8 +17,9 @@ mod control;
 mod learning;
 mod local;
 mod source;
+pub use source::validate_read;
 mod waiting;
-pub use control::{blocked, command, stopped};
+pub use control::{command, schedule_stopped, stopped};
 pub use learning::method;
 
 const DAY: i64 = 86_400_000;
@@ -117,6 +118,7 @@ impl Spec {
         if self.level == 4 {
             require(
                 !self.history
+                    && self.poll.is_none()
                     && !self.reference.is_empty()
                     && !self.conversation.is_empty()
                     && self.anchor.is_none()
@@ -163,10 +165,8 @@ struct Watch {
     revision: i64,
 }
 fn load(c: &Connection, id: i64) -> Result<Watch> {
-    let (scope, sid, generation, raw, cursor, checks, mission, errors, revision) = c.query_row(
-        "SELECT scope,sid,generation,spec,cursor,checks,mission,errors,revision FROM watches WHERE id=?",
-        [id],
-        |r| {
+    let (scope, sid, generation, raw, cursor, checks, mission, errors, revision) =
+        c.query_row("SELECT scope,sid,generation,spec,cursor,checks,mission,errors,revision FROM watches WHERE id=?", [id], |r| {
             Ok((
                 r.get(0)?,
                 r.get(1)?,
@@ -175,10 +175,10 @@ fn load(c: &Connection, id: i64) -> Result<Watch> {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
-                r.get(7)?,r.get(8)?,
+                r.get(7)?,
+                r.get(8)?,
             ))
-        },
-    )?;
+        })?;
     Ok(Watch {
         id,
         scope,
@@ -194,9 +194,15 @@ fn load(c: &Connection, id: i64) -> Result<Watch> {
 }
 
 fn allowed(c: &Connection, w: &Watch) -> Result<bool> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM personal_sources WHERE scope=?1 AND source=?2 AND account=?3
- AND generation=?4 AND readable AND days>0) AND (?1 NOT LIKE 'p:%' OR EXISTS(SELECT 1 FROM personal_projects WHERE id=substr(?1,3) AND archived=0))",
- params![w.scope,w.spec.source,w.spec.account,w.generation],|r|r.get(0))?)
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM personal_sources WHERE scope=?1 AND source=?2 AND account=?3
+ AND generation=?4 AND readable AND days>0)
+ AND EXISTS(SELECT 1 FROM sessions WHERE id=?5 AND closed_at IS NULL)
+ AND ?1=coalesce((SELECT CASE WHEN json_extract(v,'$.how')='registre' THEN 'p:'||json_extract(v,'$.project')
+ WHEN json_type(v,'$.project')='text' THEN 'legacy:'||?5 ELSE 'owner' END FROM kv WHERE k='session.project.'||?5),'owner') AND (?1 NOT LIKE 'p:%' OR EXISTS(SELECT 1 FROM personal_projects WHERE id=substr(?1,3) AND archived=0))",
+        params![w.scope, w.spec.source, w.spec.account, w.generation, w.sid],
+        |r| r.get(0),
+    )?)
 }
 
 fn available(c: &Connection, scope: &str) -> Result<bool> {
@@ -209,8 +215,7 @@ fn available(c: &Connection, scope: &str) -> Result<bool> {
 
 fn valid(c: &Connection, scope: &str, id: i64, now: i64) -> Result<bool> {
     Ok(c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM readable_observations o WHERE scope=?1 AND id=?3
- AND retired_ms IS NULL AND (valid_to IS NULL OR valid_to>?2) AND (valid_from IS NULL OR valid_from<=?2) AND {LIVE})"),
- params![scope,now,id],|r|r.get(0))?)
+ AND retired_ms IS NULL AND (valid_to IS NULL OR valid_to>?2) AND (valid_from IS NULL OR valid_from<=?2) AND {LIVE})"), params![scope, now, id], |r| r.get(0))?)
 }
 
 struct Sample {
@@ -241,7 +246,7 @@ const FIELDS: &str =
     "id,conversation,reference,excerpt,category,event_ms,confidence,shielded,observed_ms";
 
 fn previous(c: &Connection, w: &Watch, o: &Sample, now: i64) -> Result<Option<Sample>> {
-    let sql=format!("SELECT {FIELDS} FROM readable_observations o WHERE scope=?1 AND source=?3 AND account=?4
+    let sql = format!("SELECT {FIELDS} FROM readable_observations o WHERE scope=?1 AND source=?3 AND account=?4
  AND conversation=?5 AND reference=?6 AND id<?7 AND retired_ms IS NULL AND {LIVE}
  AND (valid_to IS NULL OR valid_to>?2) AND (valid_from IS NULL OR valid_from<=?2)
  AND category NOT IN ('partial','unavailable','conflict','stale') ORDER BY event_ms DESC,id DESC LIMIT 1");
@@ -302,8 +307,12 @@ enum Change {
     Correction,
     Recovery,
 }
-fn compare(s: &Spec, old: Option<&Sample>, new: &Sample, now: i64) -> Change {
-    if new.observed > now || now.saturating_sub(new.observed) >= s.ttl_ms || new.category == "stale"
+fn compare(w: &Watch, old: Option<&Sample>, new: &Sample, now: i64) -> Change {
+    let s = &w.spec;
+    if new.observed > now
+        || new.event.is_some_and(|v| v > now)
+        || now.saturating_sub(new.observed) >= s.ttl_ms
+        || new.category == "stale"
     {
         return Change::Stale;
     }
@@ -322,7 +331,7 @@ fn compare(s: &Spec, old: Option<&Sample>, new: &Sample, now: i64) -> Change {
         if old.category == "deleted" && new.category != "deleted" {
             return Change::Recovery;
         }
-    } else if !s.history && s.anchor.is_none() && s.level < 4 {
+    } else if w.cursor == 0 && !s.history && s.anchor.is_none() && s.level < 4 {
         return Change::First;
     }
     match new.category.as_str() {
@@ -360,6 +369,9 @@ impl Moment {
 }
 
 fn pause(tx: &Transaction, w: &Watch, why: &str, now: i64) -> Result<Vec<EventDraft>> {
+    if w.mission.is_some() && why != "panne persistante" {
+        waiting::cancel(tx, w)?;
+    }
     tx.execute(
         "UPDATE watches SET state='paused',checked=?,result=? WHERE id=?",
         params![now, why, w.id],
@@ -374,6 +386,9 @@ fn check(tx: &Transaction, w: &Watch, t: &Moment) -> Result<Vec<EventDraft>> {
     let now = t.now;
     if !available(tx, &w.scope)? {
         return Ok(vec![]);
+    }
+    if w.mission.is_some() && !waiting::active(tx, w)? {
+        return pause(tx, w, "mission arrêtée ou remplacée", now);
     }
     if !allowed(tx, w)? {
         return pause(tx, w, "autorisation retirée", now);
@@ -430,7 +445,7 @@ fn check(tx: &Transaction, w: &Watch, t: &Moment) -> Result<Vec<EventDraft>> {
         }
         n += 1;
         let prev = previous(tx, w, &o, now)?;
-        let delta = compare(s, prev.as_ref(), &o, now);
+        let delta = compare(w, prev.as_ref(), &o, now);
         cursor = o.id;
         let mut decision = attention::decide(s, delta, &o, t);
         if let Some(value) = &s.completed_value
@@ -486,8 +501,10 @@ fn check(tx: &Transaction, w: &Watch, t: &Moment) -> Result<Vec<EventDraft>> {
     } else {
         s.next(now, &t.tz)?
     };
-    tx.execute("UPDATE watches SET cursor=?,checks=checks+1,checked=?,due=?,changed=coalesce(?,changed),result=?,state=? WHERE id=?",
- params![cursor,now,due,changed,result,state,w.id])?;
+    tx.execute(
+        "UPDATE watches SET cursor=?,checks=checks+1,checked=?,due=?,changed=coalesce(?,changed),result=?,state=? WHERE id=?",
+        params![cursor, now, due, changed, result, state, w.id],
+    )?;
     Ok(events)
 }
 
@@ -500,11 +517,16 @@ pub async fn tick_with(
     gateway: Option<&dyn crate::ports::McpGateway>,
 ) -> anyhow::Result<usize> {
     let now = s.clock.now_ms();
-    let ids=s.store.read(move|c|{
- let mut st=c.prepare("SELECT id,json_type(spec,'$.poll')='object' OR source IN ('local.file','local.directory','local.git','local.schedule','local.mission') FROM watches WHERE state='active' AND due<=? AND NOT EXISTS(
+    let ids = s
+        .store
+        .read(move |c| {
+            let mut st = c.prepare("SELECT id,json_type(spec,'$.poll')='object' OR source IN ('local.file','local.directory','local.git','local.schedule','local.mission') FROM watches WHERE state='active' AND due<=? AND NOT EXISTS(
  SELECT 1 FROM autonomy_stops WHERE scope IN ('*','watches',watches.scope)) ORDER BY due,id LIMIT 128")?;
- Ok(st.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?)
- }).await?;
+            Ok(st
+                .query_map([now], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await?;
     let mut count = 0;
     let mut polled = false;
     for (id, poll) in ids {
@@ -548,15 +570,30 @@ pub async fn tick_with(
 
 async fn failure(s: &Services, id: i64, retry_ms: i64) -> anyhow::Result<()> {
     let t = Moment::get(s);
-    s.events.commit_with_events(move|tx|{
- let w=load(tx,id)?;
- if !available(tx,&w.scope)? || !allowed(tx,&w)?{return Ok(((),vec![]))}
- let failures=w.errors+1;
- let due=t.now.saturating_add(retry_ms.max(60_000<<failures.min(8)));
- tx.execute("UPDATE watches SET errors=?,due=?,checked=?,result='source inconnue' WHERE id=? AND state='active'",params![failures,due,t.now,id])?;
- if failures==3 && w.spec.level>=2{attention::outage(tx,&w,&t)?;}
- Ok(((),if failures>=6{pause(tx,&w,"panne persistante",t.now)?}else{vec![]}))
- }).await?;
+    s.events
+        .commit_with_events(move |tx| {
+            let w = load(tx, id)?;
+            if !available(tx, &w.scope)? || !allowed(tx, &w)? {
+                return Ok(((), vec![]));
+            }
+            let failures = w.errors + 1;
+            let due = t
+                .now
+                .saturating_add(retry_ms.max(60_000 << failures.min(8)));
+            tx.execute("UPDATE watches SET errors=?,due=?,checked=?,result='source inconnue' WHERE id=? AND state='active'", params![failures, due, t.now, id])?;
+            if failures == 3 && w.spec.level >= 2 {
+                attention::outage(tx, &w, &t)?;
+            }
+            Ok((
+                (),
+                if failures >= 6 {
+                    pause(tx, &w, "panne persistante", t.now)?
+                } else {
+                    vec![]
+                },
+            ))
+        })
+        .await?;
     Ok(())
 }
 

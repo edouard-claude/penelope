@@ -68,7 +68,7 @@ pub(super) async fn fetch(
     let s = &d.services;
     let spec = &sched.spec;
     anyhow::ensure!(
-        !penelope_app::vigilance::stopped(s).await,
+        !penelope_app::vigilance::schedule_stopped(s, &sched.target).await,
         "autonomie suspendue"
     );
     let server = spec["server"].as_str().unwrap_or_default();

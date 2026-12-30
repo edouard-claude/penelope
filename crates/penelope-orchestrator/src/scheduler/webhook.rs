@@ -423,6 +423,9 @@ impl Server {
             .await
             .map_err(|e| Refusal::new(500, format!("planifications illisibles : {e}")))?
             .ok_or_else(|| Refusal::new(404, "hook inconnu ou en pause"))?;
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            return Err(Refusal::new(503, "autonomie suspendue"));
+        }
         rec.schedule = Some(sched.id.clone());
         let secret_ref = sched.spec["secret_ref"].as_str().unwrap_or_default();
         let secret = match s.platform.secrets.get(secret_ref) {

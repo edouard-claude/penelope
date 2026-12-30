@@ -158,11 +158,19 @@ pub async fn run_sub_agent(
         limits,
     } = task;
     let s = &d.services;
+    if !penelope_app::delegation::admit(&s.store, &s.budget, session_id, run_id, s.clock.now_ms())
+        .await
+    {
+        return Err("mission suspendue, remplacée ou hors budget".into());
+    }
     let origin = if let Some(id) = run_id {
         penelope_app::mission::read(s, session_id)
             .await
             .map_err(|e| e.to_string())?
-            .filter(|m| m.live() && m.public_id().as_deref() == Some(id))
+            .filter(|m| {
+                m.state == penelope_app::mission::State::Running
+                    && m.public_id().as_deref() == Some(id)
+            })
             .ok_or("mission inactive ou remplacée")?
             .origin()
     } else {

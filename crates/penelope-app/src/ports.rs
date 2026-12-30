@@ -341,6 +341,16 @@ pub trait McpGateway: Send + Sync {
         None
     }
 
+    /// Lecture de veille à revalider après la connexion. Aucune relance implicite.
+    async fn watch_read(
+        &self,
+        _qualified: &str,
+        _id: i64,
+        _revision: i64,
+    ) -> Result<Value, String> {
+        Err("lecture épinglée indisponible".into())
+    }
+
     /// Appelle un outil par son nom qualifié `mcp__<serveur>__<outil>`.
     /// `from` : la conversation qui appelle — une élicitation du serveur y revient
     /// plutôt que d'atterrir dans le chat privé (issue #143). Un bloc `image` ou `audio`

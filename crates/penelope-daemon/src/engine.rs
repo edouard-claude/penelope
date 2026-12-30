@@ -41,7 +41,7 @@ impl Daemon {
         binding: penelope_store::Result<Option<penelope_app::mission::Mission>>,
     ) -> TurnOutcome {
         let mission_id = match binding {
-            Ok(m) => m.filter(|m| m.live()).and_then(|m| m.public_id()),
+            Ok(m) => m.filter(|m| m.owns_turn()).and_then(|m| m.public_id()),
             Err(e) => {
                 return TurnOutcome::Failed {
                     error: format!("mission illisible : {e}"),

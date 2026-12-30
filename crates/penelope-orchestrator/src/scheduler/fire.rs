@@ -16,7 +16,7 @@ pub(super) async fn fire(
 ) -> anyhow::Result<()> {
     let s = &d.services;
     anyhow::ensure!(
-        !penelope_app::vigilance::stopped(s).await,
+        !penelope_app::vigilance::schedule_stopped(s, &sched.target).await,
         "autonomie suspendue"
     );
     anyhow::ensure!(
@@ -367,7 +367,21 @@ pub async fn alert(d: &Context, ports: &Ports, sched: &Schedule, reason: &str) {
         tracing::info!(schedule = %sched.id, "échec de planification au même motif : alerte tue");
         return;
     };
-    let streak = if failures > 1 {
+    if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+        return;
+    }
+    // Palier historique de 20. Ne pas suspendre une planification déjà rétablie.
+    let paused = if failures >= 20 {
+        let id = sched.id.clone();
+        s.store.write(move|tx| {
+            Ok(tx.execute("UPDATE schedules SET state='paused' WHERE id=? AND state='active' AND failures_in_a_row>=20",[id])?==1)
+        }).await.unwrap_or(false)
+    } else {
+        false
+    };
+    let streak = if paused {
+        format!(" ({failures} échecs de suite, suspendue)")
+    } else if failures > 1 {
         format!(" ({failures} échecs de suite)")
     } else {
         String::new()
@@ -388,6 +402,9 @@ pub async fn alert(d: &Context, ports: &Ports, sched: &Schedule, reason: &str) {
 /// Retour au succès d'une planification dont la panne avait été signalée (#229).
 pub async fn recovered(d: &Context, ports: &Ports, sched: &Schedule, failures: u32) {
     let s = &d.services;
+    if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+        return;
+    }
     let _ = s
         .events
         .append(penelope_kernel::event::EventDraft::new(

@@ -21,7 +21,7 @@ fn eligible(c: &Connection, w: &Watch, batch: i64, t: &Moment) -> Result<bool> {
     {
         return Ok(false);
     }
-    let mut st=c.prepare_cached("SELECT proof FROM vigilance v JOIN watches w ON w.id=v.watch WHERE v.batch=?1 AND v.watch=?2 AND v.seen IS NULL AND v.until_ms>?3
+    let mut st = c.prepare_cached("SELECT proof FROM vigilance v JOIN watches w ON w.id=v.watch WHERE v.batch=?1 AND v.watch=?2 AND v.seen IS NULL AND v.until_ms>?3
  AND (w.state IN ('active','done') OR (w.state='paused' AND v.decision='outage' AND w.result='panne persistante'))")?;
     for row in st.query_map(params![batch, w.id, t.now], |r| r.get::<_, Option<i64>>(0))? {
         if attention::live(c, w, row?, t.now)? {
@@ -38,20 +38,25 @@ pub async fn deliver(s: &Services, channel: &dyn Messenger) -> anyhow::Result<()
     }
     let target = origin.to_value();
     let t = Moment::get(s);
-    let groups=s.store.read(move|c|{
- let mut st=c.prepare("SELECT DISTINCT v.watch,v.batch FROM vigilance v JOIN watches w ON w.id=v.watch
+    let groups = s
+        .store
+        .read(move |c| {
+            let mut st = c.prepare("SELECT DISTINCT v.watch,v.batch FROM vigilance v JOIN watches w ON w.id=v.watch
  LEFT JOIN effects e ON e.tool='vigilance.notify' AND e.step_id='watch:'||v.batch
  WHERE v.batch IS NOT NULL AND v.seen IS NULL AND v.until_ms>? AND json_extract(w.spec,'$.notify_owner')
  AND (e.id IS NULL OR e.state IN ('planned','unknown'))
  ORDER BY json_extract(w.spec,'$.priority') DESC,v.batch LIMIT 32")?;
- let mut out=vec![];
- for row in st.query_map([t.now],|r|Ok((r.get(0)?,r.get(1)?)))?{
- let (id,batch)=row?;
- let w=load(c,id)?;
- if eligible(c,&w,batch,&t)?{out.push((w,batch))}
- }
- Ok(out)
- }).await?;
+            let mut out = vec![];
+            for row in st.query_map([t.now], |r| Ok((r.get(0)?, r.get(1)?)))? {
+                let (id, batch) = row?;
+                let w = load(c, id)?;
+                if eligible(c, &w, batch, &t)? {
+                    out.push((w, batch))
+                }
+            }
+            Ok(out)
+        })
+        .await?;
     for (w, batch) in groups {
         if w.spec.destination != target {
             continue;
@@ -150,7 +155,7 @@ pub async fn deliver(s: &Services, channel: &dyn Messenger) -> anyhow::Result<()
     Ok(())
 }
 fn pending(c: &Connection, watch: i64) -> Result<bool> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM effects WHERE tool=? AND state IN ('unknown','dispatching') AND json_extract(request,'$.watch')=?)",params![TOOL,watch],|r|r.get(0))?)
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM effects WHERE tool=? AND state IN ('unknown','dispatching') AND json_extract(request,'$.watch')=?)", params![TOOL, watch], |r| r.get(0))?)
 }
 async fn uncertain(s: &Services, watch: i64) -> Result<bool> {
     s.store.read(move |c| pending(c, watch)).await

@@ -181,3 +181,34 @@ async fn the_morning_digest_reminds_of_mcp_servers_out_of_use() {
         .unwrap();
     assert!(!digest.contains("Serveurs MCP"), "{digest}");
 }
+
+#[tokio::test]
+async fn two_broken_calendars_stop_at_twenty() {
+    let (d, _, rec) = harness().await;
+    let ports = d.scheduler();
+    for i in 0..2 {
+        let sched = d
+            .services
+            .schedules
+            .create(
+                TriggerKind::Interval,
+                json!({"every_ms":3600000}),
+                json!({"type":"prompt","label":format!("fixture {i}"),"prompt":"Veille"}),
+                json!({}),
+            )
+            .await
+            .unwrap();
+        let error = penelope_agent::TurnOutcome::Failed {
+            error: "source absente".into(),
+        };
+        let before = rec.texts().len();
+        for _ in 0..20 {
+            trigger_outcome(&d, &ports, &sched.id, &error).await;
+        }
+        let after = d.services.schedules.get(&sched.id).await.unwrap().unwrap();
+        assert_eq!(after.state, "paused");
+        assert_eq!(after.failures_in_a_row, 20);
+        assert_eq!(rec.texts().len(), before + 3);
+        assert!(rec.texts().last().unwrap().contains("suspendue"));
+    }
+}

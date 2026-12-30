@@ -155,6 +155,9 @@ pub(super) async fn park(
 pub async fn release(s: &Services, session_id: &str) -> anyhow::Result<Option<Relaunch>> {
     let now = s.clock.now_ms();
     let edited = edit(s, session_id, move |m| {
+        if m.hold.as_ref().is_some_and(|h| h.by.starts_with("watch:")) {
+            return false;
+        }
         let Some(hold) = m.hold.take() else {
             return false;
         };
@@ -169,7 +172,7 @@ pub async fn release(s: &Services, session_id: &str) -> anyhow::Result<Option<Re
     let Some((before, after)) = edited else {
         return Ok(None);
     };
-    if !before.parked() {
+    if !before.parked() || after.state != State::Running {
         return Ok(None);
     }
     event(s, &after, "mission.resumed").await;

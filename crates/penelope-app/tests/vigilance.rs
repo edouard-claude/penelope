@@ -231,6 +231,7 @@ async fn e_wait_three_days() {
         .await;
     let before = mission::load(&f.s, &f.sid).await.unwrap();
     assert!(before.parked());
+    assert!(!before.owns_turn());
     f.clock.advance_days(2);
     let f = f.restart().await;
     f.step().await;
@@ -362,6 +363,10 @@ impl McpGateway for Fake {
     }
     async fn server_lines(&self) -> Vec<String> {
         vec![]
+    }
+    async fn watch_read(&self, _: &str, _: i64, _: i64) -> Result<Value, String> {
+        self.call_tool("mcp__fake__get", &json!({}), Default::default())
+            .await
     }
     async fn call_tool(
         &self,
@@ -794,4 +799,246 @@ async fn exact_spring_gap_and_autumn_fold() {
         f.board().await["watches"][0]["due"],
         at("2026-10-25T00:30:00Z")
     );
+}
+
+async fn writes(f: &Fixture) -> i64 {
+    f.s.store
+        .write(|tx| Ok(tx.query_row("SELECT total_changes()", [], |r| r.get(0))?))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "banc de charge, lancer explicitement avec --ignored --nocapture"]
+async fn volumes() {
+    for size in [10_i64, 100, 1000] {
+        let f = Fixture::new().await;
+        let gateway = Fake {
+            calls: AtomicUsize::new(0),
+            mode: AtomicUsize::new(2),
+        };
+        let fingerprint = register(&f).await;
+        f.watch(json!({"source":"mcp__fake__get","poll":{"fingerprint":fingerprint,"args":{}}}))
+            .await;
+        f.watch(json!({"reference":"r1"})).await;
+        // Seule la préparation du volume clone la configuration d'une veille validée.
+        f.s.store.write(move|tx|{
+            for i in 2..size {
+                tx.execute("INSERT INTO watches(scope,sid,source,account,generation,spec,state,cursor,due,created)
+                  SELECT scope,sid,source,account,generation,json_set(spec,'$.reference',?),state,cursor,due,created FROM watches WHERE id=2",[format!("r{i}")])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let mut f = f;
+        let mut version = 0;
+        for (phase, n, mode) in [
+            ("référence", size - 1, 2),
+            ("stable", 0, 2),
+            ("faible", 1, 2),
+            ("forte", size - 1, 2),
+            ("panne", 0, 0),
+            ("reprise", 0, 3),
+            ("concurrent", size - 1, 3),
+        ] {
+            version += 1;
+            f.clock.advance_days(1);
+            gateway.mode.store(mode, Ordering::SeqCst);
+            let before = writes(&f).await;
+            let calls = gateway.calls.load(Ordering::SeqCst);
+            let obs = f.count("SELECT count(*) FROM observations").await;
+            let batches = f.count("SELECT count(DISTINCT batch) FROM vigilance").await;
+            let checks = f.count("SELECT sum(checks) FROM watches").await;
+            let bytes = f
+                .count("SELECT page_count*page_size FROM pragma_page_count,pragma_page_size")
+                .await;
+            let at = Instant::now();
+            for i in 1..=n {
+                let key = format!("r{i}");
+                let content = format!("statut {version}");
+                let id = f.observe(&key, version, &content).await;
+                assert_eq!(f.observe(&key, version, &content).await, id);
+            }
+            let ingest = at.elapsed().as_micros();
+            let at = Instant::now();
+            if phase == "reprise" {
+                f = f.restart().await;
+            }
+            let restart = at.elapsed().as_micros();
+            let start_writes = if phase == "reprise" {
+                writes(&f).await
+            } else {
+                before
+            };
+            let at = Instant::now();
+            let mut wakes = 0;
+            if phase == "concurrent" {
+                let (a, b) = tokio::join!(
+                    tick_with(&f.s, Some(&gateway)),
+                    tick_with(&f.s, Some(&gateway))
+                );
+                a.unwrap();
+                b.unwrap();
+                wakes += 2;
+            }
+            loop {
+                wakes += 1;
+                if tick_with(&f.s, Some(&gateway)).await.unwrap() == 0 {
+                    break;
+                }
+                assert!(wakes < 100);
+            }
+            let detection = at.elapsed().as_micros();
+            while f
+                .count("SELECT count(*) FROM vigilance WHERE batch IS NULL AND seen IS NULL")
+                .await
+                > 0
+            {
+                tick_with(&f.s, Some(&gateway)).await.unwrap();
+                wakes += 1;
+                assert!(wakes < 100);
+            }
+            let reaction = at.elapsed().as_micros();
+            let changes = writes(&f).await - start_writes;
+            let actual = f.count("SELECT count(DISTINCT batch) FROM vigilance").await - batches;
+            let new_obs = f.count("SELECT count(*) FROM observations").await - obs;
+            let delta = f
+                .count("SELECT page_count*page_size FROM pragma_page_count,pragma_page_size")
+                .await
+                - bytes;
+            let verified = f.count("SELECT sum(checks) FROM watches").await - checks;
+            let expected = match phase {
+                "référence" => 0,
+                "reprise" => 1,
+                _ => n,
+            };
+            let mcp = gateway.calls.load(Ordering::SeqCst) - calls;
+            let wrong=f.count("SELECT count(*) FROM vigilance v JOIN watches w ON w.id=v.watch JOIN observations o ON o.id=v.proof WHERE w.source<>o.source OR (w.source='demo' AND json_extract(w.spec,'$.reference')<>o.reference)").await;
+            assert_eq!(verified, size);
+            assert_eq!(actual, expected, "{size} {phase}");
+            assert_eq!(wrong, 0);
+            assert_eq!(mcp, 1);
+            assert!(mission::load(&f.s, &f.sid).await.is_none());
+            f.idle().await;
+            println!(
+                "MESURE {}",
+                json!({"volume":size,"phase":phase,"ticks":wakes,"checks":verified,"events":2*n,"duplicates":n,"persisted":new_obs,"mcp":mcp,"notifications":actual,"expected":expected,"wrong_ref":wrong,"changes":changes,"bytes":delta,"ingest_us":ingest,"detection_us":detection,"reaction_us":reaction,"restart_us":restart,"models":0,"tokens":0,"missions":0,"effects":0})
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn new_identity_after_baseline_and_natural_stop() {
+    let f = Fixture::new().await;
+    f.watch(json!({})).await;
+    f.observe("initial", 1, "v").await;
+    f.step().await;
+    f.observe("nouveau", 2, "v").await;
+    f.step().await;
+    assert_eq!(
+        f.count("SELECT count(*) FROM vigilance WHERE batch IS NOT NULL")
+            .await,
+        1
+    );
+    for question in [
+        "Suspends cette surveillance.",
+        "Arrête toutes les actions autonomes.",
+    ] {
+        f.do_cmd(&penelope_app::personal::question(question).unwrap())
+            .await;
+    }
+    assert_eq!(f.board().await["watches"][0]["state"], "paused");
+    assert_eq!(f.step().await, 0);
+}
+
+#[tokio::test]
+async fn no_generic_release_or_late_completion() {
+    let f = Fixture::new().await;
+    f.watch(json!({"level":4,"reference":"dossier","conversation":"fil"}))
+        .await;
+    assert!(mission::release(&f.s, &f.sid).await.unwrap().is_none());
+    mission::stop(&f.s, &f.sid).await.unwrap();
+    f.observe("dossier", 1, "reçu").await;
+    f.step().await;
+    assert_eq!(f.board().await["watches"][0]["state"], "paused");
+    assert_eq!(
+        mission::load(&f.s, &f.sid).await.unwrap().state,
+        mission::State::Stopped
+    );
+    f.idle().await;
+}
+
+#[tokio::test]
+async fn d_weekly_unknown_delivery_blocks_the_next_send() {
+    let f = Fixture::new().await;
+    owner(&f);
+    let channel = Lost::default();
+    f.observe("repo", 1, "a").await;
+    f.watch(json!({"level":3,"cron":"1 8 * * 1","notify_owner":true,"destination":f.board().await["destination"]})).await;
+    for i in 2..=3 {
+        f.clock
+            .set_ms(f.board().await["watches"][0]["due"].as_i64().unwrap());
+        f.observe("repo", i, &format!("activité {i}")).await;
+        tick(&f.s).await.unwrap();
+        deliver(&f.s, &channel).await.unwrap();
+        assert_eq!(channel.sent.load(Ordering::SeqCst), 1);
+    }
+    assert_eq!(
+        f.count("SELECT count(*) FROM effects WHERE state='unknown'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn o_local_reminder_obeys_stop() {
+    use penelope_app::reminder::{Daily, Reminders};
+    let f = Fixture::new().await;
+    let channel = penelope_app::testing::RecordingMessenger::default();
+    let sched = Reminders::new(f.s.events.clone(), f.clock.clone());
+    let cfg = f.s.config.config();
+    let daily = Daily::new(
+        "08:01".parse().unwrap(),
+        "UTC".parse().unwrap(),
+        "fixture".into(),
+    );
+    let initial = sched
+        .wake("essai", Some(daily), &cfg, &channel)
+        .await
+        .unwrap();
+    f.do_cmd("veille stop").await;
+    f.clock.set_ms(initial.next_ms);
+    assert!(sched.wake("essai", None, &cfg, &channel).await.is_err());
+    assert_eq!(channel.texts().len(), 0);
+    f.do_cmd("veille reprendre-tout CONFIRMER").await;
+    let delivered = sched.wake("essai", None, &cfg, &channel).await.unwrap();
+    assert!(delivered.receipt.is_some());
+    assert_eq!(channel.texts().len(), 1);
+}
+
+#[tokio::test]
+async fn h_pinned_read_revalidates_after_connection() {
+    use penelope_app::vigilance::validate_read;
+    let f = Fixture::new().await;
+    let g = Fake {
+        calls: AtomicUsize::new(0),
+        mode: AtomicUsize::new(2),
+    };
+    let fingerprint = register(&f).await;
+    let name = "mcp__fake__get";
+    let id = f
+        .watch(json!({"source":name,"poll":{"fingerprint":fingerprint,"args":{}}}))
+        .await;
+    assert!(validate_read(&f.s, &g, name, id, 1).await.is_some());
+    let mut tool = f.s.mcp_tools.get(name).await.unwrap().unwrap();
+    tool.input_schema = json!({"type":"object","additionalProperties":false});
+    f.s.mcp_tools
+        .replace_server_tools("fake", vec![tool], &f.clock.now_rfc3339())
+        .await
+        .unwrap();
+    assert!(validate_read(&f.s, &g, name, id, 1).await.is_none());
+    f.clock.advance_secs(60);
+    tick_with(&f.s, Some(&g)).await.unwrap();
+    assert_eq!(f.board().await["watches"][0]["state"], "paused");
+    assert_eq!(g.calls.load(Ordering::SeqCst), 0);
 }

@@ -154,6 +154,9 @@ pub async fn tick_after(
     drop(cfg);
     let mut batch = Batch::default();
     for sched in s.schedules.due().await? {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         // Heures calmes (#296) : un créneau sans `urgent` reste dû et partira au premier
         // passage après la plage, une fois, par le chemin des créneaux manqués.
         if quiet::holds(s, &sched) {
@@ -214,6 +217,9 @@ pub async fn tick_after(
     let mut catch_up: Option<Vec<penelope_kernel::event::Event>> = None;
     let mut still_held = false;
     for sched in schedules {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         if sched.state != "active"
             || !matches!(
                 sched.kind,
@@ -309,6 +315,10 @@ pub async fn run_now(d: &Context, ports: &Ports, id: &str) -> anyhow::Result<Val
         .get(id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("déclencheur introuvable : `{id}`"))?;
+    anyhow::ensure!(
+        !penelope_app::vigilance::schedule_stopped(&d.services, &sched.target).await,
+        "autonomie suspendue"
+    );
     // Un déclenchement manuel n'est jamais dédoublonné avec le passage prévu, ni avec une
     // relance précédente (« Relancer maintenant », issue #39).
     let manual: BTreeMap<String, String> = [(

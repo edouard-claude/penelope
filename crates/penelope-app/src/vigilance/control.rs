@@ -13,12 +13,13 @@ pub async fn stopped(s: &Services) -> bool {
         .unwrap_or(true)
 }
 
-pub async fn blocked(s: &Services, sid: &str) -> bool {
-    let sid = sid.to_owned();
+pub async fn schedule_stopped(s: &Services, target: &Value) -> bool {
+    let sid = target["origin_session"].as_str().map(str::to_owned);
     s.store
         .read(move |c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM autonomy_stops) AND ? IN stopped_background",
+                "SELECT EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*') OR
+        (?1 IS NOT NULL AND EXISTS(SELECT 1 FROM autonomy_stops) AND ?1 IN stopped_sessions)",
                 [sid],
                 |r| r.get(0),
             )?)
@@ -53,7 +54,10 @@ fn create(tx: &Transaction, scope: &Scope, sid: &str, raw: &str, t: &Moment) -> 
     let mut spec: Spec = serde_json::from_str(confirmed(raw)?)?;
     spec.prepare(t.now, &t.tz)?;
     pin(&mut spec, t)?;
-    let generation:i64=tx.query_row("SELECT generation FROM personal_sources WHERE scope=? AND source=? AND account=? AND readable AND days>0",params![key,spec.source,spec.account],|r|r.get(0)).optional()?.ok_or_else(||StoreError::other("autoriser la source et le compte au préalable"))?;
+    let generation: i64 = tx
+        .query_row("SELECT generation FROM personal_sources WHERE scope=? AND source=? AND account=? AND readable AND days>0", params![key, spec.source, spec.account], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| StoreError::other("autoriser la source et le compte au préalable"))?;
     if let Some(id) = spec.anchor {
         require(
             valid(tx, key, id, t.now)? && !spec.reference.is_empty(),
@@ -61,7 +65,10 @@ fn create(tx: &Transaction, scope: &Scope, sid: &str, raw: &str, t: &Moment) -> 
         )?
     }
     if spec.completed_value.is_some() {
-        require(tx.query_row("SELECT EXISTS(SELECT 1 FROM observations WHERE id=? AND category='engagement' AND origin='owner' AND NOT shielded)",[spec.anchor],|r|r.get(0))?,"engagement explicite requis")?;
+        require(
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM observations WHERE id=? AND category='engagement' AND origin='owner' AND NOT shielded)", [spec.anchor], |r| r.get(0))?,
+            "engagement explicite requis",
+        )?;
     }
     let cursor: i64 = if spec.history {
         0
@@ -73,8 +80,21 @@ fn create(tx: &Transaction, scope: &Scope, sid: &str, raw: &str, t: &Moment) -> 
         )?
     };
     let due = spec.next(t.now, &t.tz)?;
-    tx.execute("INSERT INTO watches(scope,sid,source,account,generation,spec,state,cursor,due,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
- params![key,sid,spec.source,spec.account,generation,serde_json::to_string(&spec)?,if spec.level==0{"off"}else{"active"},cursor,due,t.now])?;
+    tx.execute(
+        "INSERT INTO watches(scope,sid,source,account,generation,spec,state,cursor,due,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        params![
+            key,
+            sid,
+            spec.source,
+            spec.account,
+            generation,
+            serde_json::to_string(&spec)?,
+            if spec.level == 0 { "off" } else { "active" },
+            cursor,
+            due,
+            t.now
+        ],
+    )?;
     let id = tx.last_insert_rowid();
     if spec.level == 4 {
         waiting::start(tx, &load(tx, id)?, t.now)?
@@ -107,7 +127,15 @@ fn change(tx: &Transaction, w: &Watch, verb: &str, arg: &str, t: &Moment) -> Res
                     && allowed(tx, w)?,
                 "recréer pour changer de portée ou de délégation",
             )?;
-            tx.execute("UPDATE watches SET spec=?,revision=revision+1,due=?, state=CASE WHEN ?=0 THEN 'off' ELSE state END WHERE id=?",params![serde_json::to_string(&spec)?,spec.next(t.now,&t.tz)?,spec.level,w.id])?;
+            tx.execute(
+                "UPDATE watches SET spec=?,revision=revision+1,due=?, state=CASE WHEN ?=0 THEN 'off' ELSE state END WHERE id=?",
+                params![
+                    serde_json::to_string(&spec)?,
+                    spec.next(t.now, &t.tz)?,
+                    spec.level,
+                    w.id
+                ],
+            )?;
             tx.execute(
                 "UPDATE vigilance SET seen=? WHERE watch=? AND seen IS NULL",
                 params![t.now, w.id],
@@ -125,14 +153,18 @@ fn change(tx: &Transaction, w: &Watch, verb: &str, arg: &str, t: &Moment) -> Res
                         allowed(tx, w)?
                             && t.now < w.spec.expires
                             && w.checks < w.spec.max_checks
-                            && w.spec.level > 0,
+                            && w.spec.level > 0
+                            && (w.mission.is_none() || waiting::active(tx, w)?),
                         "droit, échéance ou budget insuffisant",
                     )?;
-                    require(tx.query_row("SELECT state='paused' OR (state='off' AND mission IS NULL) FROM watches WHERE id=?",[w.id],|r|r.get(0))?,"veille non reprenable")?;
+                    require(
+                        tx.query_row("SELECT state='paused' OR (state='off' AND mission IS NULL) FROM watches WHERE id=?", [w.id], |r| r.get(0))?,
+                        "veille non reprenable",
+                    )?;
                     "active"
                 }
             };
-            tx.execute("UPDATE watches SET state=?,revision=revision+1,result=?,due=?,errors=CASE WHEN ?='active' THEN 0 ELSE errors END WHERE id=?",params![state,verb,t.now,state,w.id])?;
+            tx.execute("UPDATE watches SET state=?,revision=revision+1,result=?,due=?,errors=CASE WHEN ?='active' THEN 0 ELSE errors END WHERE id=?", params![state, verb, t.now, state, w.id])?;
         }
         _ => return Err(StoreError::other("commande de veille inconnue")),
     }
@@ -150,6 +182,14 @@ fn control(
     let (verb, arg) = pair(input);
     let mut events = vec![];
     let id = match verb {
+        "suspendre-unique" => {
+            let id = tx
+                .query_row("SELECT min(id) FROM watches WHERE scope=? AND state='active' HAVING count(*)=1", [scope.key()], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| StoreError::other("préciser la veille par son numéro"))?;
+            change(tx, &load(tx, id)?, "suspendre", "", t)?;
+            id
+        }
         "créer" => create(tx, scope, sid, arg, t)?,
         "stop" | "pause" | "pause-projet" | "reprise" | "reprise-projet" | "reprendre-tout" => {
             let key = match verb {
@@ -170,7 +210,7 @@ fn control(
         }
         "lu" | "refuser" | "reporter" | "accepter" => {
             let id = number(arg)?;
-            let watch=tx.query_row("SELECT v.watch FROM vigilance v JOIN watches w ON w.id=v.watch WHERE v.id=? AND w.scope=?",params![id,scope.key()],|r|r.get(0))?;
+            let watch = tx.query_row("SELECT v.watch FROM vigilance v JOIN watches w ON w.id=v.watch WHERE v.id=? AND w.scope=?", params![id, scope.key()], |r| r.get(0))?;
             if verb == "reporter" {
                 tx.execute(
                     "UPDATE vigilance SET visible=?,batch=NULL WHERE id=? AND seen IS NULL",
@@ -228,7 +268,7 @@ fn dashboard(c: &Connection, scope: &Scope, view: &str, t: &Moment) -> Result<Va
     let mut lines = vec![];
     let mut watches = vec![];
     let mut inbox = vec![];
-    let mut st=c.prepare("SELECT id,state,checks,checked,due,changed,result,revision,cursor FROM watches WHERE scope=? ORDER BY id DESC LIMIT 256")?;
+    let mut st = c.prepare("SELECT id,state,checks,checked,due,changed,result,revision,cursor FROM watches WHERE scope=? ORDER BY id DESC LIMIT 256")?;
     let mut rows = st.query([key])?;
     while let Some(r) = rows.next()? {
         let id = r.get(0)?;

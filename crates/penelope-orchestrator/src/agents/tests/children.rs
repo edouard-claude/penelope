@@ -122,3 +122,101 @@ async fn a_pid_given_to_another_process_is_not_stopped() {
     other.kill().unwrap();
     other.wait().unwrap();
 }
+
+#[tokio::test]
+async fn l_three_children_share_cost_and_keep_evidence() {
+    use penelope_app::{delegation::admit, mission};
+    use penelope_kernel::{budget::UsageRecord, session::SessionKind};
+    use penelope_mcp::tasks::TaskState;
+    let clock = Arc::new(TestClock::default());
+    let d = Harness::new(clock.clone()).await;
+    let s = &d.services;
+    let sid = s
+        .sessions
+        .create(SessionKind::Chat, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let (parent, _) = mission::start(
+        s,
+        &sid,
+        mission::Request {
+            goal: "Analyser trois lots".into(),
+            budget_usd: Some(0.75),
+            ..Default::default()
+        },
+        &Origin::Cli,
+    )
+    .await
+    .unwrap();
+    let id = parent.public_id().unwrap();
+    let jobs = store(s);
+    let token = CancelToken::new();
+    for i in 0..3 {
+        assert!(admit(&s.store, &s.budget, &sid, Some(&id), s.clock.now_ms()).await);
+        let job = jobs
+            .create(NewJob {
+                session_id: sid.clone(),
+                run_id: Some(id.clone()),
+                turn_id: None,
+                call_id: Some(format!("lot-{i}")),
+                tool: "sub_agent_spawn".into(),
+                request: json!({"kind":"explore","background":true,"lot":i}),
+                effect_id: None,
+            })
+            .await
+            .unwrap();
+        s.budget
+            .record(UsageRecord {
+                session_id: Some(sid.clone()),
+                run_id: Some(id.clone()),
+                provider: "mock".into(),
+                model: "test".into(),
+                cost_usd: 0.25,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        if i == 1 {
+            assert!(jobs.set_waiting(&job.id, true).await.unwrap());
+            s.jobs.insert(&job.id, &sid, token.clone());
+        } else {
+            let state = if i == 0 {
+                TaskState::Failed
+            } else {
+                TaskState::Completed
+            };
+            assert!(
+                jobs.finish(&job.id, state, Some(json!({"proof":i})))
+                    .await
+                    .unwrap()
+            );
+        }
+    }
+    assert!(!admit(&s.store, &s.budget, &sid, Some(&id), s.clock.now_ms()).await);
+    assert!(!admit(&s.store, &s.budget, &sid, Some("m_autre"), s.clock.now_ms()).await);
+    mission::stop_expected(s, &sid, Some(&id)).await.unwrap();
+    assert!(token.is_cancelled());
+    drop(jobs);
+    let Harness { dir, cx, .. } = d;
+    drop(cx);
+    let reopened = Harness::open(dir, clock).await;
+    let s = &reopened.services;
+    let rows = store(s).of_session(&sid, false).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.run_id.as_ref() == Some(&id)));
+    assert!(rows.iter().any(|r| r.state == TaskState::InputRequired));
+    for (state, proof) in [(TaskState::Failed, 0), (TaskState::Completed, 2)] {
+        assert!(
+            rows.iter()
+                .any(|r| r.state == state && r.result == Some(json!({"proof":proof})))
+        );
+    }
+    assert_eq!(s.budget.spent_run(&id).await.unwrap(), 0.75);
+    assert_eq!(s.budget.spent_session(&sid).await.unwrap(), 0.75);
+    assert_eq!(
+        mission::load(s, &sid).await.unwrap().state,
+        mission::State::Stopped
+    );
+}

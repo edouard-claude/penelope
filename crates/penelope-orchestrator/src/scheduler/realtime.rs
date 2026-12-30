@@ -82,6 +82,9 @@ async fn pump(
     let to = last_event_id(d).await?;
     let held = s.kv_get(quiet::PUSHED_FROM).await?.is_some();
     for sched in s.schedules.list().await? {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         if d.handle.is_shutting_down() {
             break;
         }

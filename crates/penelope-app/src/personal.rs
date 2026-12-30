@@ -35,7 +35,7 @@ pub async fn capture(memory: &Personal, permit: &Permit, qualified: &str, conten
 pub fn question(text: &str) -> Option<String> {
     let normalized = text
         .trim()
-        .trim_end_matches('?')
+        .trim_end_matches(['?', '.', '!'])
         .trim()
         .to_lowercase()
         .replace('’', "'");
@@ -47,6 +47,7 @@ pub fn question(text: &str) -> Option<String> {
         "qu'est-ce qui attend ma décision" => Some("veille décisions".into()),
         "montre-moi ton bilan de la journée" => Some("veille jour".into()),
         "arrête toutes les actions autonomes" => Some("veille stop".into()),
+        "suspends cette surveillance" => Some("veille suspendre-unique".into()),
         "suspends les veilles" => Some("veille pause".into()),
         "reprends les veilles" => Some("veille reprise CONFIRMER".into()),
         "que sais-tu de moi" | "que sais tu de moi" => Some("profil".into()),

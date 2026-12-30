@@ -104,7 +104,7 @@ pub(super) fn edit(tx: &Transaction, key: &str, arg: &str, now: i64) -> Result<(
                     && item["state"] != "rejected",
                 "tester puis confirmer la version",
             )?;
-            tx.execute("UPDATE method_versions SET state='inactive' WHERE scope=? AND name=? AND state='active'",params![key,name])?;
+            tx.execute("UPDATE method_versions SET state='inactive' WHERE scope=? AND name=? AND state='active'", params![key, name])?;
             tx.execute("UPDATE method_versions SET state='active' WHERE id=?", [id])?;
         }
         "refuser" | "désactiver" => {

@@ -106,6 +106,7 @@ fn metadata(
     if git {
         require(m.len() <= 512, "HEAD tronqué")?;
         let head = std::fs::read_to_string(&path)?;
+        state = head.trim().to_owned();
         if let Some(branch) = head.trim().strip_prefix("ref: refs/heads/") {
             let base = path
                 .parent()
@@ -118,9 +119,12 @@ fn metadata(
                     && !penelope_platform::sandbox::is_within(&tip, denied),
                 "référence hors périmètre",
             )?;
-            let info = std::fs::metadata(tip)?;
-            require(info.is_file(), "référence absente")?;
-            state.push_str(&format!(":{:?}", info.modified()?));
+            let info = std::fs::metadata(&tip)?;
+            require(
+                info.is_file() && info.len() <= 512,
+                "référence absente ou tronquée",
+            )?;
+            state.push_str(std::fs::read_to_string(tip)?.trim());
         }
     }
     Ok(format!("Empreinte {}", canonical_hash(&json!(state))))
@@ -142,12 +146,29 @@ pub(super) async fn inspect(s: &Services, w: &Watch) -> Result<()> {
     let id = w.id;
     let text = excerpt.clone();
     let revision = w.revision;
-    let previous=s.store.read(move|c|{
- let w=load(c,id)?;
- require(w.revision==revision && allowed(c,&w)? && available(c,&w.scope)?,"veille modifiée")?;
- Ok(c.query_row("SELECT id,excerpt=? FROM observations WHERE scope=? AND source=? AND account=? AND reference=? AND conversation=? ORDER BY id DESC LIMIT 1",
- params![text,w.scope,w.spec.source,w.spec.account,w.spec.reference,w.spec.conversation],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?))).optional()?)
- }).await?;
+    let previous = s
+        .store
+        .read(move |c| {
+            let w = load(c, id)?;
+            require(
+                w.revision == revision && allowed(c, &w)? && available(c, &w.scope)?,
+                "veille modifiée",
+            )?;
+            Ok(c.query_row(
+                "SELECT id,excerpt=? FROM observations WHERE scope=? AND source=? AND account=? AND reference=? AND conversation=? ORDER BY id DESC LIMIT 1",
+                params![
+                    text,
+                    w.scope,
+                    w.spec.source,
+                    w.spec.account,
+                    w.spec.reference,
+                    w.spec.conversation
+                ],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()?)
+        })
+        .await?;
     if previous.is_some_and(|(_, same)| same) {
         return Ok(());
     }

@@ -10,7 +10,16 @@ impl NativeToolExecutor {
         args: &Value,
         cancel: &penelope_llm::CancelToken,
     ) -> Result<ToolOutcome, ToolError> {
-        if penelope_app::vigilance::blocked(&self.services, &self.env.session_id).await {
+        let s = &self.services;
+        if !penelope_app::delegation::admit(
+            &s.store,
+            &s.budget,
+            &self.env.session_id,
+            self.env.run_id.as_deref(),
+            s.clock.now_ms(),
+        )
+        .await
+        {
             return Err(ToolError::Other("autonomie suspendue".into()));
         }
         let started = std::time::Instant::now();
