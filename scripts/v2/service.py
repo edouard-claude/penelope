@@ -261,6 +261,12 @@ def start(job):
 
 if __name__ == "__main__":
     op, *targets = sys.argv[1:] or ["status"]
+    if op == "model":
+        from qwen import control
+
+        guard()
+        control(B, R, targets)
+        sys.exit(0)
     if op == "login":
         if not bot or not AGENT.is_file():
             sys.exit(0)
@@ -289,7 +295,7 @@ if __name__ == "__main__":
         )
     elif op not in ("status", "stop", "disable"):
         raise SystemExit(
-            "start stop status logs doctor restart disable enable-login disable-login"
+            "start stop status logs doctor model restart disable enable-login disable-login"
         )
     print(R)
     for j in targets:

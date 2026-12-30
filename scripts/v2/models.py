@@ -34,11 +34,9 @@ if sys.argv[1] == "mlx":
         return chat(self)
 
     server.APIHandler.handle_chat_completions = passive
-    model = Path.cwd() / "Qwen3.5-9B-4bit"
-    if not model.is_dir():
-        model = Path.cwd() / "Qwen3-1.7B-4bit"
-    if not model.is_dir():
-        raise RuntimeError("Poids locaux absents")
+    from qwen import MODELS, selected
+
+    model = Path.cwd() / MODELS[selected(Path.cwd())]
     sys.argv = [
         "mlx_lm.server",
         "--model",
