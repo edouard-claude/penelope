@@ -2,6 +2,8 @@
 
 # Pénélope
 
+**Branche v2 en coexistence locale.** Suivre la [prise en main](docs/v2/PRISE-EN-MAIN.md), la [migration sélective](docs/v2/MIGRATION.md) et le [retour à la V1](docs/v2/ROLLBACK.md). La distribution publique et ses commandes de mise à jour ci-dessous concernent la V1.
+
 [![CI](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml/badge.svg)](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/v/release/edouard-claude/penelope?label=version)](https://github.com/edouard-claude/penelope/releases/latest)
 

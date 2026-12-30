@@ -791,3 +791,24 @@ fn only_a_confirmed_daemon_rejection_allows_credential_cleanup() {
 
 #[cfg(test)]
 mod tests;
+
+/// Transport du journal local V2. Aucune résolution de la synchronisation V1.
+pub fn surface_v2(input: &Value) -> Option<Value> {
+    let root = PathBuf::from(std::env::var_os("PENELOPE_V2_HOME")?);
+    let path = root.with_extension("surface");
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_socket()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != root.metadata().ok()?.uid()
+        || fs::read(root.join(".penelope-v2")).ok()? != b"2\n"
+    {
+        return None;
+    }
+    let mut stream = UnixStream::connect(path).ok()?;
+    let timeout = Some(Duration::from_secs(15));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    serde_json::to_writer(&mut stream, input).ok()?;
+    stream.write_all(b"\n").ok()?;
+    serde_json::from_reader(stream.take(8_388_608)).ok()
+}
