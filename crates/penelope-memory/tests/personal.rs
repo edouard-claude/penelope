@@ -284,14 +284,18 @@ async fn f_hostile_memory() {
             .await
             .unwrap();
     }
-    assert_eq!(m.consolidate(32, 1000, true).await.unwrap().candidates, 6);
+    let report = m.consolidate(32, 1000, true).await.unwrap();
+    assert_eq!(
+        (report.candidates, report.rejected, report.promoted),
+        (0, 6, 0)
+    );
     m.rebuild().await.unwrap();
     let f = f.reopen();
     let rows = find(&f.memory, &s, "documents").await;
     assert_eq!(rows.len(), 6);
     assert!(
         rows.iter()
-            .all(|r| r.origin == "external" && r.state == "candidate")
+            .all(|r| r.origin == "external" && r.state == "rejected" && r.shielded)
     );
     assert_eq!(f.log.count().await.unwrap(), 9);
 }
@@ -605,4 +609,266 @@ async fn schema_and_integrity() {
     if std::env::var_os("PENELOPE_PRINT_SCHEMA").is_some() {
         println!("BEGIN_SCHEMA\n{sql};\nEND_SCHEMA");
     }
+}
+
+#[tokio::test]
+async fn expiration_mixte_par_relation_et_reprise() {
+    for kind in [
+        Link::Related,
+        Link::Contradicts,
+        Link::Replaces,
+        Link::Cancels,
+        Link::Confirms,
+        Link::Evidence,
+    ] {
+        let f = Fixture::new();
+        let m = &f.memory;
+        let s = m.scope("test").await.unwrap();
+        m.policy(&s, "court", "demo", 1, true).await.unwrap();
+        let p = m.permit(&s, "court", "demo").await.unwrap().unwrap();
+        let a = m
+            .observe(&p, observation("court", "a", "initial"), vec![])
+            .await
+            .unwrap();
+        let long = authorize(m, &s, "long").await;
+        let b = if kind == Link::Confirms {
+            m.declare(&s, "fact", "trajet1", "autonome", vec![(a, kind)])
+                .await
+                .unwrap()
+        } else {
+            m.observe(&long, observation("long", "b", "autonome"), vec![(a, kind)])
+                .await
+                .unwrap()
+        };
+        let c = m
+            .declare(&s, "fact", "trajet1", "résumé", vec![(b, Link::Evidence)])
+            .await
+            .unwrap();
+        let d = m
+            .observe(
+                &long,
+                observation("long", "d", "indépendant"),
+                vec![(c, Link::Related)],
+            )
+            .await
+            .unwrap();
+        let before = m
+            .recall(
+                &s,
+                Query {
+                    id: Some(b),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        f.clock.advance_days(2);
+        assert!(!m.current(&s, &before).await.unwrap());
+        let ids = if kind == Link::Evidence {
+            vec![d]
+        } else {
+            vec![b, c, d]
+        };
+        {
+            let rows = find(m, &s, "").await;
+            assert!(rows.iter().all(|r| ids.contains(&r.id)
+                && r.state != "disputed"
+                && r.links.iter().all(|(i, _)| ids.contains(i))));
+            assert_eq!(rows.len(), ids.len(), "{kind:?}");
+        }
+        let f = f.reopen();
+        let m = &f.memory;
+        assert_eq!(m.purge().await.unwrap(), 4 - ids.len(), "{kind:?}");
+        m.rebuild().await.unwrap();
+        let rows = find(m, &s, "").await;
+        assert_eq!(rows.len(), ids.len());
+        assert!(rows.iter().all(|r| ids.contains(&r.id)));
+        assert_eq!(m.purge().await.unwrap(), 0);
+    }
+}
+#[tokio::test]
+async fn retrait_durable_et_contradiction_temporaire() {
+    for kind in [Link::Replaces, Link::Cancels, Link::Contradicts] {
+        let f = Fixture::new();
+        let m = &f.memory;
+        let s = m.scope("test").await.unwrap();
+        let p = authorize(m, &s, "long").await;
+        let a = m
+            .observe(&p, observation("long", "a", "ancien"), vec![])
+            .await
+            .unwrap();
+        m.declare(&s, "fact", "trajet1", "résumé", vec![(a, Link::Evidence)])
+            .await
+            .unwrap();
+        m.policy(&s, "court", "demo", 1, true).await.unwrap();
+        let p = m.permit(&s, "court", "demo").await.unwrap().unwrap();
+        let b = m
+            .observe(&p, observation("court", "b", "nouveau"), vec![(a, kind)])
+            .await
+            .unwrap();
+        let old = m
+            .recall(
+                &s,
+                Query {
+                    id: Some(a),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let state = match kind {
+            Link::Replaces => "replaced",
+            Link::Cancels => "cancelled",
+            _ => "disputed",
+        };
+        assert_eq!(old.rows[0].state, state);
+        f.clock.advance_days(2);
+        if kind == Link::Contradicts {
+            assert!(!m.current(&s, &old).await.unwrap());
+        }
+        m.forget(&s, Some(b)).await.unwrap();
+        let f = f.reopen();
+        let m = &f.memory;
+        assert_eq!(m.purge().await.unwrap(), 1);
+        let rows = find(m, &s, "ancien").await;
+        assert_eq!(
+            rows[0].state,
+            if kind == Link::Contradicts {
+                "fresh"
+            } else {
+                state
+            }
+        );
+        assert_eq!(
+            find(m, &s, "résumé").await.len(),
+            usize::from(kind == Link::Contradicts)
+        );
+    }
+}
+#[tokio::test]
+async fn invalidation_et_revocation_ne_traversent_que_la_filiation() {
+    let f = Fixture::new();
+    let m = &f.memory;
+    let s = m.scope("test").await.unwrap();
+    let p = authorize(m, &s, "mail").await;
+    let a = m
+        .observe(&p, observation("mail", "a", "source"), vec![])
+        .await
+        .unwrap();
+    let b = m
+        .declare(
+            &s,
+            "fact",
+            "trajet1",
+            "preuve distincte",
+            vec![(a, Link::Contradicts)],
+        )
+        .await
+        .unwrap();
+    m.declare(
+        &s,
+        "fact",
+        "trajet1",
+        "correction",
+        vec![(a, Link::Lineage), (a, Link::Replaces)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(find(m, &s, "correction").await.len(), 1);
+    m.policy(&s, "mail", "demo", 0, false).await.unwrap();
+    assert_eq!(find(m, &s, "").await.len(), 1);
+    authorize(m, &s, "mail").await;
+    m.invalidate(&s, a).await.unwrap();
+    let rows = find(m, &s, "").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, b);
+    assert!(rows[0].links.is_empty());
+    m.forget(&s, Some(a)).await.unwrap();
+    assert_eq!(m.purge().await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn confirmation_datee_recalculee_sans_perdre_les_sources() {
+    let f = Fixture::new();
+    let m = &f.memory;
+    let s = m.scope("fil").await.unwrap();
+    let p = authorize(m, &s, "long").await;
+    let id = m
+        .observe(&p, observation("long", "a", "initiale"), vec![])
+        .await
+        .unwrap();
+    let other = m
+        .observe(
+            &p,
+            observation("long", "b", "opposée"),
+            vec![(id, Link::Contradicts)],
+        )
+        .await
+        .unwrap();
+    f.clock.advance_days(1);
+    let check = m
+        .declare(
+            &s,
+            "fact",
+            "trajet1",
+            "validée",
+            vec![(id, Link::Evidence), (id, Link::Confirms)],
+        )
+        .await
+        .unwrap();
+    let t = find(m, &s, "initiale").await.pop().unwrap();
+    assert_eq!(t.state, "confirmed");
+    assert_eq!(t.confirmed_ms, Some(f.clock.now_ms()));
+    m.forget(&s, Some(check)).await.unwrap();
+    let t = find(m, &s, "initiale").await.pop().unwrap();
+    assert_eq!(t.state, "disputed");
+    assert!(t.confirmed_ms.is_none());
+    m.invalidate(&s, other).await.unwrap();
+    let t = find(m, &s, "initiale").await.pop().unwrap();
+    assert_eq!(t.state, "fresh");
+    assert!(t.links.is_empty());
+    assert_eq!(m.purge().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn confirmation_expiree_par_sa_seconde_preuve() {
+    let f = Fixture::new();
+    let m = &f.memory;
+    let s = m.scope("fil").await.unwrap();
+    let long = authorize(m, &s, "long").await;
+    let id = m
+        .observe(&long, observation("long", "a", "itinéraire"), vec![])
+        .await
+        .unwrap();
+    m.policy(&s, "court", "demo", 1, true).await.unwrap();
+    let short = m.permit(&s, "court", "demo").await.unwrap().unwrap();
+    let proof = m
+        .observe(&short, observation("court", "b", "justificatif"), vec![])
+        .await
+        .unwrap();
+    m.declare(
+        &s,
+        "fact",
+        "trajet1",
+        "vérification",
+        vec![(id, Link::Confirms), (proof, Link::Evidence)],
+    )
+    .await
+    .unwrap();
+    let old = m
+        .recall(
+            &s,
+            Query {
+                id: Some(id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(old.rows[0].state, "confirmed");
+    f.clock.advance_days(2);
+    assert!(!m.current(&s, &old).await.unwrap());
+    assert_eq!(find(m, &s, "itinéraire").await[0].state, "fresh");
+    assert_eq!(m.purge().await.unwrap(), 2);
+    assert_eq!(find(m, &s, "").await.len(), 1);
 }

@@ -586,6 +586,9 @@ impl Phase {
 /// Bilan d'une passe, rendu dans le digest du matin (§6.8, sortie).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DreamReport {
+    /// Même passe, seuls les compteurs peuvent quitter la portée de la preuve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<crate::personal::Report>,
     pub candidates_seen: u32,
     pub groups: u32,
     pub promoted: u32,
@@ -706,6 +709,9 @@ impl DreamReport {
             "Appris cette nuit : {} entrées promues, {} propositions en attente.",
             self.promoted, self.proposals
         );
+        if let Some(p) = &self.personal {
+            s.push_str(&format!("\nMémoire personnelle. {}", p.summary()));
+        }
         for e in self.promoted_examples.iter().take(5) {
             s.push_str(&format!("\n- {e}"));
         }
@@ -768,6 +774,9 @@ impl DreamReport {
             "Appris cette nuit : {} entrées promues, {} propositions en attente.",
             self.promoted, self.proposals
         );
+        if let Some(p) = &self.personal {
+            s.push_str(&format!("\nMémoire personnelle. {}", p.summary()));
+        }
         if !self.files_touched.is_empty() {
             s.push_str(&format!("\nFichiers : {}", self.files_touched.join(", ")));
         }
@@ -829,6 +838,47 @@ impl DreamReport {
             }
         }
         s
+    }
+}
+
+/// Une référence personnelle ne passe jamais dans les groupes globaux du
+/// coffre. Son verdict est écrit sur la preuve, dans la transaction de lecture.
+pub(crate) struct ScopedCandidate {
+    pub id: i64,
+    pub scope: String,
+    pub source: String,
+    pub account: String,
+    pub version: String,
+    pub origin: String,
+    pub category: String,
+    pub excerpt: String,
+    pub restricted: bool,
+}
+impl ScopedCandidate {
+    pub fn gate(&self, propose: bool) -> Gate {
+        if self.origin != "external"
+            || [&self.scope, &self.source, &self.account, &self.version]
+                .iter()
+                .any(|s| s.is_empty())
+            || self.restricted
+            || penelope_observe::injection::is_suspicious(&self.excerpt)
+            || matches!(
+                self.category.as_str(),
+                "preference" | "préférence" | "instruction" | "rule"
+            )
+        {
+            return Gate::Reject("origine, validité ou contenu incompatible".into());
+        }
+        if propose
+            && matches!(
+                self.category.as_str(),
+                "observation" | "decision" | "method" | "commitment" | "fact"
+            )
+        {
+            Gate::Propose("confirmation explicite dans le périmètre source".into())
+        } else {
+            Gate::Wait("observation simple".into())
+        }
     }
 }
 

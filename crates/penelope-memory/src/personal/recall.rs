@@ -1,11 +1,12 @@
 use super::*;
 use penelope_store::{cosine_similarity, decode_embedding, encode_embedding};
 
-pub(super) const LIVE: &str = "(o.expires IS NULL OR o.expires>?2) AND NOT EXISTS(
- WITH RECURSIVE parents(id) AS (SELECT parent FROM observation_links WHERE child=o.id
- UNION SELECT l.parent FROM observation_links l JOIN parents p ON p.id=l.child)
+pub(super) const LIVE: &str = "o.state<>'invalid' AND (o.expires IS NULL OR o.expires>?2) AND NOT EXISTS(
+ WITH RECURSIVE parents(id,kind) AS (SELECT parent,kind FROM observation_links WHERE child=o.id AND kind IN ('evidence','lineage')
+ UNION SELECT l.parent,l.kind FROM observation_links l JOIN parents p ON p.id=l.child WHERE l.kind IN ('evidence','lineage'))
  SELECT 1 FROM parents p LEFT JOIN readable_observations a ON a.id=p.id
- WHERE a.id IS NULL OR a.scope<>o.scope OR a.expires<=?2)";
+ WHERE a.id IS NULL OR a.scope<>o.scope OR a.expires<=?2 OR a.state='invalid'
+ OR (p.kind='evidence' AND (a.retired_ms IS NOT NULL OR a.valid_to<=?2 OR a.valid_from>?2)))";
 
 #[derive(Clone, Default)]
 pub struct Query {
@@ -20,6 +21,9 @@ pub struct Query {
     pub embedding: Option<(String, Vec<f32>)>,
     pub limit: usize,
     pub token_budget: u64,
+    pub active_only: bool,
+    pub candidates_only: bool,
+    pub missing_model: Option<String>,
 }
 #[derive(Debug, Serialize, Clone)]
 pub struct Trace {
@@ -46,6 +50,7 @@ pub struct Trace {
     pub state: String,
     pub links: Vec<(i64, String)>,
     pub score: f64,
+    pub shielded: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct Recall {
@@ -53,6 +58,8 @@ pub struct Recall {
     pub tokens: u64,
     pub semantic: bool,
     pub revision: i64,
+    #[serde(skip)]
+    known_at: Option<i64>,
 }
 impl Trace {
     pub fn citation(&self) -> String {
@@ -80,44 +87,52 @@ fn revision(c: &Connection) -> Result<i64> {
         .unwrap_or(0))
 }
 fn evidence(c: &Connection, scope: &Scope, t: &mut Trace, now: i64, at: i64) -> Result<()> {
-    let mut st = c.prepare_cached(&format!("SELECT l.parent,l.kind FROM observation_links l JOIN readable_observations o ON o.id=l.parent WHERE o.scope=?1 AND l.child=?3 AND {LIVE}"))?;
+    let mut st = c.prepare_cached(&format!("SELECT l.parent,l.kind FROM observation_links l JOIN readable_observations o ON o.id=l.parent WHERE o.scope=?1 AND l.child=?3 AND o.saved_ms<=?4 AND {LIVE}
+ AND (l.kind IN ('replaces','cancels','lineage','evidence') OR
+ ((o.retired_ms IS NULL OR o.retired_ms>?4) AND (o.valid_from IS NULL OR o.valid_from<=?4) AND (o.valid_to IS NULL OR o.valid_to>?4))) ORDER BY l.parent,l.kind"))?;
     t.links = st
-        .query_map(params![scope.key, now, t.id], |r| {
+        .query_map(params![scope.key, now, t.id, at], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?
         .collect::<std::result::Result<_, _>>()?;
-    let mut st = c.prepare_cached(&format!("SELECT l.kind FROM observation_links l JOIN readable_observations o ON o.id=l.child WHERE o.scope=?1 AND l.parent=?3 AND o.saved_ms<=?4 AND {LIVE} ORDER BY o.saved_ms DESC,o.id DESC"))?;
+    let mut st = c.prepare_cached(&format!("SELECT l.kind,o.saved_ms FROM observation_links l JOIN readable_observations o ON o.id=l.child WHERE o.scope=?1 AND l.parent=?3 AND o.saved_ms<=?4 AND {LIVE}
+ AND (o.retired_ms IS NULL OR o.retired_ms>?4) AND (o.valid_from IS NULL OR o.valid_from<=?4) AND (o.valid_to IS NULL OR o.valid_to>?4) ORDER BY o.saved_ms DESC,o.id DESC"))?;
     let children = st
-        .query_map(params![scope.key, now, t.id, at], |r| r.get::<_, String>(0))?
+        .query_map(params![scope.key, now, t.id, at], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    if t.state == "invalid" {
-        return Ok(());
+    let (base, retirement): (String,Option<String>)=c.prepare_cached("SELECT state,CASE WHEN retired_ms<=?2 THEN retirement END FROM observations WHERE id=?1")?.query_row(params![t.id,at],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    t.state = base;
+    if t.origin == "external" {
+        t.confirmed_ms = None;
     }
-    if let Some(kind) = children
-        .iter()
-        .find(|k| matches!(k.as_str(), "replaces" | "cancels" | "confirms"))
-    {
-        t.state = match kind.as_str() {
-            "replaces" => "replaced",
-            "cancels" => "cancelled",
-            _ => "confirmed",
+    if let Some(kind) = retirement {
+        t.state = if kind == "replaces" {
+            "replaced"
+        } else {
+            "cancelled"
         }
         .into();
-    } else if children.iter().any(|k| k == "contradicts")
-        || t.links.iter().any(|(_, k)| k == "contradicts")
-    {
-        t.state = "disputed".into();
     } else if t.valid_from.is_some_and(|d| d > at) {
         t.state = "future".into();
     } else if t.valid_to.is_some_and(|d| d <= at) {
         t.state = "expired".into();
+    } else if let Some((_, when)) = children.iter().find(|(k, _)| k == "confirms") {
+        t.state = "confirmed".into();
+        t.confirmed_ms = Some(*when);
+    } else if children.iter().any(|(k, _)| k == "contradicts")
+        || t.links.iter().any(|(_, k)| k == "contradicts")
+    {
+        t.state = "disputed".into();
     }
     Ok(())
 }
 impl Personal {
     pub async fn current(&self, scope: &Scope, result: &Recall) -> Result<bool> {
         let (scope, rev, now) = (scope.clone(), result.revision, self.clock.now_ms());
-        let ids = result.rows.iter().map(|t| t.id).collect::<Vec<_>>();
+        let rows = result.rows.clone();
+        let at = result.known_at.unwrap_or(now).min(now);
         self.store
             .read(move |c| {
                 scope.validate(c)?;
@@ -127,8 +142,16 @@ impl Personal {
                 let mut st = c.prepare(&format!(
                     "SELECT 1 FROM readable_observations o WHERE o.scope=?1 AND o.id=?3 AND {LIVE}"
                 ))?;
-                for id in ids {
-                    if !st.exists(params![scope.key, now, id])? {
+                for mut row in rows {
+                    if !st.exists(params![scope.key, now, row.id])? {
+                        return Ok(false);
+                    }
+                    // Une pièce contradictoire peut expirer sans écriture SQLite.
+                    let confirmed = row.confirmed_ms;
+                    let state = std::mem::take(&mut row.state);
+                    let links = std::mem::take(&mut row.links);
+                    evidence(c, &scope, &mut row, now, at)?;
+                    if row.state != state || row.links != links || row.confirmed_ms != confirmed {
                         return Ok(false);
                     }
                 }
@@ -154,7 +177,11 @@ impl Personal {
                 if q.owner_only {
                     filters.push_str(" AND o.origin='owner' AND o.state='confirmed'")
                 }
-                let args = params![s.key, now, at, q.entity, q.id, q.reference, q.from, q.until];
+                if q.candidates_only {filters.push_str(" AND o.state='candidate' AND NOT o.shielded");}
+                if q.active_only {
+                    filters.push_str(" AND (o.retired_ms IS NULL OR o.retired_ms>?3) AND (o.valid_from IS NULL OR o.valid_from<=?3) AND (o.valid_to IS NULL OR o.valid_to>?3)");
+                }
+
                 let fts = crate::index::fts_query(&q.text);
                 if !fts.is_empty() {
                     let mut st = c.prepare(&format!("SELECT o.id FROM obs_fts JOIN readable_observations o ON o.id=obs_fts.rowid WHERE obs_fts MATCH ?9 AND {filters} ORDER BY rank,o.id DESC LIMIT 128"))?;
@@ -176,8 +203,10 @@ impl Personal {
                         candidates.insert(row?, 1.0 / (1.0 + rank as f64 * 0.04));
                     }
                 } else if q.text.trim().is_empty() && q.embedding.is_none() {
-                    let mut st = c.prepare(&format!("SELECT o.id FROM readable_observations o WHERE {filters} ORDER BY o.observed_ms DESC,o.id DESC LIMIT 128"))?;
-                    for row in st.query_map(args, |r| r.get(0))? {
+                    let mut st = c.prepare(&format!("SELECT o.id FROM readable_observations o WHERE {filters}
+                      AND (?9 IS NULL OR o.vector IS NULL OR o.model IS NOT ?9)
+                      ORDER BY o.observed_ms DESC,o.id DESC LIMIT 128"))?;
+                    for row in st.query_map(params![s.key,now,at,q.entity,q.id,q.reference,q.from,q.until,q.missing_model], |r| r.get(0))? {
                         candidates.insert(row?, 1.0);
                     }
                 }
@@ -211,7 +240,7 @@ impl Personal {
                         *candidates.entry(id).or_default() += score as f64;
                     }
                 }
-                let mut st = c.prepare(&format!("SELECT id,revision,source,account,conversation,reference,version,origin,category,entity,event_ms,observed_ms,saved_ms,checked_ms,valid_from,valid_to,expires,confirmed_ms,confidence,excerpt,state FROM readable_observations o WHERE o.scope=?1 AND o.id=?3 AND {LIVE}"))?;
+                let mut st = c.prepare(&format!("SELECT id,revision,source,account,conversation,reference,version,origin,category,entity,event_ms,observed_ms,saved_ms,checked_ms,valid_from,valid_to,expires,confirmed_ms,confidence,excerpt,state,shielded FROM readable_observations o WHERE o.scope=?1 AND o.id=?3 AND {LIVE}"))?;
                 let mut hits = vec![];
                 for (id, score) in candidates {
                     let mut t = st.query_row(params![s.key, now, id], |r| {
@@ -237,12 +266,13 @@ impl Personal {
                             confidence: r.get(18)?,
                             excerpt: r.get(19)?,
                             state: r.get(20)?,
+                            shielded:r.get(21)?,
                             links: vec![],
                             score,
                         })
                     })?;
                     evidence(c, &s, &mut t, now, at)?;
-                    if q.owner_only && t.state != "confirmed" {
+                    if (q.owner_only && t.state != "confirmed") || (q.candidates_only && t.state!="candidate") {
                         continue;
                     }
                     t.score += f64::from(t.confidence) * 0.001
@@ -283,6 +313,7 @@ impl Personal {
                     tokens,
                     semantic,
                     revision,
+                    known_at:q.known_at,
                 })
             })
             .await?;

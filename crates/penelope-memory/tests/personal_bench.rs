@@ -1,5 +1,6 @@
 //! Essai volontaire sur profil jetable, sans fournisseur.
 //! PENELOPE_BENCH_VECTORS accepte une matrice JSON locale précalculée.
+//! 100 000 lignes de documents puis 24 requêtes distinctes par volume.
 #![forbid(unsafe_code)]
 use penelope_kernel::{
     clock::{Clock, TestClock},
@@ -10,10 +11,17 @@ use penelope_store::{Store, encode_embedding, rusqlite::params};
 use serde_json::json;
 use std::{sync::Arc, time::Instant};
 
-fn vector(i: usize) -> Vec<f32> {
-    (0..16)
-        .map(|b| if (i >> b) & 1 == 1 { 1. } else { -1. })
-        .collect()
+// Double volontairement rudimentaire. Les documents et les questions sont
+// encodés séparément. Aucune consultation de la ligne attendue pour la requête.
+fn vector(text: &str) -> Vec<f32> {
+    let mut v = vec![0.; 32];
+    for word in text.split_whitespace() {
+        let hash = word.bytes().fold(0usize, |h, b| {
+            h.wrapping_mul(31).wrapping_add(usize::from(b))
+        });
+        v[hash % 32] += if word.starts_with("dossier") { 4. } else { 1. };
+    }
+    v
 }
 fn phrase(i: usize) -> String {
     format!(
@@ -30,7 +38,7 @@ async fn corpus() {
     let matrix = std::env::var_os("PENELOPE_BENCH_VECTORS").map(|p| {
         Arc::new(serde_json::from_slice::<Vec<Vec<f32>>>(&std::fs::read(p).unwrap()).unwrap())
     });
-    for n in [1000, 10000, 100000] {
+    for (volume, n) in [1000, 10000, 100000].into_iter().enumerate() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("bench.db")).unwrap();
         let clock = Arc::new(TestClock::default());
@@ -60,7 +68,7 @@ async fn corpus() {
                     let mut st = tx.prepare_cached("INSERT INTO observations(fingerprint,scope,source,account,conversation,reference,version,origin,category,entity,event_ms,observed_ms,saved_ms,checked_ms,confidence,excerpt,state,vector,model) VALUES(?,?,?,'demo','fil',?,'v1','external','fact',?,?,?,?,?,60,?,'fresh',?,'local:test')")?;
                     for i in start..start + 500 {
                         let time = now - (i % 180) as i64 * 86400000;
-                        let v = vectors.as_ref().map_or_else(|| vector(i), |m| m[i].clone());
+                        let v = vectors.as_ref().map_or_else(|| vector(&phrase(i)), |m| m[i].clone());
                         st.execute(params![
                             format!("id{i}"),
                             keys[i % 8],
@@ -139,7 +147,10 @@ async fn corpus() {
                 if matches!(mode, "vector" | "hybrid") {
                     q.embedding = Some((
                         "local:test".into(),
-                        matrix.as_ref().map_or_else(|| vector(i), |m| m[i].clone()),
+                        matrix.as_ref().map_or_else(
+                            || vector(&format!("Quand traiter dossier{i} ?")),
+                            |m| m[100_000 + 24 * volume + j].clone(),
+                        ),
                     ));
                 }
                 if mode == "temporal" {

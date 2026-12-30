@@ -1,12 +1,14 @@
 use super::*;
 use std::{fs, io::Write, path::PathBuf, time::Instant};
 
-#[derive(Default, Serialize, Deserialize, Debug)]
+#[derive(Default, Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
 pub struct Report {
     pub started: i64,
     pub elapsed_ms: u64,
     pub examined: usize,
     pub candidates: usize,
+    pub observed: usize,
     pub rejected: usize,
     pub disputes: usize,
     pub remaining: usize,
@@ -17,8 +19,25 @@ pub struct Report {
     pub errors: usize,
 }
 
+impl Report {
+    pub fn summary(&self) -> String {
+        format!(
+            "{} examinées, {} observations simples, {} candidats, {} promotions, {} rejets, {} contradictions, {} suppressions, {} restantes. {} ms.",
+            self.examined,
+            self.observed,
+            self.candidates,
+            self.promoted,
+            self.rejected,
+            self.disputes,
+            self.purged,
+            self.remaining,
+            self.elapsed_ms
+        )
+    }
+}
+
 fn mark(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    tx.execute("WITH RECURSIVE related(id) AS (SELECT ? UNION SELECT child FROM observation_links l JOIN related r ON l.parent=r.id)
+    tx.execute("WITH RECURSIVE related(id) AS (SELECT ? UNION SELECT child FROM observation_links l JOIN related r ON l.parent=r.id WHERE l.kind IN ('evidence','lineage'))
     UPDATE observations SET pending=1,vector=NULL WHERE id IN related", [id])?;
     Ok(())
 }
@@ -68,7 +87,7 @@ impl Personal {
             .commit_with_events(move |tx| {
                 scope.validate(tx)?;
                 ensure(
-                    tx.execute("UPDATE observations SET state='invalid',revision=revision+1 WHERE id=? AND scope=? AND pending=0", params![id, scope.key])? == 1,
+                    tx.execute("UPDATE observations SET state='invalid',vector=NULL,revision=revision+1 WHERE id=? AND scope=? AND pending=0", params![id, scope.key])? == 1,
                     "trace absente",
                 )?;
                 bump(tx)?;
@@ -271,6 +290,13 @@ impl Personal {
             })
             .await
     }
+    pub async fn due(&self) -> Result<bool> {
+        let now = self.clock.now_ms();
+        self.store.read(move |c|Ok(c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM observations WHERE pending=1)
+          OR EXISTS(SELECT 1 FROM observations WHERE expires<=?2)
+          OR EXISTS(SELECT 1 FROM readable_observations o WHERE o.state='fresh' AND o.retired_ms IS NULL AND (o.valid_from IS NULL OR o.valid_from<=?2) AND {LIVE})"),params![0,now],|r|r.get(0))?)).await
+    }
+
     /// Le petit index partiel des traces fraîches sert de file durable.
     pub async fn consolidate(&self, limit: usize, budget_ms: u64, propose: bool) -> Result<Report> {
         let start = Instant::now();
@@ -282,49 +308,56 @@ impl Personal {
         while report.examined < limit && start.elapsed().as_millis() < u128::from(budget_ms) {
             let count = (limit - report.examined).min(32);
             let now = report.started;
-            let (n, candidates, disputes) = self
+            let (n, candidates, disputes,rejected) = self
                 .store
                 .write(move |tx| {
-                    let mut st = tx.prepare(&format!("SELECT o.id,o.category FROM readable_observations o WHERE o.state='fresh' AND {LIVE} ORDER BY o.id LIMIT ?1"))?;
+                    let mut st = tx.prepare(&format!("SELECT o.id,o.category,o.origin,o.scope,o.source,o.account,o.version,o.excerpt,
+                    o.valid_to<=?2 OR o.shielded=1 FROM readable_observations o WHERE o.state='fresh' AND o.retired_ms IS NULL AND (o.valid_from IS NULL OR o.valid_from<=?2) AND {LIVE} ORDER BY o.id LIMIT ?1"))?;
                     let rows = st.query_map(params![count as i64, now], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                        Ok(crate::consolidation::ScopedCandidate{
+                            id:r.get(0)?,category:r.get(1)?,origin:r.get(2)?,scope:r.get(3)?,
+                            source:r.get(4)?,account:r.get(5)?,version:r.get(6)?,excerpt:r.get(7)?,restricted:r.get::<_,Option<bool>>(8)?.unwrap_or(false)
+                        })
                     })?;
-                    let (mut n, mut candidates, mut disputes) = (0, 0, 0);
+                    let (mut n, mut candidates, mut disputes,mut rejected) = (0, 0, 0,0);
                     for row in rows.collect::<std::result::Result<Vec<_>, _>>()? {
-                        let (id, category) = row;
-                        let candidate = propose
-                            && matches!(
-                                category.as_str(),
-                                "decision" | "method" | "commitment" | "fact"
-                            );
+                        let id=row.id;
+                        let (outgoing,incoming)=disputes_for(tx,id,now)?;
+                        disputes+=outgoing;
+                        let conflict=outgoing>0 || incoming;
+                        let state=match row.gate(propose && !conflict){
+                            crate::Gate::Propose(_)=>{candidates+=1;"candidate"},
+                            crate::Gate::Reject(_)=>{rejected+=1;"rejected"},
+                            _=>"observed"
+                        };
                         n += tx.execute(
                             "UPDATE observations SET state=?,revision=revision+1 WHERE id=? AND state='fresh' AND pending=0",
-                            params![if candidate { "candidate" } else { "observed" }, id],
+                            params![state,id],
                         )?;
-                        candidates += usize::from(candidate);
-                        disputes += tx.query_row("SELECT count(*) FROM observation_links WHERE child=? AND kind='contradicts'", [id], |r| r.get::<_, i64>(0))? as usize;
+
                     }
                     if n > 0 {
                         bump(tx)?;
                     }
-                    Ok((n, candidates, disputes))
+                    Ok((n,candidates,disputes,rejected))
                 })
                 .await?;
             report.examined += n;
             report.candidates += candidates;
             report.disputes += disputes;
+            report.rejected += rejected;
             if n < count {
                 break;
             }
             tokio::task::yield_now().await;
         }
         report.elapsed_ms = start.elapsed().as_millis() as u64;
-        report.rejected = report.examined - report.candidates;
+        report.observed = report.examined - report.candidates - report.rejected;
         self.store
             .write(move |tx| {
                 report.remaining = tx.query_row(
-                    "SELECT count(*) FROM observations WHERE state='fresh' AND pending=0",
-                    [],
+                    &format!("SELECT count(*) FROM readable_observations o WHERE o.state='fresh' AND o.retired_ms IS NULL AND (o.valid_from IS NULL OR o.valid_from<=?2) AND {LIVE}"),
+                    params![0,report.started],
                     |r| r.get::<_, i64>(0),
                 )? as usize;
                 if report.examined + report.purged > 0 {
@@ -337,4 +370,23 @@ impl Personal {
             })
             .await
     }
+}
+
+/// Le lien est compté une fois chez son auteur. Les deux extrémités
+/// affectent l'admissibilité, dans les mêmes limites que le rappel.
+fn disputes_for(tx: &Transaction<'_>, id: i64, now: i64) -> Result<(usize, bool)> {
+    let active = format!(
+        "o.retired_ms IS NULL AND (o.valid_from IS NULL OR o.valid_from<=?2)
+        AND (o.valid_to IS NULL OR o.valid_to>?2) AND {LIVE}"
+    );
+    let sql = format!(
+        "SELECT
+        (SELECT count(*) FROM observation_links l JOIN readable_observations o ON o.id=l.parent
+          WHERE l.child=?1 AND l.kind='contradicts' AND {active}),
+        EXISTS(SELECT 1 FROM observation_links l JOIN readable_observations o ON o.id=l.child
+          WHERE l.parent=?1 AND l.kind='contradicts' AND {active})"
+    );
+    Ok(tx.prepare_cached(&sql)?.query_row(params![id, now], |r| {
+        Ok((r.get::<_, i64>(0)? as usize, r.get(1)?))
+    })?)
 }

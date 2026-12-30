@@ -74,6 +74,8 @@ pub struct Observation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
     Evidence,
+    /// Une correction reprend les attributs de sa cible, mais en remplace le sens.
+    Lineage,
     Replaces,
     Contradicts,
     Confirms,
@@ -84,6 +86,7 @@ impl Link {
     fn label(self) -> &'static str {
         match self {
             Self::Evidence => "evidence",
+            Self::Lineage => "lineage",
             Self::Replaces => "replaces",
             Self::Contradicts => "contradicts",
             Self::Confirms => "confirms",
@@ -100,6 +103,11 @@ pub struct Permit {
     generation: i64,
 }
 
+impl Permit {
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+}
 fn ensure(ok: bool, why: &str) -> Result<()> {
     if ok {
         Ok(())
@@ -291,7 +299,7 @@ impl Personal {
                     "trace oubliée",
                 )?;
                 if let Some((id, same)) = tx
-                    .query_row("SELECT id,excerpt=? AND pending=0 AND (expires IS NULL OR expires>?) FROM observations WHERE fingerprint=?", params![o.excerpt, now, fingerprint], |r| {
+                    .query_row("SELECT id,excerpt=? AND state<>'invalid' AND retired_ms IS NULL AND pending=0 AND (expires IS NULL OR expires>?) FROM observations WHERE fingerprint=?", params![o.excerpt, now, fingerprint], |r| {
                         Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
                     })
                     .optional()?
@@ -310,7 +318,7 @@ impl Personal {
                 {
                     let mut st = tx.prepare(&format!("SELECT o.id FROM readable_observations o
                     WHERE o.scope=?1 AND o.entity=?3 AND o.category='event' AND o.event_ms<>?4
-                    AND o.state<>'invalid' AND {LIVE} ORDER BY o.id DESC LIMIT 17"))?;
+                    AND o.retired_ms IS NULL AND {LIVE} ORDER BY o.id DESC LIMIT 17"))?;
                     let conflicts = st.query_map(params![scope.key, now, o.entity, date], |r| {
                         r.get::<_, i64>(0)
                     })?;
@@ -320,8 +328,11 @@ impl Personal {
                     ensure(links.len() <= 16, "préciser l'événement")?;
                 }
                 for (id, relation) in &links {
+                    if *relation == Link::Lineage {
+                        ensure(generation.is_none() && links.iter().any(|(p,k)|p==id && *k==Link::Replaces), "filiation sans correction")?;
+                    }
                     let (origin, entity): (String, String) =
-                        tx.query_row(&format!("SELECT origin,entity FROM readable_observations o WHERE scope=?1 AND id=?3 AND {LIVE}"), params![scope.key, now, id], |r| {
+                        tx.query_row(&format!("SELECT origin,entity FROM readable_observations o WHERE scope=?1 AND id=?3 AND o.retired_ms IS NULL AND {LIVE}"), params![scope.key, now, id], |r| {
                             Ok((r.get(0)?, r.get(1)?))
                         })?;
                     if !matches!(relation, Link::Evidence | Link::Related) {
@@ -337,6 +348,7 @@ impl Personal {
                         "déclaration protégée",
                     )?;
                 }
+                let shielded=penelope_observe::injection::is_suspicious(&o.excerpt);
                 let owner = generation.is_none();
                 let changed = owner || !links.is_empty();
                 if !owner {
@@ -386,6 +398,9 @@ impl Personal {
                         "INSERT INTO observation_links VALUES(?,?,?)",
                         params![id, parent, kind.label()],
                     )?;
+                }
+                if shielded || tx.query_row("SELECT EXISTS(SELECT 1 FROM observation_links l JOIN observations a ON a.id=l.parent WHERE l.child=? AND l.kind IN ('lineage','evidence') AND a.shielded=1)",[id],|r|r.get::<_,bool>(0))? {
+                    tx.execute("UPDATE observations SET shielded=1 WHERE id=?",[id])?;
                 }
                 if changed {
                     bump(tx)?;

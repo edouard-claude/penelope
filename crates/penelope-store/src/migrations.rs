@@ -161,6 +161,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: "0034_personal",
         sql: include_str!("migrations/0034_personal.sql"),
     },
+    Migration {
+        version: "0035_retirements",
+        sql: include_str!("migrations/0035_retirements.sql"),
+    },
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {
