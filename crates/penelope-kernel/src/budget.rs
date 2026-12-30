@@ -3,12 +3,14 @@
 //! Deux seuils : `alert_ratio` (notification) et 100 % (demande HITL
 //! `budget_exceeded`, choix « augmenter » ou « arrêter »).
 
+mod reservations;
 use crate::clock::SharedClock;
 use crate::error::Result;
 use crate::event::{EventDraft, EventLog};
 use crate::time::InstantExt as _;
 use penelope_store::Store;
 use penelope_store::rusqlite::params;
+pub use reservations::Reservation;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,9 +267,15 @@ impl BudgetLedger {
     }
 
     pub async fn record(&self, u: UsageRecord) -> Result<()> {
+        self.record_call(u, None).await
+    }
+
+    /// Rapproche la tentative et la consommation sous le même verrou.
+    pub async fn record_call(&self, u: UsageRecord, reservation: Option<String>) -> Result<()> {
         let (session, run) = (u.session_id.clone(), u.run_id.clone());
-        self.insert(u.clone()).await?;
-        if let Some(events) = &self.events {
+        let inserted = self.insert(u.clone(), reservation).await?;
+        // Une correction de facture ne représente pas une deuxième inférence.
+        if inserted && let Some(events) = &self.events {
             let mut payload = serde_json::json!({
                 "model": u.model,
                 "provider": u.provider,
@@ -304,11 +312,16 @@ impl BudgetLedger {
         Ok(())
     }
 
-    async fn insert(&self, u: UsageRecord) -> Result<()> {
+    async fn insert(&self, u: UsageRecord, reservation: Option<String>) -> Result<bool> {
         let ts = self.clock.now_rfc3339();
         let day = self.today();
         self.store
             .write(move |tx| {
+                if let Some(id) = &reservation
+                    && reservations::reconcile(tx, id, &u)?
+                {
+                    return Ok(false);
+                }
                 tx.execute(
                     "INSERT INTO usage(ts, day, session_id, run_id, model, provider, role,
                         prompt, completion, cached, reasoning, cost_usd, estimated, maybe_dup,
@@ -343,16 +356,19 @@ impl BudgetLedger {
                         u.miss_cause
                     ],
                 )?;
+                if let Some(id) = &reservation {
+                    reservations::settle(tx, id, &u, tx.last_insert_rowid())?;
+                }
                 if let Some(sid) = &u.session_id {
                     tx.execute(
                         "UPDATE sessions SET spent_usd = spent_usd + ?2 WHERE id = ?1",
                         params![sid, u.cost_usd],
                     )?;
                 }
-                Ok(())
+                Ok(true)
             })
-            .await?;
-        Ok(())
+            .await
+            .map_err(Into::into)
     }
 
     // SQLite additionne un texte non numérique comme zéro. Le compteur de lignes
@@ -453,20 +469,6 @@ impl BudgetLedger {
             .await?)
     }
 
-    async fn kv_limit(&self, key: String) -> Result<Option<f64>> {
-        Ok(self
-            .store
-            .read(move |c| {
-                let mut st = c.prepare("SELECT v FROM kv WHERE k = ?1")?;
-                let mut rows = st.query([key])?;
-                Ok(match rows.next()? {
-                    Some(r) => r.get::<_, String>(0)?.parse::<f64>().ok(),
-                    None => None,
-                })
-            })
-            .await?)
-    }
-
     async fn set_kv_limit(&self, key: String, usd: f64) -> Result<()> {
         self.store
             .write(move |tx| {
@@ -489,37 +491,16 @@ impl BudgetLedger {
         session_id: Option<&str>,
         run_id: Option<&str>,
     ) -> Result<(f64, f64, f64)> {
-        let daily = self
-            .kv_limit(format!("budget.daily.{}", self.today()))
-            .await?
-            .unwrap_or(cfg.daily_usd);
-        let session = match session_id {
-            Some(sid) => {
-                let sid = sid.to_string();
-                self.store
-                    .read(move |c| {
-                        Ok(c.query_row(
-                            "SELECT budget_usd FROM sessions WHERE id = ?1",
-                            [sid],
-                            |r| r.get::<_, Option<f64>>(0),
-                        )
-                        .ok()
-                        .flatten())
-                    })
-                    .await?
-                    .filter(|u| *u > 0.0)
-                    .unwrap_or(cfg.session_usd)
-            }
-            None => cfg.session_usd,
-        };
-        let run = match run_id {
-            Some(r) => self
-                .kv_limit(format!("budget.run.{r}"))
-                .await?
-                .unwrap_or(cfg.run_usd),
-            None => cfg.run_usd,
-        };
-        Ok((daily, session, run))
+        let (cfg, day, sid, run) = (
+            cfg.clone(),
+            self.today(),
+            session_id.map(str::to_owned),
+            run_id.map(str::to_owned),
+        );
+        Ok(self
+            .store
+            .read(move |c| reservations::limits(c, &cfg, &day, sid.as_deref(), run.as_deref()))
+            .await?)
     }
 
     /// Relève le plafond du jour, pour aujourd'hui seulement.

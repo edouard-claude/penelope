@@ -223,7 +223,7 @@ pub async fn run_sub_agent(
         allowed_tools: allowed,
         cancel: cancel.clone(),
     };
-    let mut agent = AgentLoop::new(d.agent.clone(), provider);
+    let mut agent = AgentLoop::new(d.agent.clone(), provider).delegated();
     let mut turn = 0;
     // Le job d'arrière-plan qui porte ce sous-agent, s'il y en a un.
     let job = penelope_executor::jobs::live::current_job();

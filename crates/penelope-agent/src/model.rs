@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod reservation;
 mod retry;
 
 use super::attempts::{Attempts, Partial, failure_cause, stream_cut_message};
@@ -11,6 +12,7 @@ use retry::{Phase, RetryAction, RetryPlan};
 /// Une réponse du modèle, et ce que la requête portait de plus que l'historique.
 pub(crate) struct Called {
     pub response: ChatResponse,
+    pub reservation: Option<String>,
     /// La requête portait l'indice de contexte `agent.context_hint` (#291).
     pub hinted: bool,
 }
@@ -103,33 +105,25 @@ impl AgentLoop {
                 ..Default::default()
             };
 
-            // Machine d'état des appels LLM (§4.3). Les trois clés de l'empreinte sont
-            // calculées sur le corps réellement envoyé : c'est par elles que la requête
-            // se retrouve, le corps n'étant jamais recopié (issue #205).
-            let llm_id = format!("q_{}", penelope_kernel::ids::Ulid::new());
-            let body = serde_json::to_value(&request).unwrap_or(Value::Null);
-            let keys = Fingerprint::of(&request.messages, &request.tools).keys();
-            s.llm_state
-                .plan(
-                    penelope_llm::PlannedCall {
-                        id: &llm_id,
-                        session_id: Some(spec.session_id.as_str()),
-                        run_id: spec.run(),
-                        model: &model_id,
-                        provider: provider.name(),
-                        keys,
-                    },
-                    &body,
-                )
-                .await?;
-            s.llm_state.dispatching(&llm_id).await?;
+            let Some((llm_id, reserved)) = self
+                .prepare_attempt(spec, &request, provider.name())
+                .await?
+            else {
+                return Ok(Err(CallFailure::plain(
+                    "appel refusé, arrêt demandé ou budget disponible insuffisant",
+                )));
+            };
             attempts.sent(&llm_id);
 
             let stream = match provider.chat_stream(request, spec.cancel.clone()).await {
                 Ok(st) => st,
                 Err(e) => {
                     s.llm_state
-                        .failed(&llm_id, &e.to_string(), e.maybe_billed)
+                        .failed(
+                            &llm_id,
+                            &e.to_string(),
+                            reservation::uncertain(&e, reserved),
+                        )
                         .await?;
                     let action = plan.on_error(&e, Phase::BeforeStream, spec.cancel.is_cancelled());
                     let fell_back = matches!(action, RetryAction::Fallback { .. });
@@ -224,12 +218,13 @@ impl AgentLoop {
                     }
                     return Ok(Ok(Called {
                         response: r,
+                        reservation: reserved.then_some(llm_id),
                         hinted,
                     }));
                 }
                 Err(e) => {
                     s.llm_state
-                        .failed(&llm_id, &e.to_string(), e.maybe_billed)
+                        .failed(&llm_id, &e.to_string(), e.maybe_billed || reserved)
                         .await?;
                     let shown = shown.load(std::sync::atomic::Ordering::SeqCst);
                     let phase = if shown {

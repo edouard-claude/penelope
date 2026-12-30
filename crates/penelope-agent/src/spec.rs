@@ -51,6 +51,7 @@ pub struct AgentLoop {
     pub(crate) providers: Option<Arc<dyn FallbackProviders>>,
     /// Le tour peut finir sans réponse (#467) : voir [`AgentLoop::may_end_silent`].
     pub(crate) silent_end: bool,
+    pub(crate) delegated: bool,
 }
 
 /// Appels au modèle par tour : au-delà, le tour s'arrête ; « Continuer » en redonne
@@ -69,7 +70,14 @@ impl AgentLoop {
             inbox: None,
             providers: None,
             silent_end: false,
+            delegated: false,
         }
+    }
+
+    /// Les enfants hors mission partagent aussi la session du parent.
+    pub fn delegated(mut self) -> Self {
+        self.delegated = true;
+        self
     }
 
     /// Un repli part chez le fournisseur de son modèle, pas chez celui du modèle principal

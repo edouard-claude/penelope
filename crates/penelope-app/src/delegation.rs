@@ -44,39 +44,58 @@ pub async fn admit_call(
     main_turn: bool,
 ) -> bool {
     let session = sid.to_owned();
-    let parent = run.filter(|id| id.starts_with("m_")).map(str::to_owned);
-    let result = store
-        .read(move |c| {
-            let stopped: bool = c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM autonomy_stops) AND (?1 IN stopped_background OR (?2 AND ?1 IN stopped_sessions))",
-                penelope_store::rusqlite::params![session,parent.is_some()],
-                |r| r.get(0),
-            )?;
-            if stopped {
-                return Ok((false, None));
-            }
-            let Some(id) = parent else {
-                return Ok((true, None));
-            };
-            let Some(raw) = penelope_store::kv_get(c, &format!("mission.{session}"))? else {
-                return Ok((false, None));
-            };
-            let m: Parent = serde_json::from_str(&raw)?;
-            Ok((
-                (m.state == "running" || (main_turn && m.state=="blocked"))
-                    && public_id(&session, &m.generation) == Some(id)
-                    && m.deadline_ms > now
-                    && m.hold.is_none(),
-                Some(m.budget_usd),
-            ))
-        })
-        .await;
-    match result {
-        Ok((true, None)) => true,
-        Ok((true, Some(limit))) => budget
+    let run = run.map(str::to_owned);
+    match store
+        .read(move |c| authority(c, &session, run.as_deref(), now, main_turn))
+        .await
+    {
+        Ok(Authority::Ordinary) => true,
+        Ok(Authority::Mission(limit)) => budget
             .spent_session(sid)
             .await
             .is_ok_and(|spent| spent < limit),
         _ => false,
     }
+}
+
+pub enum Authority {
+    Denied,
+    Ordinary,
+    Mission(f64),
+}
+
+/// La même décision est relue sous verrou au départ de chaque tentative.
+pub fn authority(
+    c: &penelope_store::rusqlite::Connection,
+    session: &str,
+    run: Option<&str>,
+    now: i64,
+    main_turn: bool,
+) -> penelope_store::Result<Authority> {
+    let parent = run.filter(|id| id.starts_with("m_"));
+    let stopped:bool=c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM autonomy_stops) AND (?1 IN stopped_background OR (?2 AND ?1 IN stopped_sessions))",
+        penelope_store::rusqlite::params![session,parent.is_some()], |r|r.get(0))?;
+    if stopped {
+        return Ok(Authority::Denied);
+    }
+    let Some(id) = parent else {
+        return Ok(Authority::Ordinary);
+    };
+    let Some(raw) = penelope_store::kv_get(c, &format!("mission.{session}"))? else {
+        return Ok(Authority::Denied);
+    };
+    let m: Parent = serde_json::from_str(&raw)?;
+    Ok(
+        if (m.state == "running" || (main_turn && m.state == "blocked"))
+            && public_id(session, &m.generation).as_deref() == Some(id)
+            && m.deadline_ms > now
+            && m.hold.is_none()
+            && m.budget_usd > 0.0
+        {
+            Authority::Mission(m.budget_usd)
+        } else {
+            Authority::Denied
+        },
+    )
 }

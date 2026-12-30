@@ -103,26 +103,30 @@ impl AgentLoop {
             Ok(super::model::Called {
                 response: r,
                 hinted,
+                reservation,
             }) => {
                 let _ = s
                     .budget
-                    .record(penelope_kernel::budget::UsageRecord {
-                        session_id: Some(spec.session_id.0.clone()),
-                        run_id: spec.run().map(str::to_owned),
-                        turn_id: spec.origin().map(str::to_owned),
-                        model: r.model.clone(),
-                        provider: r.provider.clone(),
-                        role: Some("chat".into()),
-                        generation_id: (!r.id.is_empty()).then(|| r.id.clone()),
-                        prompt: r.usage.prompt,
-                        completion: r.usage.completion,
-                        cached: r.usage.cached,
-                        reasoning: r.usage.reasoning,
-                        cost_usd: r.cost_usd,
-                        estimated: r.cost_estimated,
-                        context_hint: hinted,
-                        ..Default::default()
-                    })
+                    .record_call(
+                        penelope_kernel::budget::UsageRecord {
+                            session_id: Some(spec.session_id.0.clone()),
+                            run_id: spec.run().map(str::to_owned),
+                            turn_id: spec.origin().map(str::to_owned),
+                            model: r.model.clone(),
+                            provider: r.provider.clone(),
+                            role: Some("chat".into()),
+                            generation_id: (!r.id.is_empty()).then(|| r.id.clone()),
+                            prompt: r.usage.prompt,
+                            completion: r.usage.completion,
+                            cached: r.usage.cached,
+                            reasoning: r.usage.reasoning,
+                            cost_usd: r.cost_usd,
+                            estimated: r.cost_estimated,
+                            context_hint: hinted,
+                            ..Default::default()
+                        },
+                        reservation,
+                    )
                     .await;
                 r.message.text()
             }

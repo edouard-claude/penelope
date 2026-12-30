@@ -148,7 +148,11 @@ impl AgentLoop {
             let previous = s.budget.previous_call(spec.session_id.as_str()).await?;
             let pinned = sticky_upstream(previous.as_ref(), &spec.model_id, s.clock.now_ms());
             let fingerprint = Fingerprint::of(&messages, &spec.tools);
-            let Called { response, hinted } = match self
+            let Called {
+                response,
+                hinted,
+                reservation,
+            } = match self
                 .call_model(spec, messages, sink, pinned, None, &attempts)
                 .await?
             {
@@ -173,8 +177,15 @@ impl AgentLoop {
             {
                 tracing::warn!(error = %e, "instantané du prompt non enregistré");
             }
-            self.record_usage(spec, previous.as_ref(), &fingerprint, &response, hinted)
-                .await?;
+            self.record_usage(
+                spec,
+                previous.as_ref(),
+                &fingerprint,
+                &response,
+                hinted,
+                reservation,
+            )
+            .await?;
 
             // Ce que l'appel dit de lui-même, pour le journal (T5).
             let prov = Provenance {
@@ -347,6 +358,7 @@ impl AgentLoop {
         fingerprint: &Fingerprint,
         response: &penelope_llm::types::ChatResponse,
         hinted: bool,
+        reservation: Option<String>,
     ) -> anyhow::Result<()> {
         let s = &self.services;
         let miss = miss_cause(
@@ -373,31 +385,34 @@ impl AgentLoop {
             other => other.map(String::from),
         };
         s.budget
-            .record(penelope_kernel::budget::UsageRecord {
-                msg_count: Some(fingerprint.chain.len() as i64),
-                request_hash: fingerprint.request_hash(),
-                system_hash: Some(fingerprint.system_hash.clone()),
-                tools_hash: Some(fingerprint.tools_hash.clone()),
-                miss_cause: miss,
-                session_id: Some(spec.session_id.0.clone()),
-                run_id: spec.run().map(str::to_owned),
-                turn_id: spec.origin().map(str::to_owned),
-                model: response.model.clone(),
-                provider: response.provider.clone(),
-                role: Some("chat".into()),
-                generation_id: (!response.id.is_empty()).then(|| response.id.clone()),
-                upstream: response.upstream.clone(),
-                finish: Some(format!("{:?}", response.finish).to_lowercase()),
-                prompt: response.usage.prompt,
-                completion: response.usage.completion,
-                cached: response.usage.cached,
-                cache_write: response.usage.cache_write,
-                reasoning: response.usage.reasoning,
-                cost_usd: response.cost_usd,
-                estimated: response.cost_estimated,
-                context_hint: hinted,
-                ..Default::default()
-            })
+            .record_call(
+                penelope_kernel::budget::UsageRecord {
+                    msg_count: Some(fingerprint.chain.len() as i64),
+                    request_hash: fingerprint.request_hash(),
+                    system_hash: Some(fingerprint.system_hash.clone()),
+                    tools_hash: Some(fingerprint.tools_hash.clone()),
+                    miss_cause: miss,
+                    session_id: Some(spec.session_id.0.clone()),
+                    run_id: spec.run().map(str::to_owned),
+                    turn_id: spec.origin().map(str::to_owned),
+                    model: response.model.clone(),
+                    provider: response.provider.clone(),
+                    role: Some("chat".into()),
+                    generation_id: (!response.id.is_empty()).then(|| response.id.clone()),
+                    upstream: response.upstream.clone(),
+                    finish: Some(format!("{:?}", response.finish).to_lowercase()),
+                    prompt: response.usage.prompt,
+                    completion: response.usage.completion,
+                    cached: response.usage.cached,
+                    cache_write: response.usage.cache_write,
+                    reasoning: response.usage.reasoning,
+                    cost_usd: response.cost_usd,
+                    estimated: response.cost_estimated,
+                    context_hint: hinted,
+                    ..Default::default()
+                },
+                reservation,
+            )
             .await?;
         Ok(())
     }
