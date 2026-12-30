@@ -17,6 +17,17 @@ fn show_refusal(response: &mut penelope_llm::types::ChatResponse) {
     }
 }
 
+impl TurnSpec {
+    /// Une relance et une réponse de sortie de boucle ont la même route.
+    pub(super) async fn project(
+        &self,
+        conv: &dyn Conversation,
+    ) -> anyhow::Result<Vec<ChatMessage>> {
+        conv.request_for_route(&self.model_id, &self.fallback_models)
+            .await
+    }
+}
+
 impl AgentLoop {
     /// Les itérations d'un tour, entre ses bornes (`turn_log`).
     pub(super) async fn run_steps(
@@ -112,10 +123,7 @@ impl AgentLoop {
             // pendant le tour est réclamé et écrit d'abord : la lecture n'a pas d'effet.
             let steers = steering.claim(Checkpoint::BeforeModelCall).await?;
             steering.record(s, spec, conv, &steers).await?;
-            let mut messages = steering.with_merge_note(
-                conv.request_for_route(&spec.model_id, &spec.fallback_models)
-                    .await?,
-            );
+            let mut messages = steering.with_merge_note(spec.project(conv).await?);
             // Le tour précédent a été arrêté pendant ses outils : le modèle le sait, par
             // une note après le dernier message utilisateur, hors du préfixe (§3.4).
             if let Some(note) = interruption_note(&messages) {
