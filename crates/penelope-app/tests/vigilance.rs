@@ -1042,3 +1042,40 @@ async fn h_pinned_read_revalidates_after_connection() {
     assert_eq!(f.board().await["watches"][0]["state"], "paused");
     assert_eq!(g.calls.load(Ordering::SeqCst), 0);
 }
+
+async fn notifying(f: &Fixture, key: &str, priority: u8, urgent: bool) -> i64 {
+    f.observe(key, 1, "vert").await;
+    let id = f
+        .watch(json!({"reference":key,"priority":priority,"urgent":urgent,
+        "notify_owner":true,"destination":f.board().await["destination"]}))
+        .await;
+    f.observe(key, 2, "rouge").await;
+    id
+}
+
+#[tokio::test]
+async fn delivery_skips_thirty_two_paused_watches() {
+    let f = Fixture::new().await;
+    owner(&f);
+    for i in 0..33 {
+        assert_eq!(notifying(&f, &format!("ci-{i}"), 1, false).await, i + 1);
+    }
+    f.step().await;
+    assert_eq!(
+        f.count("SELECT count(DISTINCT batch) FROM vigilance").await,
+        33
+    );
+    for id in 1..=32 {
+        f.do_cmd(&format!("veille suspendre {id}")).await;
+    }
+    let channel = penelope_app::testing::RecordingMessenger::default();
+    deliver(&f.s, &channel).await.unwrap();
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.texts().len(), 1);
+    assert!(channel.texts()[0].contains("Veille #33 "));
+    assert_eq!(
+        f.count("SELECT count(*) FROM effects WHERE state='completed'")
+            .await,
+        1
+    );
+}
