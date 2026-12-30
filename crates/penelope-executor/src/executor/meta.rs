@@ -339,9 +339,10 @@ impl NativeToolExecutor {
             }
             _ => None,
         };
-        let permit = match scope {
-            Some(ref sc) => memory.permit(sc, qualified, "mcp").await.ok().flatten(),
-            None => None,
+        let account = gw.observation_account(qualified, args).await;
+        let permit = match (&scope, &account) {
+            (Some(sc), Some(a)) => memory.permit(sc, qualified, a).await.ok().flatten(),
+            _ => None,
         };
         let mut v = gw
             .call_tool(qualified, args, self.elicitation_destination())
@@ -364,7 +365,10 @@ impl NativeToolExecutor {
                     }
                     object.remove("observations")
                 });
-        if !is_error && let (Some(permit), Some(items)) = (permit, packet) {
+        if !is_error
+            && let (Some(permit), Some(items)) = (permit, packet)
+            && gw.observation_account(qualified, args).await == account
+        {
             penelope_app::personal::capture(
                 &memory,
                 &permit,

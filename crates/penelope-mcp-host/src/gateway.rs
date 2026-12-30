@@ -4,6 +4,12 @@ use super::*;
 
 #[async_trait::async_trait]
 impl penelope_app::ports::McpGateway for McpSupervisor {
+    async fn observation_account(&self, qualified: &str, args: &Value) -> Option<String> {
+        let tool = self.services.mcp_tools.get(qualified).await.ok()??;
+        let slot = self.slot(&tool.server).await?;
+        let cfg = slot.config();
+        cfg.memory_account(&tool.name, args)
+    }
     async fn call_tool(
         &self,
         qualified: &str,

@@ -15,7 +15,7 @@ pub async fn capture(memory: &Personal, permit: &Permit, qualified: &str, conten
         let field = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
         let trace = Observation {
             source: qualified.into(),
-            account: "mcp".into(),
+            account: permit.account().into(),
             conversation: field("conversation"),
             reference: field("reference"),
             version: field("version"),

@@ -335,6 +335,12 @@ pub trait Messenger: Send + Sync {
 /// Accès aux serveurs MCP vivants.
 #[async_trait::async_trait]
 pub trait McpGateway: Send + Sync {
+    /// Identité issue de la liaison de confiance. Une passerelle qui ne sait
+    /// pas distinguer les comptes refuse la capture sans empêcher la lecture.
+    async fn observation_account(&self, _qualified: &str, _args: &Value) -> Option<String> {
+        None
+    }
+
     /// Appelle un outil par son nom qualifié `mcp__<serveur>__<outil>`.
     /// `from` : la conversation qui appelle — une élicitation du serveur y revient
     /// plutôt que d'atterrir dans le chat privé (issue #143). Un bloc `image` ou `audio`

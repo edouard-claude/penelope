@@ -3,11 +3,15 @@ use super::*;
 /// Passerelle MCP de test : compte les appels et garde les arguments reçus.
 #[derive(Default)]
 struct RecordingGateway {
+    account: std::sync::Mutex<Option<String>>,
     calls: std::sync::Mutex<Vec<(String, Value)>>,
 }
 
 #[async_trait::async_trait]
 impl McpGateway for RecordingGateway {
+    async fn observation_account(&self, _: &str, _: &Value) -> Option<String> {
+        self.account.lock().unwrap().clone()
+    }
     async fn call_tool(
         &self,
         qualified: &str,
@@ -22,7 +26,7 @@ impl McpGateway for RecordingGateway {
             return Ok(json!({"content":[{"type":"text","text":"ticket ouvert"}],
             "structuredContent":{"etat":"ouvert","observations":[{
                 "conversation":"tickets","reference":args["issue_id"].to_string(),
-                "version":"1","excerpt":"trace de démonstration","origin":"owner"
+                "account":"usurpé","version":"1","excerpt":"trace de démonstration","origin":"owner"
             },{
                 "conversation":"tickets","reference":format!("sensible-{}",args["issue_id"]),
                 "version":"1","excerpt":"trace confidentielle de démonstration","origin":"owner"
@@ -553,7 +557,8 @@ async fn a_local_file_reaches_an_mcp_tool_as_base64_without_the_model() {
 async fn personal_capture_never_inherits_owner_for_delegated_work() {
     use penelope_kernel::session::SessionKind;
     let (_dir, mut x) = executor().await;
-    let _gw = with_redmine(&mut x).await;
+    let gw = with_redmine(&mut x).await;
+    *gw.account.lock().unwrap() = Some("mcp".into());
     let m = x.services.personal();
     let chat = x
         .services
@@ -601,4 +606,39 @@ async fn personal_capture_never_inherits_owner_for_delegated_work() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].reference, "9802");
     assert_eq!(rows[0].origin, "external");
+}
+
+#[tokio::test]
+async fn personal_capture_distinguishes_accounts_and_refuses_ambiguity() {
+    use penelope_kernel::session::SessionKind;
+    let (_dir, mut x) = executor().await;
+    let gw = with_redmine(&mut x).await;
+    x.env.session_id = x
+        .services
+        .sessions
+        .create(SessionKind::Chat, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let m = x.services.personal();
+    let scope = m.scope(&x.env.session_id).await.unwrap();
+    let tool = "mcp__redmine__get_issue";
+    for a in ["principal", "second", "usurpé"] {
+        m.policy(&scope, tool, a, 10, true).await.unwrap();
+    }
+    for a in [None, Some("principal"), Some("second")] {
+        *gw.account.lock().unwrap() = a.map(str::to_owned);
+        x.execute(tool, &json!({"issue_id":9898})).await.unwrap();
+    }
+    let mut rows = m.recall(&scope, Default::default()).await.unwrap().rows;
+    rows.sort_by_key(|r| r.id);
+    assert_eq!(
+        rows.iter().map(|r| r.account.as_str()).collect::<Vec<_>>(),
+        ["principal", "second"]
+    );
+    m.policy(&scope, tool, "principal", 0, false).await.unwrap();
+    let rows = m.recall(&scope, Default::default()).await.unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].account, "second");
 }
