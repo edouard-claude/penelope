@@ -251,9 +251,8 @@ pub(super) fn history() -> Vec<ToolSpec> {
             "history_grep",
             RiskClass::Read,
             "Recherche plein texte dans les messages bruts (texte et appels d'outils : nom, \
-             commande, chemin, requête) et les résumés. Par défaut dans la session en \
-             cours ; `scope: \"all\"` cherche dans toutes les sessions, y compris fermées, \
-             pour retrouver une conversation antérieure. `query` attend des mots-clés, pas \
+             commande, chemin, requête) et les résumés. Seule la session en cours est accessible. \
+             `query` attend des mots-clés, pas \
              une phrase : chaque mot doit apparaître. Chaque extrait donne le titre et la \
              date de sa session.",
             obj(
@@ -265,8 +264,7 @@ pub(super) fn history() -> Vec<ToolSpec> {
                     "scope": {
                         "type":"string",
                         "enum":["session","all"],
-                        "description":"session : la conversation en cours (défaut) ; all : \
-                                       toutes les sessions"
+                        "description":"Les deux valeurs restent limitées à la conversation en cours."
                     },
                     "depth": {"type":"integer","minimum":0,"maximum":10}
                 }),
@@ -299,7 +297,7 @@ pub(super) fn history() -> Vec<ToolSpec> {
         spec(
             "history_expand_query",
             RiskClass::Read,
-            "Retrouve, dans toutes les sessions y compris fermées, les passages liés à une \
+            "Retrouve, dans cette session, les passages liés à une \
              question en langage naturel : recherche mot significatif par mot significatif, \
              extraits classés par nombre de mots trouvés, avec le titre et la date de leur \
              session. `history_expand` lit ensuite un passage en entier.",

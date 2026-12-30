@@ -311,11 +311,11 @@ async fn web_pages_and_long_listings_stay_small_in_context() {
     assert!(!small.text.contains("artifact_read"));
 }
 
-/// Issue #1 : une conversation d'une session fermée se retrouve depuis une autre
-/// session, par mots-clés en `all` comme par une question en phrase.
+/// Une session fermée reste consultable dans son propre périmètre.
+/// Même une requête explicite sur tout l’historique reste bornée au fil.
 #[tokio::test]
 async fn past_sessions_are_found_with_their_title_and_date() {
-    let (_d, x) = executor().await;
+    let (_d, mut x) = executor().await;
     let s = x.services.clone();
     let old = s
         .sessions
@@ -352,11 +352,27 @@ async fn past_sessions_are_found_with_their_title_and_date() {
         .await
         .unwrap();
     assert!(
-        here.value["note"].as_str().unwrap().contains("all"),
+        here.value["note"] == "rien dans cette session" && here.value["extraits"] == json!([]),
         "{}",
         here.value
     );
 
+    for (tool, args) in [
+        (
+            "history_grep",
+            json!({"query":"Zéphyr maquette","scope":"all"}),
+        ),
+        ("history_expand_query", json!({"question":"projet Zéphyr"})),
+    ] {
+        let result = x.execute(tool, &args).await.unwrap();
+        assert!(
+            result.value == json!([]) || result.value["extraits"] == json!([]),
+            "{tool}: {}",
+            result.value
+        );
+        assert!(!result.text.contains("maquette verte"));
+    }
+    x.env.session_id = old.id.to_string();
     let all = x
         .execute(
             "history_grep",

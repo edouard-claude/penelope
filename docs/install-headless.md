@@ -1890,7 +1890,7 @@ et `/stop` interrompt tout le lot.
 | `git_status` | read | État du dépôt : branche, fichiers modifiés. (à la demande) |
 | `history_describe` | read | Manifeste d'un nœud de résumé : tokens, intervalle, enfants. (à la demande) |
 | `history_expand` | read | Contenu paginé d'un nœud ou d'un intervalle brut : chaque message avec son texte et, pour un message assistant, ses appels d'outils (`appels` : outil et arguments, longues valeurs tronquées). (à la demande) |
-| `history_expand_query` | read | Retrouve, dans toutes les sessions y compris fermées, les passages liés à une question en langage naturel : recherche mot significatif par mot significatif, extraits classés par nombre de mots trouvés, avec le titre et la date de leur session. (à la demande) |
+| `history_expand_query` | read | Retrouve, dans cette session, les passages liés à une question en langage naturel : recherche mot significatif par mot significatif, extraits classés par nombre de mots trouvés, avec le titre et la date de leur session. (à la demande) |
 | `history_grep` | read | Recherche plein texte dans les messages bruts (texte et appels d'outils : nom, commande, chemin, requête) et les résumés. |
 | `http_fetch` | external | Récupère une URL. |
 | `image_generate` | external | Génère une image et la stocke en artefact. (à la demande) |
@@ -3126,10 +3126,10 @@ Une seule session écrit dans un chat : celle qui a le focus (la dernière chois
 sa réponse, ses messages et ses approbations sont mis de côté derrière une seule
 notification « 📬 2 réponses en attente dans « Titre » » ; son bouton « Basculer »
 revient sur la session et envoie tout dans l'ordre. Ses messages encore en file sont
-abandonnés. Pour retrouver un sujet d'une session
-fermée, Pénélope cherche dans toutes les sessions (`history_grep` en `scope: all`, ou
-`history_expand_query` avec la question en phrase) et cite le titre et la date de la
-session d'où vient chaque extrait.
+abandonnés. Les outils de recherche de l’assistant restent dans la conversation active,
+y compris pour une recherche `history_grep` avec `scope: all`. Pour retrouver un sujet
+dans un autre fil, ouvrir ce fil avant la recherche. Chaque extrait conserve le titre et
+la date de sa session.
 
 ### Gros résultats d'outils
 
