@@ -1336,6 +1336,9 @@ async fn stable_identity_and_stale_stop_after_concurrent_admission() {
     assert_ne!(next.public_id(), Some(id.clone()));
     queue().await.unwrap();
     assert!(stop_expected(&s, "s1", Some(&id)).await.is_err());
+    block_expected(&s, "s1", Some(&id), "hook périmé")
+        .await
+        .unwrap();
     assert_eq!(s.turns.queued_for("s1").await.unwrap(), 1);
     assert!(is_running(&s, "s1").await);
 }

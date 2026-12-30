@@ -30,14 +30,30 @@ impl Daemon {
     /// Exécute un tour complet et publie son issue.
     pub async fn run_turn(self: &Arc<Self>, turn: &Turn) -> TurnOutcome {
         match Input::try_from(turn) {
-            Ok(input) => self.run_input(turn, &input).await,
+            Ok(input) => {
+                let binding = penelope_app::mission::read(&self.services, &turn.session_id).await;
+                self.run_input(turn, &input, binding).await
+            }
             Err(error) => TurnOutcome::Failed {
                 error: error.into(),
             },
         }
     }
 
-    pub(crate) async fn run_input(self: &Arc<Self>, turn: &Turn, input: &Input<'_>) -> TurnOutcome {
+    pub(crate) async fn run_input(
+        self: &Arc<Self>,
+        turn: &Turn,
+        input: &Input<'_>,
+        binding: penelope_store::Result<Option<penelope_app::mission::Mission>>,
+    ) -> TurnOutcome {
+        let mission_id = match binding {
+            Ok(m) => m.filter(|m| m.live()).and_then(|m| m.public_id()),
+            Err(e) => {
+                return TurnOutcome::Failed {
+                    error: format!("mission illisible : {e}"),
+                };
+            }
+        };
         let _awake = keep_awake(&self.services, &format!("tour {}", turn.id));
         if !turn.merged_messages.is_empty()
             && let Err(error) = self
@@ -65,7 +81,7 @@ impl Daemon {
         // Un tour tombé avant sa boucle est borné ici : chaque sortie a son `turn.finished`.
         let meta = penelope_agent::TurnMeta::of(turn);
         let result = self
-            .execute_turn(turn, input, active.cancel_token(), &sink, &meta)
+            .execute_turn(turn, input, active.cancel_token(), &sink, &meta, mission_id)
             .await;
         crate::agent::close_unopened(&self.services, &turn.session_id, &meta, &result).await;
         let outcome = match result {
@@ -144,6 +160,7 @@ impl Daemon {
         cancel: CancelToken,
         sink: &dyn TurnSink,
         meta: &penelope_agent::TurnMeta,
+        mission_id: Option<String>,
     ) -> anyhow::Result<TurnOutcome> {
         let s = self.services.clone();
         let session = s.sessions.require(&turn.session_id).await?;
@@ -306,13 +323,17 @@ impl Daemon {
         let inbox = TurnInbox::for_turn(&s, turn, self.slots.delivery(), &cancel);
 
         // 5. Outils.
-        let exec = self
-            .core
-            .tool_executor(&turn.session_id, origin, &alias, &model_id);
+        let exec = self.core.tool_executor(
+            &turn.session_id,
+            origin,
+            &alias,
+            &model_id,
+            mission_id.clone(),
+        );
 
         let spec = TurnSpec {
             session_id: turn.session_id.as_str().into(),
-            run_id: None,
+            run_id: mission_id.map(Into::into),
             turn_id: Some(origin_turn),
             model_id: model_id.clone(),
             fallback_models: fallbacks,
@@ -397,13 +418,14 @@ impl Core {
         origin: &Origin,
         alias: &str,
         model_id: &str,
+        mission_id: Option<String>,
     ) -> NativeToolExecutor {
         let s = &self.services;
         let mut exec = NativeToolExecutor::new(
             s.clone(),
             ToolEnv {
                 session_id: session_id.to_string(),
-                run_id: None,
+                run_id: mission_id,
                 origin: origin.clone(),
                 workspaces: default_workspaces(s),
                 turn_model: Some(penelope_executor::selfknow::TurnModel {

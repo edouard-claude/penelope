@@ -566,10 +566,20 @@ pub async fn stop_expected(
 /// Bloque la mission en cours d'une session (#384 : un hook demande l'avis du
 /// propriétaire alors que personne ne répond aux cartes). Sans mission en cours, rien.
 pub async fn block(s: &Services, session_id: &str, reason: &str) -> anyhow::Result<()> {
-    let Some(mut m) = load(s, session_id).await else {
+    block_expected(s, session_id, None, reason).await
+}
+
+/// Un hook tardif ne peut bloquer la mission suivante.
+pub async fn block_expected(
+    s: &Services,
+    session_id: &str,
+    id: Option<&str>,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let Some(mut m) = read(s, session_id).await? else {
         return Ok(());
     };
-    if m.state != State::Running {
+    if m.state != State::Running || (id.is_some() && m.public_id().as_deref() != id) {
         return Ok(());
     }
     m.state = State::Blocked;

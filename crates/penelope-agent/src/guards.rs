@@ -237,21 +237,21 @@ impl TurnGuard for CallCapGuard {
     }
 }
 
-/// Point de contrôle de coût d'un tour déjà long (issue #19) : une carte « je continue ? »
-/// par palier franchi, reprises comprises.
-/// Tour d'une mission (#364) : une conversation sans run, que la mission rend autonome
-/// (`SessionModes::of_turn`).
+/// Seul le tour principal bénéficie du budget de mission. Un enfant conserve
+/// aussi ses propres plafonds, même quand il hérite de la même identité.
 async fn in_mission(cx: &TurnContext<'_>) -> bool {
-    cx.spec.run_id.is_none()
+    let spec = cx.spec;
+    (spec.run_id.is_none() || spec.turn_id.is_some())
         && cx
             .agent
             .services
             .modes
-            .of_turn(cx.spec.session_id.as_str(), None)
+            .of_turn(spec.session_id.as_str(), spec.run())
             .await
             == ApprovalMode::Unattended
 }
 
+/// Point de contrôle de coût d'un tour déjà long (issue #19).
 pub(crate) struct CostCheckpointGuard;
 
 #[async_trait::async_trait]

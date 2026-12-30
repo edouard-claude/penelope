@@ -39,11 +39,8 @@ impl penelope_agent::SessionModes for KvModes {
         let unattended = match run_id {
             Some(run) => penelope_app::mission::load(&self.0, session_id)
                 .await
-                .filter(|m| {
-                    m.state == penelope_app::mission::State::Running
-                        && m.public_id().as_deref() == Some(run)
-                })
-                .map(|_| true),
+                .filter(|m| m.live() && m.public_id().as_deref() == Some(run))
+                .map(|m| m.state == penelope_app::mission::State::Running),
             None => penelope_app::mission::checked_running(&self.0, session_id).await,
         };
         match unattended {

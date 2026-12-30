@@ -855,6 +855,12 @@ mod autonomous {
         .await;
         assert_eq!(lab.r.approvals(), vec![approval_id.clone()]);
         assert_eq!(pending[0].session_id.as_deref(), Some(sid.as_str()));
+        let bound = mission::read(s, &sid)
+            .await
+            .unwrap()
+            .and_then(|m| m.public_id());
+        assert_eq!(pending[0].run_id, bound);
+        assert_eq!(bound.is_none(), path == Path::Chat);
         if path == Path::Supervised {
             mission::release(s, &sid).await.unwrap();
         }

@@ -189,15 +189,19 @@ async fn run_and_deliver(
     };
 
     let beat = AbortOnDrop(beat);
-    let generation = penelope_app::mission::load(&daemon.services, &turn.session_id)
-        .await
-        .map(|m| m.generation);
+    let binding = penelope_app::mission::read(&daemon.services, &turn.session_id).await;
+    let generation = binding
+        .as_ref()
+        .ok()
+        .and_then(|m| m.as_ref())
+        .filter(|m| m.live())
+        .map(|m| m.generation.clone());
     // Une panique pendant le tour ne tue ni le runner ni le verrou de session : le tour
     // échoue, le propriétaire le sait, le bail est rendu (#84).
     penelope_app::tasks::install_panic_hook();
     let outcome = {
         use futures::FutureExt;
-        match std::panic::AssertUnwindSafe(daemon.run_input(turn, input))
+        match std::panic::AssertUnwindSafe(daemon.run_input(turn, input, binding))
             .catch_unwind()
             .await
         {
