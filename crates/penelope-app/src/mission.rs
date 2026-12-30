@@ -397,11 +397,12 @@ pub async fn start(
                 .into_owned(),
         ),
     };
+    let generation = penelope_kernel::ids::Ulid::new().to_string();
     // Un worktree à soi (#397) : la mission travaille sur sa branche, le dépôt d'origine
     // reste tel quel pour une autre mission ou pour le propriétaire.
     let (cwd, repo, branch) = match (&cwd, req.worktree) {
         (Some(repo), true) => {
-            let (path, branch) = worktree::open(s, std::path::Path::new(repo), session_id)
+            let (path, branch) = worktree::open(s, std::path::Path::new(repo), &generation)
                 .await
                 .map_err(|e| anyhow::anyhow!("worktree de la mission : {e}"))?;
             (
@@ -428,7 +429,7 @@ pub async fn start(
         host,
         ..Mission::running(
             session_id,
-            penelope_kernel::ids::Ulid::new().to_string(),
+            generation,
             goal,
             origin,
             now,
@@ -447,7 +448,14 @@ pub async fn start(
             Ok(true)
         })
         .await?;
-    anyhow::ensure!(admitted, "une mission est déjà en cours dans cette session");
+    if !admitted {
+        if let (Some(repo), Some(path)) = (&m.repo, &m.cwd) {
+            worktree::release(s, std::path::Path::new(repo), std::path::Path::new(path))
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
+        anyhow::bail!("une mission est déjà en cours dans cette session");
+    }
     if m.host.is_none()
         && let Some(d) = m.cwd.as_deref().and_then(|c| dir_of(s, c))
     {

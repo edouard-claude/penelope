@@ -10,7 +10,7 @@ Depuis le terminal, utiliser `penelope mission status` et `penelope mission stop
 
 ## Résultat et reprise
 
-Le budget et l’échéance bornent les relances. Une réponse du modèle ne suffit pas à prouver la réussite. Sans vérification, le résultat reste `reported`. Avec `--check`, lire la commande et sa sortie pour connaître la portée exacte du résultat. Un effet externe incertain reste soumis à confirmation.
+Le budget et l’échéance bornent les relances. Une réponse du modèle ne suffit pas à prouver la réussite. Sans vérification, le résultat reste `reported`. Avec `--check`, lire la commande et sa sortie pour connaître la portée exacte du résultat. À la racine d’un dépôt Git local, le moteur relève HEAD avant et après le contrôle. Si les révisions diffèrent, il écarte le résultat. En cas de succès, la note indique le commit observé. Cette indication ne certifie pas les changements non commités. Un effet externe incertain reste soumis à confirmation.
 
 ## Limites actuelles
 
