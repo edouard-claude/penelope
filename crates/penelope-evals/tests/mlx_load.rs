@@ -239,30 +239,55 @@ struct ResultRow {
     elapsed: u128,
 }
 
-async fn chat(d: &Arc<Daemon>, case: &str, sid: String) -> ResultRow {
+async fn measure_turn(
+    d: &Arc<Daemon>,
+    case: &str,
+    sid: String,
+    role: &'static str,
+    intake: &tokio::sync::Mutex<()>,
+) -> ResultRow {
     let start = Instant::now();
-    let (reason, answer) =
-        match tokio::time::timeout(LIMIT, live::turn_outcome(d, &sid, prompt(case))).await {
-            Ok(TurnOutcome::Answered { text, .. }) => ("answered", Some(text)),
-            Ok(TurnOutcome::LoopAborted { .. }) => ("loop_aborted", None),
-            Ok(TurnOutcome::BudgetExceeded { .. }) => ("budget_exceeded", None),
-            Ok(TurnOutcome::CallLimit { .. }) => ("call_limit", None),
-            Ok(other) => (other.metric_label(), None),
-            Err(_) => ("timeout", None),
+    // Le daemon jetable n'a pas de runner. Avec deux consommateurs de la
+    // même file, chacun pouvait exécuter le tour de l'autre et perdre son
+    // résultat. Réserver le tour au demandeur, puis libérer avant l'inférence.
+    let run = async {
+        let turn = {
+            let _guard = intake.lock().await;
+            let id = d
+                .enqueue_message(&sid, prompt(case), &Origin::Cli, None)
+                .await
+                .expect("mise en file")
+                .expect("tour créé");
+            let turn = d
+                .services
+                .turns
+                .claim("live")
+                .await
+                .expect("réclamation")
+                .expect("tour du banc disponible");
+            assert_eq!(
+                turn.id, id,
+                "un autre tour a pris la place de celui du banc"
+            );
+            turn
         };
+        penelope_daemon::runner::process(d, turn, Duration::from_secs(30)).await
+    };
+    let (reason, answer) = match tokio::time::timeout(LIMIT, run).await {
+        Ok(TurnOutcome::Answered { text, .. }) => ("answered", Some(text)),
+        Ok(TurnOutcome::LoopAborted { .. }) => ("loop_aborted", None),
+        Ok(TurnOutcome::BudgetExceeded { .. }) => ("budget_exceeded", None),
+        Ok(TurnOutcome::CallLimit { .. }) => ("call_limit", None),
+        Ok(other) => (other.metric_label(), None),
+        Err(_) => ("timeout", None),
+    };
     ResultRow {
         sid,
-        role: "chat",
+        role,
         reason: reason.into(),
         answer,
         elapsed: start.elapsed().as_millis(),
     }
-}
-
-async fn run_mission(d: &Arc<Daemon>, case: &str, sid: String) -> ResultRow {
-    let mut result = chat(d, case, sid).await;
-    result.role = "mission";
-    result
 }
 
 async fn trial(
@@ -323,24 +348,32 @@ async fn trial(
         read: case == "mcp",
         started: Instant::now(),
     }));
+    let intake = tokio::sync::Mutex::new(());
     let results = match (mode, run) {
-        ("chat", _) => vec![chat(&d, case, chat_id).await],
-        ("mission", Some(r)) => vec![run_mission(&d, case, r).await],
+        ("chat", _) => vec![measure_turn(&d, case, chat_id, "chat", &intake).await],
+        ("mission", Some(r)) => vec![measure_turn(&d, case, r, "mission", &intake).await],
         ("concurrent", Some(r)) => {
-            let (a, b) = tokio::join!(chat(&d, case, chat_id), run_mission(&d, case, r));
+            let (a, b) = tokio::join!(
+                measure_turn(&d, case, chat_id, "chat", &intake),
+                measure_turn(&d, case, r, "mission", &intake)
+            );
             vec![a, b]
         }
         _ => unreachable!(),
     };
     let mut rows = Vec::new();
     for row in results {
-        let reads = d
-            .services
-            .events
-            .session_events(&row.sid, 0)
-            .await
-            .unwrap()
-            .into_iter()
+        let events = d.services.events.session_events(&row.sid, 0).await.unwrap();
+        let descriptions = events
+            .iter()
+            .filter(|e| {
+                e.kind == "tool.result"
+                    && e.payload["tool"] == "tool_describe"
+                    && e.payload["ok"] == true
+            })
+            .count();
+        let reads = events
+            .iter()
             .filter(|e| {
                 e.kind == "tool.result" && e.payload["tool"] == READ && e.payload["ok"] == true
             })
@@ -357,7 +390,7 @@ async fn trial(
             .is_some_and(|text| correct(case, text, &token, reads));
         rows.push(
             json!({"role":row.role,"finish":row.reason,"duration_ms":row.elapsed,
-            "first_token_ms":first,"attempts":attempts.len(),"calls":attempts,"mcp_reads":reads,
+            "first_token_ms":first,"attempts":attempts.len(),"calls":attempts,"mcp_reads":reads,"descriptions":descriptions,
             "transport_ok":transport,"correct":passed}),
         );
     }
@@ -483,7 +516,7 @@ fn simulated(case: &'static str) -> Arc<MockProvider> {
         {
             return Scripted::ToolCalls(
                 String::new(),
-                vec![tool("c0", "tool_describe", json!({"name":"fs_read"}))],
+                vec![tool("c0", "tool_describe", json!({"names":["fs_read"]}))],
             );
         }
         let answer = match case {
@@ -522,6 +555,7 @@ async fn the_two_sessions_have_distinct_counters_and_independent_verdicts() {
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["transport_ok"], true, "{case} {row}");
             assert_eq!(row["correct"], true, "{case} {row}");
+            assert_eq!(row["descriptions"], i, "{row}");
             assert_eq!(row["attempts"], 1 + i + usize::from(case == "mcp"), "{row}");
             assert_eq!(row["calls"][0]["usage"]["cached"], 40);
             assert!(row["first_token_ms"].is_number());
