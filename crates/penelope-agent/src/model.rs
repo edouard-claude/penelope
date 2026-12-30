@@ -388,6 +388,9 @@ async fn credits_failure(
 /// Budget de tentatives : celui du fournisseur du modèle principal (#313) ;
 /// `providers.codex.request_retries` n'était lu nulle part.
 fn retry_budget(cfg: &penelope_kernel::config::Config, model_id: &str) -> u32 {
+    if cfg.loopback_model(model_id) {
+        return 0;
+    }
     match penelope_llm::catalog::provider_of(model_id) {
         "codex" => cfg.providers.codex.request_retries,
         _ => cfg.providers.openrouter.request_retries,

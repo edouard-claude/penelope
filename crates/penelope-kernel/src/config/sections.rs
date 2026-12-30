@@ -441,7 +441,7 @@ impl Default for McpPolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runners {
-    /// Tours traités en parallèle.
+    /// Tours traités en parallèle, avec un minimum de quatre fils indépendants.
     pub count: usize,
     /// Durée du bail d'un tour réclamé ; au-delà, un autre runner le reprend.
     pub lease_ttl: String,

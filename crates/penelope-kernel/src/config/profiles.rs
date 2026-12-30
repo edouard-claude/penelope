@@ -513,7 +513,19 @@ impl Config {
 
     /// Identifiant du modèle d'un rôle ; `None` si rien ne le sert.
     pub fn role_model(&self, role: &str) -> Option<String> {
-        self.resolve_role(role).model
+        let configured = self.resolve_role(role).model;
+        if let Some(h) = &self.models.routing.hybrid
+            && !matches!(
+                role,
+                "stt" | "tts" | "embedding" | "image_generate" | "image_describe" | "image_locate"
+            )
+            && !configured
+                .as_ref()
+                .is_some_and(|id| self.loopback_model(id))
+        {
+            return Some(h.local.clone());
+        }
+        configured
     }
 
     /// Ce que le profil nomme pour un rôle : un alias, ou un identifiant.

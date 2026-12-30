@@ -66,7 +66,7 @@ fn linked_thread(id: &str) -> Reply {
     Ok(json!({"thread":key,"title":row["title"]}))
 }
 pub(super) const NO_SESSION: &str = "Ce fil n’a pas encore de session sur le Mac.";
-fn session_for(thread: &str, create: bool) -> Result<String, &'static str> {
+pub(super) fn session_for(thread: &str, create: bool) -> Result<String, &'static str> {
     let absent = NO_SESSION;
     if thread != "ui-main"
         && !thread
@@ -274,6 +274,17 @@ enum Command {
 pub fn run(p: Value) -> Reply {
     let bad = "Paramètre absent ou invalide.";
     let name = p["name"].as_str().ok_or(bad)?;
+    if name == "inference" {
+        let text = p["input"].as_str().ok_or(bad)?.trim();
+        if text == "catalog" {
+            return local("session.model", json!({"catalog":true}));
+        }
+        if text.starts_with("Autoriser ") || text.starts_with("Refuser ") {
+            return Err(bad);
+        }
+        let id = session_for(p["thread"].as_str().ok_or(bad)?, true)?;
+        return local("session.model", json!({"session":id,"inference":text}));
+    }
     let command: Command = serde_json::from_value(p["name"].clone()).map_err(|_| bad)?;
     let arg = p["input"].as_str().unwrap_or_default().trim();
     let sid = || {

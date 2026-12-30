@@ -9,7 +9,6 @@ async fn a_text_message_gets_an_html_answer_as_a_reply() {
         .kv_set("tg.onboard.proposed", "test")
         .await
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bonjour, **Edouard**.");
     g.process_update(&updates::text_message(
         1,
@@ -213,7 +212,6 @@ async fn a_turn_out_of_calls_offers_to_continue() {
 #[tokio::test]
 async fn a_failed_turn_offers_a_retry_button() {
     let (_d, g, t, p) = gateway().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::Error(
         penelope_llm::types::LlmErrorKind::Other,
         "panne du fournisseur".into(),

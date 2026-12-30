@@ -14,7 +14,7 @@ use std::time::Duration;
 /// Lance `runners.count` runners et attend leur fin (arrêt du daemon).
 pub async fn run_pool(daemon: Arc<Daemon>) {
     let cfg = daemon.services.config.config();
-    let n = cfg.runners.count.max(1);
+    let n = cfg.runners.count.max(4);
     let heartbeat = penelope_kernel::config::parse_duration(&cfg.runners.heartbeat)
         .unwrap_or(Duration::from_secs(15));
     let mut tasks = Vec::with_capacity(n);
@@ -499,7 +499,6 @@ mod tests {
         let (_dir, daemon) = intake_daemon().await;
         let services = daemon.services.clone();
         let provider = Arc::new(MockProvider::new());
-        provider.reply(r#"{"complexity":"low"}"#);
         provider.reply("réponse unique");
         daemon.set_provider_override(provider);
         let channel = Arc::new(DeliveryChannel(std::sync::Mutex::new(None)));
@@ -538,7 +537,6 @@ mod tests {
     async fn the_pool_answers_queued_turns_and_waiters_get_the_outcome() {
         let (_dir, d) = pool_daemon().await;
         let p = Arc::new(MockProvider::new());
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse du pool");
         d.set_provider_override(p.clone());
 
@@ -604,7 +602,6 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        p.reply(r#"{"complexity":"low"}"#);
         assert!(!d.bus.is_active(&sid), "tour fantôme après panique");
         p.reply("réponse après la panique");
         let id = d
@@ -617,7 +614,7 @@ mod tests {
             .expect("la session n'est pas verrouillée")
             .unwrap();
         assert!(matches!(out, TurnOutcome::Answered { .. }), "{out:?}");
-        let expected = s.config.config().runners.count.max(1);
+        let expected = s.config.config().runners.count.max(4);
         assert_eq!(d.tasks.alive("runner-"), expected);
         assert_eq!(d.tasks.snapshot()["tour"].panics, 1);
         assert_eq!(d.status().await.unwrap().runners_alive, expected as u64);
@@ -637,7 +634,6 @@ mod tests {
         let (_dir, d) = pool_daemon().await;
         let s = &d.services;
         let p = Arc::new(MockProvider::new());
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse qui ne partira pas");
         d.set_provider_override(p.clone());
 

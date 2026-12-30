@@ -219,6 +219,7 @@ impl Provider for OpenRouterProvider {
             cancel,
             self.name().to_string(),
             self.stream_idle,
+            None,
             Box::new(StreamAccumulator::new()),
         )
         .await

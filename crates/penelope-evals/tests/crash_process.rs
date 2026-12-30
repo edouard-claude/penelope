@@ -81,13 +81,11 @@ async fn crash_child() {
     let s = boot(root).await;
     let d = Arc::new(Daemon::from_services(s.clone()));
     let provider = Arc::new(penelope_llm::mock::MockProvider::new());
-    provider
-        .reply(r#"{"complexity":"low"}"#)
-        .reply(if cut == "15" {
-            "Fini. MISSION TERMINÉE"
-        } else {
-            "Je poursuis."
-        });
+    provider.reply(if cut == "15" {
+        "Fini. MISSION TERMINÉE"
+    } else {
+        "Je poursuis."
+    });
     d.set_provider_override(provider);
     let sid = s
         .sessions

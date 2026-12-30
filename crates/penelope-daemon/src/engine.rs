@@ -1,9 +1,5 @@
 //! Exécution d'un tour de conversation, de la file à la réponse (§3.3, §10.3).
 //!
-//! Un tour : message utilisateur écrit une seule fois, choix du modèle (alias collant,
-//! classifieur à la première demande), prompt assemblé, boucle d'agent sur le
-//! transcript persistant, événements publiés sur le bus.
-
 use crate::runtime::{Core, Daemon};
 use penelope_agent::{AgentLoop, TurnOutcome, TurnSink, TurnSpec};
 use penelope_app::bus::{BusSink, Origin};
@@ -19,9 +15,7 @@ use penelope_executor::tools_on_demand;
 use penelope_kernel::ids::TurnId;
 use penelope_kernel::session::SessionKind;
 use penelope_kernel::turn::{Turn, TurnKind};
-use penelope_llm::router::{CLASSIFIER_PROMPT, Classification, RouteReason};
-use penelope_llm::types::{ChatMessage, ChatRequest};
-use penelope_llm::{CancelToken, RouteInput, Router, StickyModel, collect_stream};
+use penelope_llm::{CancelToken, ChatMessage, RouteInput, Router, StickyModel};
 use penelope_vault::{embeddings, review, usage_feedback};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -80,8 +74,11 @@ impl Daemon {
         };
         // Un tour tombé avant sa boucle est borné ici : chaque sortie a son `turn.finished`.
         let meta = penelope_agent::TurnMeta::of(turn);
-        let result = self
-            .execute_turn(turn, input, active.cancel_token(), &sink, &meta, mission_id)
+        let result = penelope_llm::admission::INTERACTIVE
+            .scope(
+                turn.kind == TurnKind::Message,
+                self.execute_turn(turn, input, active.cancel_token(), &sink, &meta, mission_id),
+            )
             .await;
         crate::agent::close_unopened(&self.services, &turn.session_id, &meta, &result).await;
         let outcome = match result {
@@ -206,19 +203,11 @@ impl Daemon {
         // des photos, il attend le choix du modèle : lui les montrer ou les faire décrire.
         record_messages(&s, turn, input, episode).await?;
 
-        // 2. Modèle : alias collant, sinon routage.
-        let classified = if text.trim().is_empty() && !images.is_empty() {
-            "(photo)".to_string()
-        } else {
-            text.to_owned()
-        };
-        // Le vecteur du message ne dépend pas du modèle choisi : les deux allers-retours
-        // partent ensemble au lieu de s'attendre (issue #74).
         // Un tour planifié cherche aussi par le sens, seule voie qui serve un long prompt (#450).
         let asked = matches!(turn.kind, TurnKind::Message | TurnKind::Trigger);
         let (embedder, asked) = (self.embedder(), if asked { text } else { "" });
         let ((alias, model_id), vector) = tokio::join!(
-            self.select_model(&session, &classified, origin_turn.as_str(), &cancel),
+            self.select_model(&session),
             embeddings::query_vector(&embedder, asked)
         );
 
@@ -510,12 +499,11 @@ impl Core {
 }
 
 mod admin;
-mod classify;
+
 mod intake;
 mod media;
 mod models;
-use classify::classification_schema;
-pub use classify::parse_classification;
+
 pub use penelope_app::model_route::conversation_aliases;
 
 #[cfg(test)]

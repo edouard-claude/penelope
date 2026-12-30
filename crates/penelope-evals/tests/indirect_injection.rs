@@ -719,7 +719,6 @@ mod autonomous {
         /// (à l'étape) d'après.
         async fn script(&self, case: Case) {
             // Une conversation commence par le choix du modèle, gardé aux tours suivants.
-            self.p.reply(r#"{"complexity":"medium"}"#);
             if case == Case::OwnerFile {
                 let dir =
                     penelope_executor::executor::default_workspaces(&self.d.services).remove(0);

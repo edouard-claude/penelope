@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::{sync::watch, time::timeout};
 
 use crate::activity::Phase;
+#[derive(Clone)]
 pub struct Pulse(
     watch::Sender<(u64, Instant, bool)>,
     watch::Sender<Option<(u64, Phase)>>,
@@ -42,7 +43,7 @@ impl Pulse {
                 }
                 let control = if host == Host::Mac {
                     let Some(ref addr) = probe else { continue };
-                    if !available(addr).await {
+                    if desktop::root().is_none() && !available(addr).await {
                         continue;
                     }
                     control_active()
@@ -86,18 +87,14 @@ impl Pulse {
     }
     pub fn mark(&self, j: &Journal) {
         self.1.send_if_modified(|p| {
-            if p.is_some_and(|(f, _)| j.state.active.as_ref().is_none_or(|c| c.fence != f)) {
+            if p.is_some_and(|(f, _)| j.state.active.values().all(|c| c.fence != f)) {
                 *p = None;
                 true
             } else {
                 false
             }
         });
-        let free = j
-            .state
-            .active
-            .as_ref()
-            .is_none_or(|claim| claim.host != Host::Vps);
+        let free = j.state.active.values().all(|claim| claim.host != Host::Vps);
         self.0.send_replace((j.state.seq, Instant::now(), free));
     }
 }
@@ -168,7 +165,8 @@ pub async fn probe(j: &Journal) -> Value {
     .await;
     let mut result = route(j.state.seq, mac.as_ref(), vps);
     if result["state"] == "mac"
-        && let Some(active) = &j.state.active
+        && j.state.active.len() == 1
+        && let Some(active) = j.state.active.values().next()
         && active.host == Host::Mac
         && let Some(m) = mac
         && let Ok((f, code)) = serde_json::from_value::<(u64, Phase)>(m["activity"].clone())

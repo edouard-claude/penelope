@@ -174,12 +174,15 @@ async fn routing_and_costs_are_readable_from_telegram() {
     assert_eq!(p.call_count(), 0);
 
     let out = texts(&t.calls_to(tg::SEND_MESSAGE).await);
-    assert!(out[0].contains("Adaptatif"), "{out:?}");
-    assert!(out[0].contains("simple"), "{out:?}");
+    assert!(out[0].contains("Fixe"), "{out:?}");
+    assert!(
+        out[0].contains("Aucune bascule distante automatique"),
+        "{out:?}"
+    );
     assert!(out[1].contains("Routage fixe"), "{out:?}");
     assert!(out[2].contains("Modèle de cette session"), "{out:?}");
     assert!(out[2].contains("tout passe par"), "{out:?}");
-    assert!(!g.daemon.services.config.config().models.routing.classifier);
+    assert!(!out[0].contains("adaptatif"));
     assert!(out[3].contains("0,0123 $"), "{out:?}");
     assert!(out[3].contains("t_x"), "{out:?}");
     assert!(out[4].contains(&sid), "{out:?}");
@@ -711,7 +714,6 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
         .unwrap();
     g.flush_outbox().await.unwrap();
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Veille du jour : deux annonces à lire.");
     penelope_orchestrator::scheduler::run_now(
         &penelope_daemon::runtime::context_of(&d),
@@ -731,7 +733,6 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
 
     // Échec du modèle : alerte avec ses boutons, erreur gardée.
     t.clear().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(penelope_llm::mock::Scripted::Error(
         penelope_llm::types::LlmErrorKind::Other,
         "fournisseur indisponible".into(),

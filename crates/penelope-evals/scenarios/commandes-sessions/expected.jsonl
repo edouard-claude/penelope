@@ -10,7 +10,7 @@
 {"type":"outcome","step":10,"input":"telegram : /close","screens":[{"method":"sendMessage","text":"⚠️ Fermer la session « Refonte du site (01/01) » ? Sa file d'attente est vidée.","buttons":[["✅ Confirmer","✖️ Annuler"]]}]}
 {"type":"outcome","step":11,"input":"telegram : clic « Confirmer »","screens":[{"method":"answerCallbackQuery"},{"method":"editMessageReplyMarkup"},{"method":"sendMessage","text":"🔒 Session « Refonte du site » fermée."}]}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
-{"type":"session","id":"{{session:2}}","kind":"chat","title":"Refonte du site","state":"closed","parent":null,"model_alias":"main","episode":0}
+{"type":"session","id":"{{session:2}}","kind":"chat","title":"Refonte du site","state":"closed","parent":null,"model_alias":null,"episode":0}
 {"type":"session","id":"{{session:3}}","kind":"chat","title":"refonte facturation","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"message","session":"{{session:2}}","seq":1,"role":"user","text":"bonjour, on travaille sur le site"}
 {"type":"message","session":"{{session:2}}","seq":2,"role":"assistant","text":"Entendu, je regarde le site avec toi."}

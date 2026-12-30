@@ -373,13 +373,14 @@ impl NativeToolExecutor {
     ) -> ToolResult<ToolOutcome> {
         let s = &self.services;
 
+        let reader = &self.env.session_id;
         let v = match name {
             "history_grep" => {
                 let scope = args
                     .get("scope")
                     .and_then(|v| v.as_str())
                     .unwrap_or("session");
-                let session = (scope != "all").then_some(self.env.session_id.as_str());
+                let session = Some(reader.as_str());
                 let hits = s
                     .context
                     .history
@@ -390,14 +391,22 @@ impl NativeToolExecutor {
                 if scope != "all" && hits.as_array().is_some_and(|h| h.is_empty()) {
                     json!({
                         "extraits": hits,
-                        "note": "rien dans cette session : `scope: \"all\"` cherche dans les \
-                                 sessions précédentes",
+                        "note": "rien dans cette session",
                     })
                 } else {
                     hits
                 }
             }
             "history_describe" => {
+                if !s
+                    .context
+                    .lcm
+                    .get(&str_arg(args, "node_id")?)
+                    .await?
+                    .is_some_and(|n| n.session_id == *reader)
+                {
+                    return Err(ToolError::Invalid("observation inaccessible".into()));
+                }
                 let m = s.context.lcm.describe(&str_arg(args, "node_id")?).await?;
                 serde_json::to_value(m).unwrap_or_default()
             }
@@ -408,6 +417,9 @@ impl NativeToolExecutor {
                     .get(&str_arg(args, "node_id")?)
                     .await?
                     .ok_or_else(|| ToolError::Invalid("nœud introuvable".into()))?;
+                if node.session_id != *reader {
+                    return Err(ToolError::Invalid("observation inaccessible".into()));
+                }
                 let (from, to) = (node.from_seq.unwrap_or(0), node.to_seq.unwrap_or(i64::MAX));
                 let page = u_arg(args, "page").unwrap_or(0);
                 let entries = s.context.history.load(&node.session_id, from).await?;
@@ -423,7 +435,11 @@ impl NativeToolExecutor {
             "history_expand_query" => {
                 let q = str_arg(args, "question")?;
                 let terms = penelope_context::store::significant_terms(&q);
-                let ranked = s.context.history.grep_terms(&terms, None, 20, 30).await?;
+                let ranked = s
+                    .context
+                    .history
+                    .grep_terms(&terms, Some(reader.as_str()), 20, 30)
+                    .await?;
                 let mut hits = serde_json::to_value(ranked).unwrap_or_default();
                 with_session_labels(s, &mut hits).await;
                 json!({"question": q, "mots": terms, "extraits": hits})
@@ -431,9 +447,26 @@ impl NativeToolExecutor {
             "artifact_read" => {
                 let cursor = u_arg(args, "cursor").unwrap_or(0) as u64;
                 let id = str_arg(args, "id")?;
-                let v = s.context.history.read_artifact(&id, cursor, 16_000).await?;
-                // Relu d'ailleurs, il garde les sources de la session ou du run où il est né.
-                let reader = &self.env.session_id;
+                let v = {
+                    let a = s
+                        .context
+                        .history
+                        .get_artifact(&id)
+                        .await?
+                        .ok_or_else(|| ToolError::Invalid("observation purgée".into()))?;
+                    let version = args["sha256"].as_str().unwrap_or(&a.sha256);
+                    let page = s
+                        .context
+                        .history
+                        .read_version(&id, cursor, 16_000, Some((reader, version)))
+                        .await?;
+                    if page.is_none() {
+                        return Err(ToolError::Invalid(
+                            "source révoquée ou version différente".into(),
+                        ));
+                    }
+                    page
+                };
                 let sources = penelope_vault::turn_trust::artifact_sources(s, &id, reader).await;
                 let page = serde_json::to_value(v).unwrap_or_default();
                 return Ok(super::super::meta::exposed_outcome(

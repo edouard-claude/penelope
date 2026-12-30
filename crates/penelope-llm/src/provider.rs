@@ -276,7 +276,7 @@ impl ProviderSet {
         {
             return Ok(p.clone());
         }
-        Err("serveur d’inférence sur cette machine indisponible".into())
+        Err("serveur d’inférence sur cette machine indisponible, vérifier providers.local et models.routing.hybrid.local".into())
     }
 
     pub fn get(&self, model_id: &str) -> Option<Arc<dyn Provider>> {

@@ -4,7 +4,6 @@ use super::*;
 async fn a_photo_is_described_for_a_model_that_cannot_see() {
     let (_d, g, t, p) = gateway().await;
     t.set_file("ph1", JPEG).await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Un reçu de pharmacie : total 23,40 €, daté du 12 septembre.");
     p.reply("Tu as dépensé 23,40 € à la pharmacie.");
     g.process_update(&photo_update(70, "ph1", None, Some("combien ?")))
@@ -64,7 +63,6 @@ async fn a_multimodal_model_sees_the_album_in_one_turn() {
     g.daemon.services.catalog.upsert(vec![info]);
     t.set_file("a1", JPEG).await;
     t.set_file("a2", JPEG).await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Deux vues du même salon.");
 
     g.process_update(&photo_update(80, "a1", Some("album-1"), Some("compare")))
@@ -94,12 +92,8 @@ async fn a_multimodal_model_sees_the_album_in_one_turn() {
     drain(&g).await;
 
     let requests = p.requests();
-    assert_eq!(
-        requests.len(),
-        2,
-        "un classifieur et une réponse, pas de vision"
-    );
-    let images: usize = requests[1]
+    assert_eq!(requests.len(), 1, "une réponse, pas de vision");
+    let images: usize = requests[0]
         .messages
         .iter()
         .map(|m| {
@@ -124,7 +118,6 @@ async fn a_document_is_ingested_proposed_and_answered() {
         r#"{"resume": "Contrat de maintenance avec ACME jusqu'en mars 2027.",
                 "faits": ["Le contrat de maintenance ACME court jusqu'au 31 mars 2027."]}"#,
     );
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Il expire le 31 mars 2027.");
     g.process_update(&document_update(
         90,
@@ -365,7 +358,6 @@ async fn a_voice_note_is_transcribed_quoted_then_answered() {
     let (_d, g, t, p) = gateway().await;
     t.set_file("v1", b"OggS\x00fake-opus").await;
     p.set_transcript(Some("Rappelle-moi d'appeler Paul demain"));
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("C'est noté.");
     g.process_update(&updates::voice(60, OWNER, OWNER))
         .await
@@ -439,7 +431,6 @@ async fn a_voice_note_that_cannot_be_kept_is_still_transcribed() {
     std::fs::write(media.join("voice"), b"").unwrap();
     t.set_file("v1", b"OggS\x00fake-opus").await;
     p.set_transcript(Some("Note pour plus tard"));
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Bien reçu.");
     g.process_update(&updates::voice(62, OWNER, OWNER))
         .await
@@ -539,7 +530,6 @@ async fn a_spoken_answer_arrives_as_a_voice_note() {
         .kv_set("tg.onboard.proposed", "test")
         .await
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {
@@ -608,7 +598,6 @@ async fn a_failed_synthesis_falls_back_to_text() {
         .await
         .unwrap();
     p.set_speech_error(Some("serveur mlx-audio arrêté"));
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {

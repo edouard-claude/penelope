@@ -29,6 +29,7 @@ fn event(kind: u8, payload: &[u8]) -> std::io::Result<()> {
 }
 
 struct Audio {
+    offline: bool,
     stt: (String, Arc<dyn Provider>),
     tts: (String, Arc<dyn Provider>),
     language: String,
@@ -39,7 +40,7 @@ struct Audio {
 impl Audio {
     fn open(cli: &Cli) -> anyhow::Result<Self> {
         let platform = penelope_platform::Platform::bootstrap(cli.home.clone())?;
-        let (mut cfg, _) =
+        let (cfg, _) =
             penelope_kernel::Config::read(&std::fs::read_to_string(platform.dirs.config_file())?)?;
         cfg.validate_local_voice()?;
         let stt = cfg
@@ -52,21 +53,25 @@ impl Audio {
                 "serveur vocal local requis pour {id} (127.0.0.1 ou [::1] avec port)"
             );
         }
-        cfg.providers.openrouter.enabled = false;
-        cfg.providers.codex.enabled = false;
-        let set = penelope_llm::build_providers(
-            &cfg,
-            platform.secrets.as_ref(),
-            Default::default(),
-            None,
-        )
-        .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        let catalog = penelope_llm::Catalog::new();
+        catalog.admission.configure(
+            cfg.models
+                .routing
+                .hybrid
+                .as_ref()
+                .map(|h| h.resources.clone())
+                .unwrap_or_default(),
+            Some(platform.dirs.data()),
+        );
+        let set = penelope_llm::build_local_providers(&cfg, platform.secrets.as_ref(), catalog)
+            .map_err(|e| anyhow::anyhow!("{}", e.message))?;
         let resolve = |id: String| {
             set.resolve_loopback(&id)
                 .map(|p| (id, p))
                 .map_err(anyhow::Error::msg)
         };
         Ok(Self {
+            offline: cfg.offline(),
             stt: resolve(stt)?,
             tts: resolve(tts)?,
             language: cfg.owner.language,
@@ -107,12 +112,13 @@ impl Audio {
             eprintln!("› {text}");
         }
         let result = if let Some(shared) = session.and_then(|s| s.strip_prefix("sync:")) {
+            anyhow::ensure!(!self.offline, "synchronisation interdite hors ligne");
             json!({"outcome":"answered","text":penelope_sync::chat(shared,text).await?})
         } else {
             crate::client::call_stream(
                 socket,
                 m::CHAT_STREAM,
-                json!({"session":session,"text":text}),
+                json!({"session":session,"text":text,"voice":true}),
                 |_| {},
             )
             .await

@@ -84,8 +84,8 @@ fn result(state: &State, id: &str) -> Value {
     }
     let label = match state.requests.get(id) {
         Some(Event::Note { .. }) => "saved",
-        Some(_) if state.active.is_some() && state.pending.front().is_some_and(|k| k == id) => {
-            return json!({"id":id,"state":"started","host":state.active.as_ref().map(|c|c.host)});
+        Some(_) if state.active.contains_key(id) => {
+            return json!({"id":id,"state":"started","host":state.active.get(id).map(|c|c.host)});
         }
         Some(_) => "pending",
         None => "unknown",
@@ -146,7 +146,7 @@ pub async fn run(cmd: Command) -> Result<()> {
         Command::Worker { .. } | Command::Identity { .. } | Command::DeviceAccess => unreachable!(),
         Command::Surface => surface::exchange(&mut j).await?,
         Command::Init | Command::Status => {
-            json!({"rejected":j.rejected,"sequence":j.state.seq,"queued":j.state.pending.len(),"active":j.state.active.as_ref().map(|a|json!({"host":a.host,"fence":a.fence}))})
+            json!({"rejected":j.rejected,"sequence":j.state.seq,"queued":j.state.pending.len(),"active":j.state.active.values().min_by_key(|a|a.fence).map(|a|json!({"host":a.host,"fence":a.fence}))})
         }
         Command::Send { session, id, text } => send(&mut j, id, session, text).await?,
         Command::Note {

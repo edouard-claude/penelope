@@ -1,11 +1,8 @@
 use super::*;
 
-/// #81 : « génère le rapport de la semaine » passe par le classifieur et part sur le
-/// modèle de conversation ; aucune requête ne vise l'alias d'image.
 #[tokio::test]
 async fn a_report_request_never_reaches_the_image_model() {
     let (_dir, d, p) = daemon().await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Voici le rapport.");
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
     d.enqueue_message(&sid, "génère le rapport de la semaine", &Origin::Cli, None)
@@ -22,90 +19,29 @@ async fn a_report_request_never_reaches_the_image_model() {
         .unwrap()
         .to_string();
     let models: Vec<String> = p.requests().iter().map(|r| r.model.clone()).collect();
-    assert_eq!(models.len(), 2, "classifieur puis réponse : {models:?}");
+    assert_eq!(models.len(), 1, "réponse directe : {models:?}");
     assert!(!models.contains(&image), "{models:?}");
 }
 
-/// #82 : le collant tient hors frontière ; après une compaction, le message suivant
-/// repasse par le classifieur (et un « simple » ne laisse pas l'ancien collant
-/// revenir) ; après une pause plus longue que le cache, une question difficile monte
-/// sur `reasoning`.
 #[tokio::test]
-async fn the_sticky_model_is_revisited_at_boundaries() {
-    let dir = tempfile::tempdir().unwrap();
-    let clock = TestClock::default();
-    let shared: penelope_kernel::clock::SharedClock = Arc::new(clock.clone());
-    let s = Arc::new(
-        penelope_app::services::Services::for_tests(dir.path().to_path_buf(), shared)
-            .await
-            .unwrap(),
-    );
-    let d = Arc::new(Daemon::from_services(s.clone()));
-    let p = Arc::new(MockProvider::new());
-    d.set_provider_override(p.clone());
-    let cfg = s.config.config();
-    let model = |a: &str| cfg.alias_model(a).unwrap().to_string();
+async fn no_classifier_or_implicit_session_alias() {
+    let (_dir, d, p) = daemon().await;
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
-    let say = |text: &'static str| {
-        let d = d.clone();
-        let sid = sid.clone();
-        async move {
-            d.enqueue_message(&sid, text, &Origin::Cli, None)
-                .await
-                .unwrap();
-            let turn = d.services.turns.claim("test").await.unwrap().unwrap();
-            d.run_turn(&turn).await;
-            d.services.turns.complete(&turn).await.unwrap();
-        }
-    };
-
-    // Question difficile : `reasoning`, qui colle.
-    p.reply(r#"{"complexity":"high"}"#);
-    p.reply("démonstration");
-    say("prouve que la somme des angles d'un triangle vaut 180 degrés").await;
-    assert_eq!(p.requests().last().unwrap().model, model("reasoning"));
-
-    // Sans frontière : le collant tient, aucun classifieur.
-    clock.advance_secs(30);
-    p.reply("de rien");
-    let before = p.call_count();
-    say("merci beaucoup pour cette démonstration détaillée").await;
-    assert_eq!(p.call_count(), before + 1, "pas de classifieur");
-    assert_eq!(p.requests().last().unwrap().model, model("reasoning"));
-
-    // Compaction : le message suivant est reclassé, « simple » part sur `fast`.
-    clock.advance_secs(30);
-    s.events
-        .append(
-            penelope_kernel::event::EventDraft::new("context.compacted", json!({})).session(&sid),
-        )
-        .await
-        .unwrap();
-    clock.advance_secs(1);
-    p.reply(r#"{"complexity":"low"}"#);
-    p.reply("ok");
-    let before = p.call_count();
-    say("et maintenant on passe à la suite du programme").await;
-    assert_eq!(p.call_count(), before + 2, "classifieur rappelé");
-    assert_eq!(p.requests().last().unwrap().model, model("fast"));
-    let view = d.session_model_view(&sid).await.unwrap();
-    assert_eq!(view["last_boundary"], "contexte compacté");
-    // L'ancien collant ne revient pas : le message suivant est classé lui aussi.
-    clock.advance_secs(10);
-    p.reply(r#"{"complexity":"medium"}"#);
-    p.reply("voilà");
-    say("peux-tu résumer les trois points principaux du chapitre").await;
-    assert_eq!(p.requests().last().unwrap().model, model("main"));
-
-    // `main` colle ; après une pause plus longue que le cache, une question
-    // difficile monte sur `reasoning`.
-    clock.advance_ms(penelope_llm::cache::CACHE_TTL_MS + 1_000);
-    p.reply(r#"{"complexity":"high"}"#);
-    p.reply("analyse");
-    say("compare deux architectures de consensus distribué en détail").await;
-    assert_eq!(p.requests().last().unwrap().model, model("reasoning"));
-    let view = d.session_model_view(&sid).await.unwrap();
-    assert_eq!(view["last_boundary"], "pause au-delà de la durée du cache");
+    for text in ["architecture complexe", "merci", "autre demande"] {
+        p.reply("réponse");
+        d.enqueue_message(&sid, text, &Origin::Cli, None)
+            .await
+            .unwrap();
+        let turn = claim(&d).await;
+        d.run_turn(&turn).await;
+        d.services.turns.complete(&turn).await.unwrap();
+    }
+    assert_eq!(p.call_count(), 3);
+    assert!(
+        p.requests()
+            .iter()
+            .all(|r| r.model == d.services.config.config().alias_model("main").unwrap())
+    );
 }
 
 /// #125 : `image_inspect` en `locate` passe par le rôle `image_locate`, rappelle au
@@ -225,9 +161,8 @@ async fn telegram_chats_get_their_own_bound_session() {
 }
 
 #[tokio::test]
-async fn disabling_the_classifier_brings_every_session_back_to_main() {
+async fn classifier_flag_never_changes_the_provider() {
     let (_dir, d, p) = daemon().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("réponse rapide");
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
     d.enqueue_message(&sid, "résume la situation du projet", &Origin::Cli, None)
@@ -238,7 +173,7 @@ async fn disabling_the_classifier_brings_every_session_back_to_main() {
     d.services.turns.complete(&turn).await.unwrap();
     assert_eq!(
         p.requests().last().unwrap().model,
-        d.services.config.config().alias_model("fast").unwrap()
+        d.services.config.config().alias_model("main").unwrap()
     );
 
     d.publish_config("test", |c| {
@@ -255,18 +190,8 @@ async fn disabling_the_classifier_brings_every_session_back_to_main() {
     assert_eq!(
         p.requests().last().unwrap().model,
         d.services.config.config().alias_model("main").unwrap(),
-        "la session routée vers `fast` repasse sur `main`"
+        "profil inchangé"
     );
-}
-
-#[test]
-fn classifications_are_parsed_even_with_surrounding_text() {
-    let c = parse_classification("Voici : {\"complexity\":\"high\",\"needs_tools\":true}").unwrap();
-    assert_eq!(c.complexity, penelope_llm::Complexity::High);
-    assert!(parse_classification("{\"complexity\":\"énorme\"}").is_none());
-    assert!(parse_classification("pas de json").is_none());
-    // #130 : une `}` avant la première `{` ne fait pas paniquer.
-    assert!(parse_classification("fin} puis début {\"complexity\": \"hi").is_none());
 }
 
 #[tokio::test]

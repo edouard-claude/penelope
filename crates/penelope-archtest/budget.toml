@@ -55,7 +55,7 @@ impl_daemon = ["runtime.rs", "engine.rs", "runner.rs", "supervisor.rs"]
 # fichier absent a un budget de 0. Cible V1 : seuls runtime, engine, runner, supervisor
 # et rpc le nomment encore.
 [daemon.daemon_users]
-"supervisor.rs" = 10
+"supervisor.rs" = 9
 "runner.rs" = 8
 "runtime.rs" = 3
 "engine.rs" = 2

@@ -44,8 +44,7 @@ pub async fn rpc(s: &Services, m: &str, p: &Value) -> anyhow::Result<Value> {
                 ..Default::default()
             };
             let d = router
-                .hybrid(&cfg, &input, true)
-                .or_else(|| router.route_deterministic(&cfg, &input))
+                .route_deterministic(&cfg, &input)
                 .unwrap_or_else(|| router.default_decision(&cfg));
             Ok(serde_json::to_value(d)?)
         }
@@ -178,9 +177,9 @@ pub async fn list(s: &Services, filter: Option<&str>) -> Value {
     use penelope_kernel::config::Tier;
     let primary = cfg.primary_label();
     let routing = json!({
-        "classifier": cfg.models.routing.classifier,
-        "adaptive": cfg.adaptive_routing(),
-        "default": {"alias": primary, "model": cfg.alias_model(&primary).unwrap_or("?")},
+        "classifier": false,
+        "adaptive": false,
+        "default": {"alias": primary, "model": cfg.models.routing.hybrid.as_ref().map(|h|h.local.as_str()).or_else(||cfg.alias_model(&primary)).unwrap_or("?")},
         "low": tier(Tier::Low),
         "medium": tier(Tier::Medium),
         "high": tier(Tier::High),

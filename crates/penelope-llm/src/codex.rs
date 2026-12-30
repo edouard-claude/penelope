@@ -457,6 +457,7 @@ impl Provider for CodexProvider {
             cancel,
             self.name().to_string(),
             self.opts.stream_idle,
+            None,
             Box::new(
                 ResponsesAccumulator::new(served, self.quota.clone())
                     .with_quota_sink(self.sink.clone()),

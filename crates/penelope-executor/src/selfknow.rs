@@ -436,6 +436,15 @@ pub fn forbidden_path(path: &str) -> Option<String> {
                 .into(),
         );
     }
+    if matches!(p.as_str(), "providers" | "models" | "models.routing")
+        || p.starts_with("providers.")
+        || p.starts_with("models.routing.hybrid")
+    {
+        return Some(
+            "La destination et les droits d’export se règlent directement par le propriétaire."
+                .into(),
+        );
+    }
     if p.starts_with("owner.telegram_user_id") {
         return Some(
             "l'identité du propriétaire ne se change qu'en ligne de commande : \
@@ -688,6 +697,7 @@ mod tests {
     #[test]
     fn config_set_guards() {
         assert!(forbidden_path("providers.openrouter.api_key").is_some());
+        assert!(forbidden_path("models.routing.hybrid.export_projects").is_some());
         assert!(forbidden_path("telegram.token").is_some());
         assert!(forbidden_path("owner.telegram_user_id").is_some());
         assert!(forbidden_path("models.aliases.main").is_none());

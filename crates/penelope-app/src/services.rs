@@ -34,6 +34,9 @@ pub struct Services {
     pub turns: TurnQueue,
     pub budget: BudgetLedger,
     pub catalog: Catalog,
+    pub cache_epoch: String,
+    pub refresh: crate::catalog_refresh::Refresh,
+    pub inference: crate::inference::Inference,
     pub llm_state: LlmStateMachine,
     pub context: ContextEngine,
     pub memory: MemoryIndex,
@@ -92,7 +95,8 @@ impl Services {
         let catalog = Catalog::new();
         let llm_state = LlmStateMachine::new(store.clone(), clock.clone());
         let estimator = TokenEstimator::new();
-        let history = HistoryStore::new(store.clone(), clock.clone(), events.clone());
+        let history = HistoryStore::new(store.clone(), clock.clone(), events.clone())
+            .with_policy(config.clone());
         let lcm = Lcm::new(store.clone(), clock.clone());
         let context = ContextEngine::new(history, lcm, estimator, catalog.clone(), clock.clone());
 
@@ -139,6 +143,9 @@ impl Services {
             turns,
             budget,
             catalog,
+            cache_epoch: penelope_kernel::ids::Ulid::new().to_string(),
+            refresh: Default::default(),
+            inference: Default::default(),
             llm_state,
             context,
             memory,
@@ -195,7 +202,8 @@ impl Services {
         let catalog = Catalog::new();
         let events = EventLog::new(store.clone(), clock.clone());
         let context = ContextEngine::new(
-            HistoryStore::new(store.clone(), clock.clone(), events.clone()),
+            HistoryStore::new(store.clone(), clock.clone(), events.clone())
+                .with_policy(config.clone()),
             Lcm::new(store.clone(), clock.clone()),
             TokenEstimator::new(),
             catalog.clone(),
@@ -240,6 +248,9 @@ impl Services {
             mcp_tools,
             context,
             catalog,
+            cache_epoch: penelope_kernel::ids::Ulid::new().to_string(),
+            refresh: Default::default(),
+            inference: Default::default(),
             config,
             clock,
             store,

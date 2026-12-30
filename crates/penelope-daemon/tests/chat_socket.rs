@@ -72,7 +72,6 @@ async fn exchange_raw(d: &Daemon, req: RpcRequest) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_stream_sends_deltas_then_the_final_answer() {
     let (_dir, d, p) = start().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bonjour depuis la socket.");
 
     let lines = exchange(
@@ -99,7 +98,6 @@ async fn chat_stream_sends_deltas_then_the_final_answer() {
 
     // `chat.send` sur la même session courante : l'historique suit. Le premier message
     // était « simple », rien n'est collant : le second repasse par le classifieur.
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Toujours là.");
     let lines = exchange(
         &d,
@@ -132,7 +130,6 @@ async fn chat_stream_sends_deltas_then_the_final_answer() {
 async fn chat_stream_never_sends_a_done_notification() {
     let (_dir, d, p) = start().await;
     for id in 0..16 {
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("Présent.");
         let lines = exchange(
             &d,
@@ -199,7 +196,6 @@ async fn a_stream_client_that_leaves_cancels_its_turn() {
     use penelope_llm::types::ToolCall;
     let (_dir, d, p) = start().await;
     p.slow(Duration::from_secs(5));
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {
@@ -313,7 +309,6 @@ async fn idle() -> (tempfile::TempDir, Arc<Daemon>, Arc<MockProvider>) {
 #[tokio::test]
 async fn a_client_that_leaves_between_claim_and_start_cancels_its_turn() {
     let (_dir, d, p) = idle().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("jamais lu");
     let (_, turn) = leave_early(&d, true).await;
     let turn = turn.expect("tour réclamé");
@@ -355,7 +350,7 @@ async fn mlx_prefill_reaches_the_chat_socket() {
         OpenAiCompatProvider::new(base, "", Catalog::new()).unwrap(),
     ));
     let server = tokio::spawn(async move {
-        let mut replies = [r#"{"complexity":"low"}"#, "Bonjour"].into_iter();
+        let mut replies = ["Bonjour"].into_iter();
         while replies.len() > 0 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut reader = BufReader::new(&mut socket);

@@ -175,6 +175,11 @@ impl LlmStateMachine {
             .await
     }
 
+    pub async fn complete_response(&self, id: &str) -> penelope_store::Result<bool> {
+        self.cas(id, LlmState::ResponseStarted, LlmState::Completed)
+            .await
+    }
+
     pub async fn completed(&self, id: &str) -> penelope_store::Result<bool> {
         let (id, ts) = (id.to_string(), self.clock.now_rfc3339());
         self.store

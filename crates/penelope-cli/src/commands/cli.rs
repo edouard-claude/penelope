@@ -516,7 +516,7 @@ pub enum SessionCmd {
         session: String,
         usd: Option<String>,
     },
-    /// Modèle de la session : sans argument l'état, sinon un alias à épingler ou `auto`.
+    /// Cible du fil, `mlx`, `openrouter`, `once`, `status`, `refresh`, « Autoriser ID » ou « Refuser ID ».
     Model {
         alias: Option<String>,
         #[arg(long)]
@@ -622,8 +622,7 @@ pub enum ModelCmd {
         filter: Option<String>,
     },
     /// Donne un modèle (alias ou `fournisseur:modèle`) à `primary`, un rôle
-    /// (`classifier`), une capacité (`vision`), une voix (`stt`), un étage du
-    /// classifieur (`routing.high`) ou un alias (`main`).
+    /// (`compaction`), une capacité (`vision`), une voix (`stt`) ou un alias (`main`).
     Set {
         target: String,
         model: String,

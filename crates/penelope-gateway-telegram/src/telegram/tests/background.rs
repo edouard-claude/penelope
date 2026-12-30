@@ -35,7 +35,6 @@ async fn background_sessions_hold_their_replies_until_switched_back() {
     let fork = d.chat_session_for(&chat).await.unwrap();
     assert_ne!(fork, first);
 
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("réponse de fond");
     penelope_daemon::runner::process(&daemon_of(&g), running, Duration::from_secs(30)).await;
     let m: Arc<dyn Messenger> = g.clone();
@@ -90,7 +89,6 @@ async fn background_sessions_hold_their_replies_until_switched_back() {
     );
 
     // Un nouveau message va au focus, qui répond aussitôt.
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("réponse du fork");
     g.process_update(&updates::text_message(101, OWNER, OWNER, "et maintenant ?"))
         .await

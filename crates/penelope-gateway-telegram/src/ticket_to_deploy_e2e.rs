@@ -374,12 +374,8 @@ async fn ca_12_1_ticket_to_deploy_runs_end_to_end_and_survives_restarts() {
         };
         assert_eq!(v, expected);
     }
-    w.p.set_responder(Some(Arc::new(|req| {
-        if req.messages.iter().any(|m| m.text().contains("complexity")) {
-            Scripted::Text(r#"{"complexity":"medium"}"#.into())
-        } else {
-            Scripted::Text("MISSION TERMINÉE".into())
-        }
+    w.p.set_responder(Some(Arc::new(|_| {
+        Scripted::Text("MISSION TERMINÉE".into())
     })));
     d.enqueue_message(&sid, "vérifie la livraison", &Origin::Cli, None)
         .await
@@ -444,7 +440,7 @@ async fn a_conversation_keeps_the_ticket_in_its_own_mission() {
         .unwrap();
 
     // 1. Le propriétaire parle ; Pénélope cherche ses tickets dans le tracker.
-    w.p.reply(r#"{"complexity":"medium"}"#);
+
     w.p.push(Scripted::ToolCalls(
         String::new(),
         vec![call(

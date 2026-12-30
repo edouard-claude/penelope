@@ -249,6 +249,11 @@ impl ConfigStore {
         let changed = f(&mut next)?;
         canonicalise_workspace_paths(&mut next);
         next.validate()?;
+        if next.offline() != cur.config.offline() {
+            return Err(KernelError::config(
+                "le mode hors ligne requiert une modification du fichier et un redémarrage",
+            ));
+        }
 
         if persist {
             // Seules les clés modifiées sont réécrites (#76) : le fichier garde ses

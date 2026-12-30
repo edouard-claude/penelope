@@ -495,3 +495,179 @@ async fn a_history_search_does_not_index_its_own_query() {
     );
     assert_eq!(fts_rows(&h, "s1").await[0].1, "history_grep scope: all");
 }
+
+/// Corpus constant. Le marqueur au centre impose une relecture de la preuve.
+#[tokio::test]
+async fn v2_context_bench() {
+    use crate::compaction::{Admission, CompactionParams, externalised_body, level1_admission};
+    use penelope_llm::{ChatRequest, ToolDef, render};
+    let h = hs().await;
+    let cfg = penelope_kernel::Config::sample(1);
+    let params = CompactionParams::from_config(&cfg, 8192, "local:test");
+    let r = penelope_kernel::config::Resources::default();
+    let mut prefix = None;
+    for k in [8, 32, 64, 160, 256] {
+        let n = k * 1024;
+        let marker = "preuve MCP #72 : 17 contrôles réussis";
+        let raw = format!(
+            "début {}\n{marker}\n{} fin",
+            "abc ".repeat(n / 2),
+            "def ".repeat(n / 2)
+        );
+        let a = h
+            .put_artifact(Some("s1"), None, "text", None, &raw)
+            .await
+            .unwrap();
+        let start = std::time::Instant::now();
+        let decisions = level1_admission(&[(0, raw.clone(), n as u64)], &params);
+        let Admission::Externalise {
+            head,
+            tail,
+            original_tokens,
+        } = &decisions[0].1
+        else {
+            panic!("résultat trop grand non réduit")
+        };
+        let excerpt = format!(
+            "{}\n[observation historique sha256 {}]",
+            externalised_body(&a.id, head, tail, *original_tokens, "text"),
+            a.sha256
+        );
+        let reduce_us = start.elapsed().as_micros();
+        assert!(!excerpt.contains(marker) && excerpt.contains(&a.id));
+        let request = |body: &str| ChatRequest {
+            model: "local:test".into(),
+            messages: vec![
+                ChatMessage::system("Ne conclus que sur une preuve sourcée."),
+                ChatMessage::assistant("").with_tool_calls(vec![ToolCall {
+                    id: "c".into(),
+                    name: "mcp_test".into(),
+                    arguments: json!({}),
+                }]),
+                ChatMessage::tool_result("c", "mcp_test", body),
+                ChatMessage::user("Combien de contrôles ?"),
+            ],
+            tools: vec![ToolDef::new(
+                "mcp_test",
+                "lecture",
+                json!({"type":"object"}),
+            )],
+            ..Default::default()
+        };
+        let eval = |body: &str| render::prepare(&mut request(body), u64::MAX, &r).unwrap().1;
+        let before = eval(&raw);
+        let after = eval(&excerpt);
+        assert!(after.total() < before.total());
+        assert_eq!(before.blocks[0].version, after.blocks[0].version);
+        assert_eq!(
+            prefix.get_or_insert(after.blocks[0].version.clone()),
+            &after.blocks[0].version
+        );
+        assert!(render::prepare(&mut request(&raw), 8192, &r).is_err());
+        assert!(render::prepare(&mut request(&excerpt), after.total() - 1, &r).is_err());
+        assert!(render::prepare(&mut request(&excerpt), after.total(), &r).is_ok());
+        // Même lecteur déterministe sur le résultat brut et sur la page récupérée.
+        let conclude = |text: &str| {
+            let evidence = text
+                .lines()
+                .find_map(|line| line.strip_prefix("preuve MCP #"))?;
+            let (source, fact) = evidence.split_once(" : ")?;
+            let n = fact
+                .strip_suffix(" contrôles réussis")?
+                .parse::<u64>()
+                .ok()?;
+            Some((source.to_owned(), n))
+        };
+        let expected = conclude(&raw);
+        assert_eq!(expected, Some(("72".into(), 17)));
+        assert_eq!(conclude(&excerpt), None);
+        let offset = raw.find(marker).unwrap() as u64;
+        let mut evidence = String::new();
+        let mut times = Vec::new();
+        for _ in 0..6 {
+            let t = std::time::Instant::now();
+            let (page, _, _) = h
+                .read_version(&a.id, offset, 128, Some(("s1", &a.sha256)))
+                .await
+                .unwrap()
+                .unwrap();
+            times.push(t.elapsed().as_micros());
+            assert_eq!(page.lines().next(), raw.lines().nth(1));
+            evidence = page.lines().next().unwrap().to_string();
+        }
+        let replay = format!("{excerpt}\n{evidence}");
+        assert_eq!(conclude(&replay), expected);
+        let recovered = eval(&replay);
+        assert!(recovered.total() < before.total());
+        let cold = times.remove(0);
+        times.sort_unstable();
+        println!(
+            "BENCH k={k} raw={} reduced={} recovered={} page_bytes=128 reduce_us={reduce_us} first_us={cold} warm_p50_us={} warm_max_us={} prefix=stable source=72 kv=unknown",
+            before.total(),
+            after.total(),
+            recovered.total(),
+            times[2],
+            times[4]
+        );
+        for scope in [("s2", a.sha256.as_str()), ("s1", "révision différente")] {
+            assert!(
+                h.read_version(&a.id, 0, 128, Some(scope))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        h.store
+            .write(move |tx| {
+                penelope_store::kv_set(tx, "session.project.s1", &format!("projet-{k}"))
+            })
+            .await
+            .unwrap();
+        assert!(
+            h.read_version(&a.id, 0, 128, Some(("s1", &a.sha256)))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let id = a.id.clone();
+        h.store
+            .write(move |tx| {
+                tx.execute("DELETE FROM artifacts WHERE id=?1", [id])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(
+            h.read_version(&a.id, 0, 128, Some(("s1", &a.sha256)))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn revoked_policy_invalidates_observation() {
+    let h = hs().await;
+    h.store.write(|tx| {
+        tx.execute("INSERT INTO policies(id,scope,tool,decision,created_at) VALUES('grant','tool','mcp_test','auto','2026-01-01')",[])?;
+        Ok(())
+    }).await.unwrap();
+    let a = h
+        .put_artifact(Some("s1"), None, "text", None, "preuve")
+        .await
+        .unwrap();
+    let read = || h.read_version(&a.id, 0, 128, Some(("s1", &a.sha256)));
+    assert!(read().await.unwrap().is_some());
+    h.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE policies SET revoked_at='2026-01-02' WHERE id='grant'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(read().await.unwrap().is_none());
+}

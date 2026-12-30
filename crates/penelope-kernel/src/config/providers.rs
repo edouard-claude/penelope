@@ -415,10 +415,9 @@ impl Default for Models {
 #[serde(default)]
 pub struct Routing {
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif.
+    /// MLX seul (`local_only`), export ponctuel (`balanced`) ou Mac isolé (`offline`).
     pub hybrid: Option<HybridRouting>,
-    /// Classer la complexité d'un message pour choisir l'étage du profil actif ; sans
-    /// étage autre que le principal, aucun appel au classifieur.
+    /// Ancienne clé de profil, ignorée pour le choix du fournisseur en V2.
     pub classifier: bool,
     /// Alias d'un message simple (clé d'avant les profils, lue pour `defaut`).
     pub low: String,
@@ -426,7 +425,7 @@ pub struct Routing {
     pub medium: String,
     /// Alias d'un message complexe (clé d'avant les profils, lue pour `defaut`).
     pub high: String,
-    /// Garder l'alias choisi pour la session (sauf l'étage `low`).
+    /// Ancienne clé de profil, aucun épinglage automatique en V2.
     pub sticky: bool,
     /// Alias de repli, dans l'ordre, quand un modèle ne répond pas (clé d'avant les
     /// profils, lue pour `defaut`).
@@ -457,6 +456,7 @@ impl Default for Routing {
 pub enum HybridMode {
     LocalOnly,
     Balanced,
+    Offline,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -466,19 +466,45 @@ pub struct HybridRouting {
     pub local: String,
     #[serde(default)]
     pub cloud: String,
-    #[serde(default = "local_chars")]
-    pub local_chars: usize,
-    #[serde(default = "local_ms")]
-    pub local_ms: u64,
     #[serde(default)]
     pub max_usd_per_million: f64,
+    #[serde(default)]
+    pub resources: Resources,
+    /// Liste positive des espaces de travail autorisés. « personal » pour un fil sans dossier.
+    #[serde(default)]
+    pub export_projects: Vec<String>,
+    #[serde(default)]
+    pub prefer_cloud: bool,
 }
 
-fn local_chars() -> usize {
-    1500
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Resources {
+    /// Concurrence demandée et plafond explicitement confirmé du serveur MLX.
+    pub slots: usize,
+    pub backend_slots: usize,
+    pub max_load: Option<f64>,
+    pub audio_bytes: u64,
+    pub resident_bytes: u64,
+    pub kv_bytes_per_token: u64,
+    pub heavy_tokens: Option<u64>,
+    pub output_tokens: u32,
+    pub margin_tokens: u64,
 }
-fn local_ms() -> u64 {
-    1200
+impl Default for Resources {
+    fn default() -> Self {
+        Self {
+            slots: 1,
+            backend_slots: 1,
+            max_load: None,
+            audio_bytes: 0,
+            resident_bytes: 0,
+            kv_bytes_per_token: 0,
+            heavy_tokens: None,
+            output_tokens: 2048,
+            margin_tokens: 256,
+        }
+    }
 }
 
 impl Config {
@@ -502,12 +528,19 @@ impl Config {
             .ok_or_else(|| format!("aucun modèle pour {label}, rôle {role}"))
     }
 
+    pub fn offline(&self) -> bool {
+        self.models
+            .routing
+            .hybrid
+            .as_ref()
+            .is_some_and(|h| h.mode == HybridMode::Offline)
+    }
     pub fn local_only(&self) -> bool {
         self.models
             .routing
             .hybrid
             .as_ref()
-            .is_some_and(|h| h.mode == HybridMode::LocalOnly)
+            .is_some_and(|h| h.mode != HybridMode::Balanced)
     }
     pub fn loopback_model(&self, id: &str) -> bool {
         let Some(("local" | "openai_compat", model)) = id.split_once(':') else {
@@ -543,8 +576,9 @@ fn memory_stays_local_even_with_an_override() {
             mode,
             local: "local:assistant".into(),
             cloud: "openrouter:vendor/think".into(),
-            local_chars: 30,
-            local_ms: 1000,
+            resources: Default::default(),
+            export_projects: vec![],
+            prefer_cloud: false,
             max_usd_per_million: 3.0,
         });
         cfg.providers.local.base_url = "http://127.0.0.1:8080/v1".into();

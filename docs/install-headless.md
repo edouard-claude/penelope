@@ -422,12 +422,12 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `models.roles.memory_review` | `"fast"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.stt` | `"stt"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.tts` | `"tts"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
-| `models.routing.hybrid` | – | Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif. |
-| `models.routing.classifier` | `true` | Classer la complexité d'un message pour choisir l'étage du profil actif ; sans étage autre que le principal, aucun appel au classifieur. |
+| `models.routing.hybrid` | – | MLX seul (`local_only`), export ponctuel (`balanced`) ou Mac isolé (`offline`). |
+| `models.routing.classifier` | `true` | Ancienne clé de profil, ignorée pour le choix du fournisseur en V2. |
 | `models.routing.low` | `"fast"` | Alias d'un message simple (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.medium` | `"main"` | Alias d'un message moyen (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.high` | `"reasoning"` | Alias d'un message complexe (clé d'avant les profils, lue pour `defaut`). |
-| `models.routing.sticky` | `true` | Garder l'alias choisi pour la session (sauf l'étage `low`). |
+| `models.routing.sticky` | `true` | Ancienne clé de profil, aucun épinglage automatique en V2. |
 | `models.routing.fallback.main` | `["fast"]` | Alias de repli, dans l'ordre, quand un modèle ne répond pas (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.fallback.reasoning` | `["main"]` | Alias de repli, dans l'ordre, quand un modèle ne répond pas (clé d'avant les profils, lue pour `defaut`). |
 | `models.locate_frame` | `"auto"` | Repère des coordonnées que rend le modèle du rôle `image_locate` : `auto` (déduit de la famille du modèle et des valeurs rendues), `pixels` (pixels de l'image) ou `per_mille` (0 à 1000 sur chaque axe, comme UI-TARS et Qwen3-VL). `image_inspect` ramène toujours les points en pixels de l'image, et refuse ceux qui ne tiennent pas dans le repère. |
@@ -551,7 +551,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 
 | Clé | Défaut | Rôle |
 |---|---|---|
-| `runners.count` | `4` | Tours traités en parallèle. |
+| `runners.count` | `4` | Tours traités en parallèle, avec un minimum de quatre fils indépendants. |
 | `runners.lease_ttl` | `"60s"` | Durée du bail d'un tour réclamé ; au-delà, un autre runner le reprend. |
 | `runners.heartbeat` | `"15s"` | Période de renouvellement du bail : au plus la moitié de `lease_ttl`, sinon un tour en cours perd son bail. |
 | `runners.sub_agents_in_child` | `false` | Un sous-agent tourne dans un process enfant (`penelope run --stdio`, #395) : sa panne, sa mémoire ou son blocage ne touchent pas le daemon, qui garde le host MCP et l'arrête sur `/stop`. Faux : dans le daemon, comme avant. |
@@ -820,269 +820,74 @@ par `penelope local install … --no-think` (voir [Inférence locale sur
 Mac](#inférence-locale-sur-mac)). Il n'a pas d'entrée par défaut dans `models.roles` : sans
 `models.roles.trace`, l'alias `local`, puis le premier alias `local:` de texte, est pris ;
 sans alias local, la trace reste en `resume` et `penelope doctor` (`telegram.trace`) le dit.
-Un alias distant y est possible, à ses frais, et facturé comme tout appel du rôle. Voir
-[telegram.md](telegram.md#signes-de-vie).
-
-Changer de modèle, c'est donc changer **une** ligne : l'alias. Les skills et
-les rôles n'ont pas à bouger. Le format est `provider:identifiant`, l'identifiant étant
-celui affiché sur openrouter.ai :
-
-```bash
-penelope model set main openrouter:anthropic/claude-sonnet-4.5
-```
-
-La modification est écrite dans `config.toml` puis publiée à chaud ; `penelope config
-status` montre que chaque sous-système a pris la nouvelle génération. Un `config.toml`
-édité à la main se relit par `penelope config reload`, qui reconstruit aussi les
-fournisseurs : `[providers.*]`, dont `[providers.codex]`, vaut dès le tour suivant (#313).
-
-En fichier, les trois tables correspondantes :
-
-```toml
-[models.aliases]
-main = "openrouter:anthropic/claude-sonnet-4.5"
-fast = "openrouter:deepseek/deepseek-v4-flash"
-reasoning = "openrouter:z-ai/glm-5.2"
-
-[models.roles]
-chat_default = "main"
-code = "reasoning"
-
-[models.routing]
-classifier = true      # un petit modèle estime la complexité de chaque demande
-low = "fast"           # demande simple
-medium = "main"        # demande ordinaire
-high = "reasoning"     # demande difficile
-sticky = true          # une session garde son modèle jusqu'à la prochaine compaction
-fallback = { main = ["fast"], reasoning = ["main"] }
-```
+La trace reste locale.
 
 ### Qui répond à un message
 
-```
-classifier = true (défaut)
-  « ok », « merci », « salut » ────────────────────► main (aucun appel)
-  message ─► classifieur (alias fast) ─┬─ simple    ─► low    (fast)
-                                       ├─ ordinaire ─► medium (main)
-                                       └─ difficile ─► high   (reasoning)
-classifier = false
-  message ─────────────────────────────────────────► main
-panne avant le premier jeton
-  main ─► fast ; reasoning ─► main       (fallback : par OpenRouter entre ses modèles,
-                                          par Pénélope vers un autre fournisseur, 1.0.22)
-flux coupé avant tout texte (429, surcharge)
-  même modèle après 2 s ─► modèle de repli
-flux coupé après du texte
-  échec affiché, bouton « Réessayer »
-```
-
-Un message manifestement trivial (salutation, accusé de réception, moins de sept mots sans
-question, sans chemin ni URL) ne passe pas par le classifieur : il répond tout de suite avec
-le modèle par défaut. Une demande **explicite** d'image (« génère une image de… », « fais-moi
-un dessin de… », « generate an image of… ») part directement sur le modèle d'image ; « génère
-un script », « régénère les tests » ou « dessine l'architecture en ASCII » passent, elles,
-par le classifieur, et toute autre demande d'image par l'outil `image_generate` du modèle
-de conversation. Pour les autres, la classification et le calcul du vecteur de rappel
-mémoire partent **en parallèle** : une seule attente avant le premier jeton, pas deux.
-
-Une erreur qui arrive **pendant** le flux, après la réponse HTTP, est traitée comme une
-panne d'avant flux tant que rien n'a été montré (ni texte, ni appel d'outil) : un nouvel
-essai du même modèle (après le `Retry-After` s'il est court), puis le modèle de repli, y
-compris avec OpenRouter dont le repli ne joue qu'avant le flux. Si du texte est déjà
-parti, rien n'est relancé en silence : le message d'échec dit que la réponse a été coupée
-et le bouton « 🔁 Réessayer » relance la réponse sur la même conversation.
-
-Conséquence directe : `penelope model set main …` ne suffit pas à tout faire passer par
-ce modèle tant que le classifieur est actif, puisque `fast` et `reasoning` gardent leurs
-valeurs. Deux façons de décider soi-même :
-
-```bash
-penelope config set models.routing.classifier false
-```
-
-(tout passe par `main` ; sur Telegram : `/model auto off`), ou garder l'adaptatif en
-réglant chaque étage :
-
-```bash
-penelope model set reasoning openrouter:z-ai/glm-5.3
-```
-
-`penelope model list` (ou `/models` sur Telegram) affiche le routage en vigueur, alias et
-modèles réels compris.
+Le daemon accepte les serveurs locaux sur boucle numérique. Les alias distants historiques ne déclenchent plus de trafic. Configurer le profil MLX ci-dessous. Le choix reste indépendant de la longueur du texte, de la latence et des frontières de compaction.
 
 ### Choisir le modèle d'une session
 
-Sur Telegram, `/model session` (ou « 📌 Cette session » sous `/model`) répond par l'état
-de la session (épinglée, ou automatique avec le modèle du dernier message) et un bouton
-par modèle de conversation, plus « Automatique ».
-Un clic épingle l'alias sur la session : tous ses messages l'utilisent, sans classifieur,
-jusqu'au retour à « Automatique ». Les autres sessions ne sont pas touchées. En texte,
-`/model reasoning` épingle et `/model auto` rend la main au routeur ; `/model main
-openrouter:<id>` change, lui, ce que vise l'alias partout. En ligne de commande :
-
 ```bash
-penelope session model reasoning
+penelope session model status
+penelope session model mlx
+penelope session model openrouter
+penelope session model once
+penelope session model refresh
 ```
 
-(`penelope session model` seul affiche l'état, `auto` revient à l'automatique, `--session`
-vise une autre session que la courante). Une photo ou une demande d'image passe toujours
-par `vision` ou `image`, même sur une session épinglée.
-
-`sticky` compte plus qu'il n'y paraît : changer de modèle en pleine session casserait le
-cache du provider et ferait payer tout le contexte une seconde fois. Seul le petit modèle
-(`low`) ne colle jamais : un « bonjour » n'enferme pas la session sur `fast`, le message
-suivant est reclassé. Le collant tombe aussi là où le cache est froid de toute façon : après
-une pause plus longue que la durée du cache (5 min), une compaction du contexte ou un
-changement d'épisode, le message repasse par le classifieur. Une session montée sur
-`reasoning` pour une question difficile redescend donc au message suivant qui ne l'est pas,
-et une session restée sur `main` monte quand la difficulté arrive ; `/model` dit quand le
-dernier message a été reclassé ainsi. Un repli fait par OpenRouter est journalisé
-(`llm.fallback_used`) et le modèle qui a réellement répondu est celui enregistré.
+Ajouter `--session ID` pour cibler un autre fil. Les mêmes actions sont disponibles dans le sélecteur connecté au Mac. Dans un message direct, écrire « Passe sur OpenRouter. », « Repasse sur MLX. », « Reste en local. », « Utilise OpenRouter pour cette demande. », « Quel modèle utilises-tu ? » ou « Pourquoi es-tu en attente ? ». Le choix ponctuel concerne le prochain texte direct. Les choix en mémoire sont effacés au redémarrage. Seul `prefer_cloud` modifie la préférence initiale des conversations sans choix explicite.
 
 ### OpenRouter
 
-Chaque appel porte l'identifiant de session (`session_id`) : OpenRouter garde la session
-sur le même provider amont, ce qui garde le cache de préfixe chaud, et regroupe les appels
-dans ses journaux (onglet Sessions). Préférences de provider, envoyées seulement si elles
-diffèrent du défaut :
+Le Mac garde un instantané public daté. « Actualiser les modèles OpenRouter » demande un seul GET, sans clé ni conversation. Une erreur conserve la liste. Une heure après la lecture, les prix ne permettent plus de départ payant. Rien ne se rafraîchit tout seul.
 
-```toml
-[providers.openrouter.routing]
-data_collection = "deny"   # uniquement des providers qui ne conservent pas les données
-zdr = false                # true : uniquement des endpoints à rétention nulle
-sort = ""                  # "price", "throughput" ou "latency"
-ignore = []                # providers à éviter, par exemple ["deepinfra"]
-quantizations = []         # par exemple ["fp8", "bf16"]
-order = []                 # à éviter : un ordre imposé désactive le routage collant
-```
+En mode `balanced`, activer le fournisseur et renseigner sa clé par référence au magasin de secrets. Choisir le nom exact du modèle, un plafond par million et les projets exportables. Examiner le corps JSON, la destination et le plafond calculé sur la fenêtre entière et la sortie maximale. Répondre `Autoriser ID` ou `Refuser ID` dans le même fil dans les 120 secondes. La demande porte uniquement sur le texte saisi. Aucun historique, fichier, son, outil ou souvenir ne part avec elle. Le détecteur de secrets ne garantit pas la détection de données personnelles. Relire le contenu avant validation.
+
+En cas d’interruption, consulter l’identifiant du dernier départ. Un résultat inconnu peut avoir été facturé. Vérifier la consommation avant une nouvelle demande. La reprise ne rejoue pas le POST.
 
 ### Codex : les modèles d'un abonnement ChatGPT
 
-Un abonnement ChatGPT (Plus, Pro, Business) ne donne ni clé d'API ni crédits Platform,
-mais il ouvre le backend Codex : les modèles du plan (`gpt-6-astra`, `gpt-5.6-*`), 272 k
-de contexte, outils et images, sans facturation à l'appel. Pénélope sait s'y connecter, à
-côté d'OpenRouter.
-
-**Ce que c'est, juridiquement.** Cet usage est **toléré** par OpenAI (page « Codex for
-Open Source », déclarations publiques sur les clients tiers), **jamais garanti par
-contrat**, et révocable du jour au lendemain. Pénélope emprunte l'identité du client Codex
-CLI (`originator`, `User-Agent`, identifiant d'installation), parce que le backend filtre
-cet en-tête et sert un catalogue qui en dépend ; c'est une usurpation assumée, la même sur
-toutes les requêtes — une identité incohérente vaut des heures de « servers overloaded ».
-Le repli, si la porte se ferme : une clé d'API sur `openai_compat` vers `api.openai.com`.
-
-**Se connecter** (la machine n'a pas besoin de navigateur) :
-
-```bash
-penelope model auth codex          # affiche une adresse et un code à six caractères
-penelope model auth codex --status # plan, compte, état du jeton
-penelope model auth codex --logout # révoque le jeton et l'oublie
-```
-
-Sur Telegram : `/model auth codex`, `/model auth codex status`, `/model auth codex
-logout`. Le code vaut quinze minutes ; Pénélope confirme dès qu'il est saisi, puis active
-`providers.codex.enabled`. Les jetons vivent dans le magasin de secrets sous `codex.oauth`
-— jamais dans `~/.codex/auth.json`, qui appartient à Codex CLI — et sont rafraîchis en
-fond, hors tour. Le jeton de rafraîchissement est **à usage unique** : Pénélope sérialise
-ses rotations, et un jeton rejoué déconnecte le compte pour de bon (il faut alors
-reconnecter).
-
-**Donner un alias**, comme pour tout autre fournisseur :
-
-```bash
-penelope model set code codex:gpt-6-astra
-```
-
-**Pour quels tours : la garde Codex** (#333). C'est un réglage du profil,
-`codex_background`. Avec `deny` (la valeur de toute configuration migrée), l'abonnement ne
-sert que ce que le propriétaire ouvre lui-même : un message Telegram ou CLI, les
-sous-agents de ce tour.
-Tout ce qui tourne sans lui (planification à cible `prompt`,
-rêve nocturne, veille, résumeur de compaction, relecture d'épisode, consolidation,
-classifieur, embeddings, transcription, synthèse vocale, titre automatique, juge) passe par
-le repli du profil, **en le disant** une fois dans la conversation, et laisse l'événement
-`llm.codex_scope_fallback`. Avec `allow`, tout passe par l'abonnement.
-
-Le risque, dit une fois : OpenAI tolère l'usage interactif d'un abonnement ChatGPT ; un
-usage automatisé (rêve, veilles, tâches planifiées) expose le compte à une suspension.
-Le choix est donc explicite à la création d'un profil Codex (`--codex-background`).
-
-Conséquence pratique : sous la garde, `penelope model set <cible> codex:<modèle>`
-**refuse** les cibles qui servent un rôle de fond, en disant pourquoi ; la voix ne passe
-jamais par l'abonnement ; `penelope doctor` signale une configuration déjà en place qui
-l'aurait contournée, et rappelle le risque quand la garde est levée. Un seul compte à la fois : se connecter à un autre demande d'abord
-`penelope model auth codex --logout`.
-
-**Ce que ça coûte.** Rien à l'appel : les lignes d'usage portent `provider = codex`,
-`cost_usd = 0` et `estimated = false` — le coût est connu, il vaut zéro. Les plafonds en
-dollars (`budget.daily_usd`, `budget.session_usd`, `budget.run_usd`) ne comptent donc rien
-pour ce fournisseur et ne le freinent pas.
-
-La vraie limite est le quota du plan, que le backend annonce à chaque réponse (une fenêtre
-de 5 h, une fenêtre hebdomadaire). Pénélope le lit, le range, et l'affiche dans `/budget`,
-`penelope model list` et `self_status` (`primary 42 % · retour 18:05`). À
-`providers.codex.quota_alert_ratio` (0,8 par défaut) : une alerte, une seule par fenêtre. À
-`quota_stop_ratio` (0,95) : Pénélope se met en retrait **avant** l'appel et laisse le repli
-OpenRouter jouer, plutôt que d'aller chercher un refus. Un quota atteint n'est pas une
-panne : le message dit l'heure de retour.
-
-Sans repli (le choix de rester sur Codex), un quota épuisé n'est jamais relancé en boucle
-(1.0.48, #339) : un tour de conversation s'arrête sur « ⏸ Je me suis arrêtée là, crédits
-Codex épuisés … Retour prévu à 17 h 40 » avec ▶️ Reprendre. Une fenêtre dont la remise à zéro est passée ne retient plus les appels.
+L’adaptateur reste disponible pour les essais dédiés. Le daemon V2 ne l’utilise plus pour l’inférence.
 
 ### Routage hybride du chat (1.0.128)
 
-Sans la section `[models.routing.hybrid]`, les profils existants restent en vigueur.
-Pour essayer sur le Mac, démarrer un serveur OpenAI-compatible et adapter le nom exact
-du modèle. Modifier les tables existantes si elles sont déjà présentes, puis redémarrer
-le daemon une fois les tours en cours terminés.
+Dans le fichier du profil V2, adapter ces tables au serveur MLX déjà disponible. Vérifier le port, le nom exact et la fenêtre avant le premier essai.
 
 ```toml
+# À intégrer aux tables du profil V2, en remplaçant les identifiants.
 [providers.local]
 enabled = true
 base_url = "http://127.0.0.1:8080/v1"
+context_window = 32768 # fenêtre vérifiée sur le serveur choisi
 
 [models.routing.hybrid]
 mode = "local_only"
-local = "local:mlx-community/Qwen3-8B-4bit"
-```
-
-Le mode `local_only` impose le modèle indiqué au chat, y compris si un ancien choix
-de session est épinglé. Les demandes de fournisseurs distants du daemon sont refusées,
-y compris celles des rôles secondaires. Configurer leurs équivalents locaux si nécessaire.
-Les redirections et le proxy système sont désactivés pour les adresses de boucle locale
-numériques avec port explicite. Le serveur local doit lui-même exécuter le modèle sur
-la machine. Ce réglage ne coupe ni Telegram, ni les outils, ni le réseau du système.
-
-Pour autoriser le cloud, remplacer uniquement la table du routeur par celle-ci et
-configurer le fournisseur OpenRouter. Les seuils de cet exemple sont à mesurer sur le Mac.
-
-```toml
-[models.routing.hybrid]
-mode = "balanced"
-local = "local:mlx-community/Qwen3-8B-4bit"
-cloud = "openrouter:deepseek/deepseek-v4-pro"
-local_chars = 1500
-local_ms = 1200
+local = "local:nom-du-modele-mlx"
+cloud = "openrouter:editeur/modele"
+prefer_cloud = false
 max_usd_per_million = 5.0
+export_projects = [] # liste positive, par exemple ["personal"] pour un fil sans projet
+
+[models.routing.hybrid.resources]
+slots = 1
+backend_slots = 1 # ne relever qu’après vérification du serveur
+# max_load = 6.0 # exemple de charge moyenne à calibrer
+output_tokens = 2048
+margin_tokens = 256
+audio_bytes = 0
+resident_bytes = 0
+kv_bytes_per_token = 0
+# heavy_tokens = 16384 # exemple à calibrer avec le KV du modèle
 ```
 
-Le choix automatique du chat ne sollicite pas le classifieur. Un message courant,
-une salutation ou un tour planifié reste local. Un message non trivial de plus de
-`local_chars` caractères ou un délai local supérieur à `local_ms` rend le cloud
-éligible. Le délai mesure la réception des en-têtes HTTP du dernier appel local
-réussi pour ce modèle pendant les 60 dernières secondes. Il ne mesure pas le premier
-jeton ni le temps de parole. Un choix manuel épinglé en mode équilibré prévaut.
+`local_only` interdit tout fournisseur d’inférence distant et le catalogue. Telegram et les connecteurs autorisés restent utilisables. `offline` impose en plus un redémarrage du daemon sur macOS avec filtrage réseau hérité par ses enfants. Arrêter séparément les transports autonomes. `balanced` permet les accords ponctuels. Le serveur choisi doit lui-même exécuter le modèle localement.
 
-Les deux tarifs du catalogue, entrée et sortie, doivent être connus, strictement
-positifs et inférieurs ou égaux à `max_usd_per_million` dollars par million de jetons.
-Ce seuil ne limite pas la facture totale. Le cloud peut se replier sur le Mac.
-Un échec local ne provoque aucune escalade automatique. Dans Telegram, `/model`
-affiche le dernier choix du routeur et sa raison.
+Le daemon traite au minimum quatre fils indépendants. Chaque fil conserve son ordre. Les missions qui attendent une autorisation ne réservent aucun créneau MLX. Pour travailler en parallèle sur un même serveur, renseigner sa capacité vérifiée dans `backend_slots`, choisir `slots` et calibrer `kv_bytes_per_token`. La limite effective dépend du minimum des deux plafonds et de la capacité disponible. Sans mesure fraîche ou sous avertissement mémoire, une seule génération est admise. La pression critique suspend les admissions. Aucun poids de modèle n’est chargé par le routeur.
 
-Le mode équilibré autorise le partage du contexte de conversation avec le cloud.
-Il ne détecte pas les secrets. Les rôles auxiliaires et les outils gardent leurs propres fournisseurs. Retirer
-la section hybride rétablit le routage précédent.
+La file donne la priorité aux demandes interactives. Après 30 secondes un travail de fond reprend son rang chronologique. Les mesures de pression et de capacité sont datées. Un travail déclaré lourd sans estimation KV reste en attente. Renseigner les octets par token et la réserve audio après mesure. Une saturation persistante libère la demande après 60 secondes et signale le motif. Utiliser l’arrêt du tour pour annuler.
+
+Le budget final compte les octets UTF-8 du JSON comme estimation prudente, puis la marge et la sortie. Les résultats volumineux ont une référence de lecture paginée. Une empreinte identique du préfixe ne prouve aucun gain KV. Sans compteur fiable, le gain reste inconnu.
 
 ### Parler à Pénélope sur le Mac
 

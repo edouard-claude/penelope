@@ -24,17 +24,23 @@ async fn config_reload_rebuilds_the_providers() {
         .secrets
         .set("openrouter_api_key", "sk-or-test-0123456789")
         .unwrap();
-    assert!(core.provider_for("openrouter:a/b").await.is_ok());
-
+    s.publish_config("test", |cfg| {
+        cfg.providers.local.enabled = true;
+        cfg.providers.local.base_url = "http://127.0.0.1:8080/v1".into();
+        Ok(vec!["providers.local.enabled".into()])
+    })
+    .unwrap();
+    assert!(core.provider_for("openrouter:a/b").await.is_err());
+    assert!(core.provider_for("local:assistant").await.is_ok());
     let mut edited = (*s.config.config()).clone();
-    edited.providers.openrouter.enabled = false;
+    edited.providers.local.enabled = false;
     std::fs::write(s.config.path(), edited.to_toml().unwrap()).unwrap();
-    // Tant que rien ne relit le fichier, les fournisseurs construits restent.
-    assert!(core.provider_for("openrouter:a/b").await.is_ok());
+    assert!(core.provider_for("local:assistant").await.is_ok());
 
     let reloaded = rpc
         .handle(RpcRequest::new(1, method::CONFIG_RELOAD, json!({})))
         .await;
     assert!(reloaded.error.is_none(), "{:?}", reloaded.error);
     assert!(core.provider_for("openrouter:a/b").await.is_err());
+    assert!(core.provider_for("local:assistant").await.is_err());
 }

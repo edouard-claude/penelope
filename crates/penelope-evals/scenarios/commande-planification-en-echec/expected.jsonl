@@ -6,10 +6,10 @@
 {"type":"outcome","step":6,"input":"rpc : schedule.run_now","result":{"fired":["{{sch:1}}"],"errors":[],"intents_expired":0},"drained":[{"outcome":"answered","text":"Veille faite : deux nouveautés.","iterations":1}]}
 {"type":"outcome","step":7,"input":"telegram : /schedules","screens":[{"method":"sendMessage","text":"<b>Déclencheurs</b>\n\n🟢 <code>{{sch:1}}</code> · cron <code>0 8 * * *</code> · fais la veille du matin\n↳ vers : conversation privée (par défaut)\n↳ prochain : {{ts+14400s}}\n\n<code>/schedules pause|resume|rm|run &lt;id&gt;</code> ; <code>/schedules ici &lt;id&gt;</code> la fait livrer ici\n⚡ déclenche maintenant, ⏸/▶️ suspend ou reprend, 📍 livre ici, 🗑 supprime.","buttons":[["{{masked}}","⏸","📍","🗑"]]}]}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
-{"type":"session","id":"{{session:2}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":"main","episode":0}
-{"type":"session","id":"{{session:3}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":"main","episode":0}
-{"type":"session","id":"{{session:4}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":"main","episode":0}
-{"type":"session","id":"{{session:5}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":"main","episode":0}
+{"type":"session","id":"{{session:2}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"session","id":"{{session:3}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"session","id":"{{session:4}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"session","id":"{{session:5}}","kind":"scheduled","title":"Veille du matin · 01/01","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"message","session":"{{session:2}}","seq":1,"role":"user","text":"[déclencheur planifié] fais la veille du matin"}
 {"type":"message","session":"{{session:3}}","seq":1,"role":"user","text":"[déclencheur planifié] fais la veille du matin"}
 {"type":"message","session":"{{session:4}}","seq":1,"role":"user","text":"[déclencheur planifié] fais la veille du matin"}

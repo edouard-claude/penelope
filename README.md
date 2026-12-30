@@ -65,10 +65,8 @@ fichiers Markdown. Tu choisis séparément où s’exécutent les modèles.
 
 - **Local** — Avec [MLX](docs/install-headless.md#inférence-locale-sur-mac) et `local_only`,
   le service refuse les fournisseurs d’inférence distants. Telegram et les outils connectés utilisent toujours le réseau.
-- **Hybride** — En mode [`balanced`](docs/install-headless.md#routage-hybride-du-chat-10128),
-  le chat choisit entre le Mac et OpenRouter. La commande Telegram `/model` explique le dernier choix.
-  La consolidation de la mémoire reste locale. Un tour envoyé au cloud peut inclure des souvenirs rappelés.
-- **Profils** — Tu peux aussi choisir un modèle par session et utiliser [Codex](docs/install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) selon les règles de ton profil.
+- **Hybride** · En mode [balanced](docs/install-headless.md#routage-hybride-du-chat-10128), MLX reste la cible initiale. Un export requiert un projet autorisé, un tarif vérifié et un accord ponctuel. Seul le texte présenté dans l’aperçu est envoyé.
+- **État** · `penelope session model status` affiche le choix du fil et la file locale. `penelope session model mlx` annule les propositions cloud en attente.
 - **Voix** — [`penelope voice`](docs/install-headless.md#parler-à-pénélope-sur-le-mac) écoute le micro
   et coupe la lecture si tu reprends la parole. La transcription et la synthèse utilisent des services
   locaux. Le texte suit le routage du chat. La synthèse attend la réponse complète. Prévois un casque,

@@ -61,12 +61,9 @@ impl Engine {
                             penelope_kernel::config::loopback_url(&url),
                             "doublure locale uniquement"
                         );
-                        (url, "test".into())
+                        (url, "test".to_string())
                     }
-                    Err(_) => (
-                        "https://openrouter.ai/api/v1".to_owned(),
-                        required("OPENROUTER_API_KEY")?,
-                    ),
+                    Err(_) => anyhow::bail!("secours VPS automatique désactivé en V2"),
                 };
                 Box::new(OpenRouterProvider::new(url, key, catalog.clone())?)
             }
@@ -136,21 +133,15 @@ impl Engine {
 }
 
 async fn run_claim(
-    j: &mut Journal,
-    engine: &Engine,
-    id: String,
+    event: Event,
+    engine: std::sync::Arc<Engine>,
     fence: u64,
     messages: Vec<ChatMessage>,
-    pulse: &super::presence::Pulse,
-) -> Result<()> {
-    let event = j
-        .state
-        .requests
-        .get(&id)
-        .context("requête absente")?
-        .clone();
+    catalog: String,
+    pulse: super::presence::Pulse,
+) -> (u64, Event, bool) {
+    let id = event.id().to_owned();
     let design = super::widgets::is_design(&event);
-    let catalog = j.state.widgets.guide();
     let start = tokio::time::Instant::now();
     let streaming = !design
         && engine.local.is_some()
@@ -183,51 +174,38 @@ async fn run_claim(
         };
         engine.answer(messages, selected, design).await
     });
-    tokio::pin!(call);
-    let mut tick = tokio::time::interval(RENEW);
-    tick.tick().await;
     let mut timeout = None;
-    let answer = loop {
-        tokio::select! {
-            result=&mut call=>break match result{
-                Ok(Ok(text))=>Some(text),
-                Err(_)=>{
-                    if streaming {
-                        timeout = Some(ChatTimeout::Limit);
-                    }
-                    eprintln!("Sync : plafond de {} s atteint au tour {fence}", limit.as_secs());
-                    None
-                },
-                Ok(Err(e))=>if let Some((reason, line)) = stopped(fence, &e) {
-                    timeout = Some(reason);
-                    eprintln!("{line}");
-                    None
-                } else {let category=if e.downcast_ref::<std::io::Error>().is_some(){"E/S"}else if engine.local.is_some()&&!design{"RPC Mac"}else{"modèle"}; eprintln!("Sync : échec {category} au tour {fence}"); None}
-            },
-            _=tick.tick()=>{
-                // Une perte du lien n'autorise pas de seconde inférence. La
-                // réponse est conservée localement tant que la prise reste valide.
-                if j.refresh().await.is_ok() {
-                    pulse.mark(j);
-                    if !j.state.owns(&id,fence){return Ok(())}
-                    if matches!(j.append(&Event::Renew{id:id.clone(),fence}).await,Ok(true)) && j.refresh().await.is_ok(){
-                        pulse.mark(j);
-                    }
-                }
+    let answer = match call.await {
+        Ok(Ok(text)) => Some(text),
+        Err(_) => {
+            if streaming {
+                timeout = Some(ChatTimeout::Limit);
+            }
+            eprintln!(
+                "Sync : plafond de {} s atteint au tour {fence}",
+                limit.as_secs()
+            );
+            None
+        }
+        Ok(Err(e)) => {
+            if let Some((reason, line)) = stopped(fence, &e) {
+                timeout = Some(reason);
+                eprintln!("{line}");
+                None
+            } else {
+                let category = if e.downcast_ref::<std::io::Error>().is_some() {
+                    "E/S"
+                } else if engine.local.is_some() && !design {
+                    "RPC Mac"
+                } else {
+                    "modèle"
+                };
+                eprintln!("Sync : échec {category} au tour {fence}");
+                None
             }
         }
     };
-    let answer = answer.map(|(text, m)| {
-        let output =
-            if !design && matches!(&event,Event::Ask{session,..} if session.starts_with("ui-")) {
-                j.state.widgets.materialize(&text).unwrap_or(text)
-            } else {
-                text
-            };
-        (output, m)
-    });
-    j.save(fence, &closing(id, fence, answer, timeout))?;
-    Ok(())
+    (fence, closing(id, fence, answer, timeout), streaming)
 }
 
 /// Motif d'un flux coupé et ligne du journal local : motif, durée, dernière phase et
@@ -266,7 +244,22 @@ async fn shutdown() -> std::io::Result<()> {
 }
 
 pub async fn serve(host: Host) -> Result<()> {
-    let engine = Engine::new(host)?;
+    let engine = std::sync::Arc::new(Engine::new(host)?);
+    if let Some(dir) = super::desktop::root() {
+        let home = dir.join("../Penelope");
+        let (cfg, _) = penelope_kernel::config::Config::read(&std::fs::read_to_string(
+            home.join("config/config.toml"),
+        )?)?;
+        ensure!(!cfg.offline(), "synchronisation interdite hors ligne");
+        engine.catalog.admission.configure(
+            cfg.models
+                .routing
+                .hybrid
+                .map(|h| h.resources)
+                .unwrap_or_default(),
+            Some(home.join("data")),
+        );
+    }
     let mut j = Journal::open(false).await?;
     // À la demande d’arrêt, finir la prise et publier son résultat avant de quitter.
     ensure!(
@@ -275,6 +268,8 @@ pub async fn serve(host: Host) -> Result<()> {
     );
     let shutdown = tokio::spawn(shutdown());
     let pulse = super::presence::Pulse::start(&j, host, engine.probe.clone()).await?;
+    let mut jobs = tokio::task::JoinSet::<(u64, Event, bool)>::new();
+    let mut handles = std::collections::BTreeMap::<u64, (String, tokio::task::AbortHandle)>::new();
     let mut waiting = None;
     let grace = Duration::from_millis(
         env::var("PENELOPE_GRACE_MS")
@@ -282,41 +277,95 @@ pub async fn serve(host: Host) -> Result<()> {
             .parse::<u64>()?
             .clamp(500, 60000),
     );
-    eprintln!("Synchronisation {host:?} prête, séquence {}", j.state.seq);
     loop {
-        j.refresh().await?;
+        // Un seul rédacteur pour les séquences du journal. Les tâches ne détiennent
+        // ni SQLite ni le verrou du journal pendant une attente réseau ou MCP.
+        while let Some(done) = jobs.try_join_next() {
+            let (fence, mut result, format) = match done {
+                Ok(v) => v,
+                Err(e) if e.is_cancelled() => continue,
+                Err(e) => {
+                    eprintln!("Sync : tâche interrompue ({})", e.id());
+                    continue;
+                }
+            };
+            handles.remove(&fence);
+            if format
+                && let Event::End {
+                    answer: Some(text), ..
+                } = &mut result
+                && let Some(view) = j.state.widgets.materialize(text)
+            {
+                *text = view;
+            }
+            if j.state.owns(result.id(), fence) {
+                j.save(fence, &result)?;
+            }
+        }
+        if let Err(e) = j.refresh().await {
+            if jobs.is_empty() {
+                return Err(e);
+            }
+            sleep(POLL).await;
+            continue;
+        }
+        handles.retain(|f, (id, job)| {
+            if !j.state.owns(id, *f) {
+                job.abort();
+                return false;
+            }
+            !job.is_finished()
+        });
         pulse.mark(&j);
         if j.flush().await? {
             continue;
         }
+        if let Some((id, c)) = j.state.active.iter().find(|(_, c)| {
+            c.seen.elapsed()
+                > if handles.contains_key(&c.fence) {
+                    RENEW
+                } else {
+                    STALE
+                }
+        }) {
+            let fence = c.fence;
+            let id = id.clone();
+            let event = if handles.contains_key(&fence) {
+                Event::Renew { id, fence }
+            } else {
+                Event::End {
+                    id,
+                    fence,
+                    answer: None,
+                    metrics: None,
+                    timeout: None,
+                }
+            };
+            j.append(&event).await?;
+            continue;
+        }
         if shutdown.is_finished() {
-            shutdown.await??;
-            return Ok(());
+            if jobs.is_empty() {
+                shutdown.await??;
+                return Ok(());
+            }
+            sleep(POLL).await;
+            continue;
         }
         if host == Host::Mac {
             j.sync_phone().await?;
         }
-        let Some(id) = j.state.pending.front().cloned() else {
+        let Some(id) = j
+            .state
+            .pending
+            .iter()
+            .find(|id| j.state.can_start(id))
+            .cloned()
+        else {
             waiting = None;
             sleep(POLL).await;
             continue;
         };
-        if let Some(active) = &j.state.active {
-            if active.seen.elapsed() > STALE {
-                j.append(&Event::End {
-                    id,
-                    fence: active.fence,
-                    answer: None,
-                    metrics: None,
-                    timeout: None,
-                })
-                .await?;
-            } else {
-                sleep(POLL).await;
-            }
-            continue;
-        }
-        // Même avec un secours imposé, le Mac garde tout le délai de priorité.
         if host == Host::Vps {
             if !matches!(&waiting,Some((old,_)) if old==&id) {
                 waiting = Some((id.clone(), Instant::now()));
@@ -326,15 +375,18 @@ pub async fn serve(host: Host) -> Result<()> {
                 continue;
             }
         }
+        let desktop = host == Host::Mac && super::desktop::root().is_some();
         if j.authorized(&id)
-            && (!engine.available().await || (host == Host::Mac && !super::desktop::ready()))
+            && (if desktop {
+                !super::desktop::ready()
+            } else {
+                !engine.available().await
+            })
         {
             sleep(POLL).await;
             continue;
         }
-        let messages = j
-            .state
-            .messages_for(&id, host == Host::Mac && super::desktop::root().is_some())?;
+        let messages = j.state.messages_for(&id, desktop)?;
         let fence = j.state.seq + 1;
         if j.append(&Event::Start {
             id: id.clone(),
@@ -343,14 +395,27 @@ pub async fn serve(host: Host) -> Result<()> {
         .await?
         {
             j.refresh().await?;
-            if j.state.owns(&id, fence) {
-                pulse.mark(&j);
-                if !j.authorized(&id) {
-                    eprintln!("Sync : demande expirée ou appareil révoqué, séquence {fence}");
-                    j.save(fence, &Event::Expired { id, fence })?;
-                } else {
-                    run_claim(&mut j, &engine, id, fence, messages, &pulse).await?;
-                }
+            if !j.state.owns(&id, fence) {
+                continue;
+            }
+            if !j.authorized(&id) {
+                j.save(fence, &Event::Expired { id, fence })?;
+            } else {
+                let event = j
+                    .state
+                    .requests
+                    .get(&id)
+                    .context("requête absente")?
+                    .clone();
+                let job = jobs.spawn(run_claim(
+                    event,
+                    engine.clone(),
+                    fence,
+                    messages,
+                    j.state.widgets.guide(),
+                    pulse.clone(),
+                ));
+                handles.insert(fence, (id, job));
             }
         }
     }

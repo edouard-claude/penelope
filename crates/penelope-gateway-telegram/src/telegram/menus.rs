@@ -65,6 +65,26 @@ impl TelegramGateway {
         let ttl = 7 * 24 * 3_600_000;
 
         let mut rows: Vec<Vec<ButtonSpec>> = Vec::new();
+        if let Some(mode) = view["hybrid"].as_str() {
+            for (label, cmd) in [
+                ("MLX", "Repasse sur MLX."),
+                ("OpenRouter", "Passe sur OpenRouter."),
+                ("Une demande", "Utilise OpenRouter pour cette demande."),
+            ] {
+                if mode != "balanced" && label != "MLX" {
+                    continue;
+                }
+                let token = self
+                    .actions
+                    .create(k::MODEL_PIN, session, json!({"inference":cmd}), ttl, false)
+                    .await?;
+                rows.push(vec![ButtonSpec::callback(label, &token.token, "")]);
+            }
+            return Ok((
+                markdown_to_html(view["text"].as_str().unwrap_or("Inférence")),
+                inline_keyboard(&rows),
+            ));
+        }
         for c in view["choices"].as_array().cloned().unwrap_or_default() {
             let alias = c["alias"].as_str().unwrap_or("?");
             let model = short_model(c["model"].as_str().unwrap_or("?"));
@@ -95,25 +115,11 @@ impl TelegramGateway {
                 "Épinglé sur `{alias}` · `{}` : tous les messages de la session l'utilisent.",
                 short_model(view["pinned_model"].as_str().unwrap_or("?"))
             ),
-            None if view["hybrid"].is_string() => format!(
-                "Routage `{}` · dernier choix `{}` ({})",
-                view["hybrid"].as_str().unwrap_or_default(),
-                view["last_model"].as_str().unwrap_or("aucun"),
-                view["route_reason"].as_str().unwrap_or("en attente")
-            ),
             None => {
-                let how = if view["classifier"].as_bool().unwrap_or(false) {
-                    "le classifieur choisit à chaque message"
-                } else {
-                    "tout passe par le principal"
-                };
-                let why = view["last_boundary"]
-                    .as_str()
-                    .map(|b| format!(" Reclassé à une frontière : {b}."))
-                    .unwrap_or_default();
+                let how = "tout passe par le principal";
                 match view["last_alias"].as_str() {
                     Some(last) => format!(
-                        "Automatique ({how}). Dernier message : `{last}` · `{}`.{why}",
+                        "Automatique ({how}). Dernier message : `{last}` · `{}`.",
                         short_model(view["last_model"].as_str().unwrap_or("?"))
                     ),
                     None => format!("Automatique ({how})."),
@@ -133,15 +139,28 @@ impl TelegramGateway {
         let session = action.target.as_str();
         let alias = action.args.get("alias").and_then(|a| a.as_str());
         let rpc = penelope_daemon::rpc::Rpc::new(self.daemon.clone());
-        let result = rpc
-            .call(
+        let result = if let Some(command) = action.args["inference"].as_str() {
+            match rpc
+                .call(
+                    m::SESSION_MODEL,
+                    json!({"session":session,"inference":command}),
+                )
+                .await
+            {
+                Err(e) => Err(e),
+                Ok(_) => rpc.call(m::SESSION_MODEL, json!({"session":session})).await,
+            }
+        } else {
+            rpc.call(
                 m::SESSION_MODEL,
                 json!({"session": session, "alias": alias.unwrap_or("auto")}),
             )
-            .await;
+            .await
+        };
         match result {
             Ok(view) => {
                 let toast = match alias {
+                    _ if view["hybrid"].is_string() => "Cible mise à jour".into(),
                     Some(a) => format!("Session épinglée sur {a}"),
                     None => "Session en automatique".to_string(),
                 };

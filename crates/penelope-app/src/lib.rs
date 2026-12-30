@@ -26,6 +26,7 @@ pub mod gateway;
 pub mod helpers;
 pub mod hook_admin;
 pub mod hook_gate;
+pub mod inference;
 pub mod jobs;
 pub mod journal;
 pub mod judge;

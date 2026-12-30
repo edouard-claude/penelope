@@ -113,7 +113,7 @@ pub async fn chat(
     let mut req = penelope_kernel::api::RpcRequest::new(
         1,
         "chat.stream",
-        json!({"session":session,"text":prompt}),
+        json!({"session":session,"text":prompt,"companion":true}),
     );
     req.auth = Some(auth.trim().into());
     let mut bytes = serde_json::to_vec(&req)?;

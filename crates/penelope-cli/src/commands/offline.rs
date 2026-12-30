@@ -368,3 +368,34 @@ pub(super) fn service(cli: &Cli) -> CliResult<()> {
     output::print(&out, cli.json);
     Ok(())
 }
+
+/// Le filtre est hérité par les processus enfants et installé avant les connecteurs.
+pub(super) fn isolate_network(path: &std::path::Path) -> crate::client::CliResult<()> {
+    use crate::client::CliError;
+    if !path.exists() {
+        return Ok(());
+    }
+    let source = std::fs::read_to_string(path).map_err(|e| CliError::Io(e.to_string()))?;
+    let (cfg, _) =
+        penelope_kernel::Config::read(&source).map_err(|e| CliError::Io(e.to_string()))?;
+    if !cfg.offline() {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        const MARK: &str = "PENELOPE_OFFLINE_PID";
+        if std::env::var(MARK).ok() == Some(std::process::id().to_string()) {
+            return Ok(());
+        }
+        let exe = std::env::current_exe().map_err(|e| CliError::Io(e.to_string()))?;
+        let err=std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p",r#"(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))(deny network-inbound (local ip "*:*"))"#])
+            .arg(exe).args(std::env::args_os().skip(1)).env(MARK,std::process::id().to_string()).exec();
+        Err(CliError::Io(err.to_string()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(CliError::Io(
+        "isolation réseau indisponible sur ce système".into(),
+    ))
+}

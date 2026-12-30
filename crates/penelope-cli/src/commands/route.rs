@@ -213,10 +213,24 @@ fn session_route(cmd: &SessionCmd) -> (&'static str, Value) {
                 },
             }),
         ),
-        SessionCmd::Model { alias, session } => (
-            m::SESSION_MODEL,
-            json!({"alias": alias, "session": session}),
-        ),
+        SessionCmd::Model { alias, session } => {
+            let command = match alias.as_deref() {
+                Some("mlx") => Some("Repasse sur MLX."),
+                Some("openrouter") => Some("Passe sur OpenRouter."),
+                Some("once") => Some("Utilise OpenRouter pour cette demande."),
+                Some("refresh") => Some("Actualiser les modèles OpenRouter"),
+                Some("status") => Some("Quel modèle utilises-tu ?"),
+                Some(a) if penelope_app::inference::parse(a).is_some() => Some(a),
+                _ => None,
+            };
+            (
+                m::SESSION_MODEL,
+                match command {
+                    Some(cmd) => json!({"inference":cmd,"session":session}),
+                    None => json!({"alias":alias,"session":session}),
+                },
+            )
+        }
         SessionCmd::Export { session } => (m::SESSION_EXPORT, json!({"session": session})),
         SessionCmd::Compact { session } => (m::SESSION_COMPACT, json!({"session": session})),
         SessionCmd::Mode { mode, session } => {

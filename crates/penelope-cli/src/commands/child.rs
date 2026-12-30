@@ -27,12 +27,21 @@ impl penelope_app::ports::ProviderSource for ChildProviders {
         let mut guard = self.set.lock().await;
         if guard.is_none() {
             let s = &self.services;
-            let codex = penelope_ops::codex_auth::access_passive(s).await;
-            let set = penelope_llm::build_providers(
+            s.catalog.admission.configure(
+                s.config
+                    .config()
+                    .models
+                    .routing
+                    .hybrid
+                    .as_ref()
+                    .map(|h| h.resources.clone())
+                    .unwrap_or_default(),
+                Some(s.platform.dirs.data()),
+            );
+            let set = penelope_llm::build_local_providers(
                 &s.config.config(),
                 s.platform.secrets.as_ref(),
                 s.catalog.clone(),
-                codex,
             )
             .map_err(|e| format!("aucun provider utilisable dans l'enfant : {e}"))?;
             *guard = Some(Arc::new(set));
@@ -40,7 +49,7 @@ impl penelope_app::ports::ProviderSource for ChildProviders {
         guard
             .as_ref()
             .expect("providers construits")
-            .resolve(model_id)
+            .resolve_loopback(model_id)
     }
 
     fn provider_override_active(&self) -> Option<Arc<dyn penelope_llm::Provider>> {

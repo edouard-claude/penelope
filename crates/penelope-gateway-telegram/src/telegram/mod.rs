@@ -323,26 +323,82 @@ impl TelegramGateway {
     async fn poll_loop(self: Arc<Self>) {
         let s = &self.daemon.services;
         let mut backoff = Duration::from_secs(1);
+        let mut offset = s
+            .kv_get("tg.offset")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        // Le prochain getUpdates n’acquitte que le préfixe terminé. Telegram
+        // conserve les autres updates, y compris si le daemon est interrompu.
+        let mut pending = BTreeMap::<i64, tokio::task::JoinHandle<()>>::new();
+        let mut tails = HashMap::<_, tokio::sync::oneshot::Receiver<()>>::new();
         while !self.shutting_down() {
-            let offset = s
-                .kv_get("tg.offset")
-                .await
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse::<i64>().ok())
-                .unwrap_or(0);
+            let previous = offset;
+            while pending
+                .first_key_value()
+                .is_some_and(|(_, job)| job.is_finished())
+            {
+                let (id, job) = pending.pop_first().unwrap();
+                if let Err(e) = job.await {
+                    tracing::error!(update=id,error=%e,"tâche Telegram interrompue");
+                    for job in pending.values() {
+                        job.abort();
+                    }
+                    return;
+                }
+                offset = id + 1;
+            }
+            if offset != previous {
+                let _ = s.kv_set("tg.offset", &offset.to_string()).await;
+            }
+            tails.retain(|_, r| {
+                matches!(
+                    r.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                )
+            });
             match self.bot.get_updates(offset, self.poll_timeout_s).await {
                 Ok(updates) => {
                     backoff = Duration::from_secs(1);
+                    let before = pending.len();
                     for u in updates {
-                        let id = u.get("update_id").and_then(|v| v.as_i64()).unwrap_or(0);
-                        if let Err(e) = self.process_update(&u).await {
-                            tracing::error!(update = id, error = %e, "update Telegram en échec");
-                            // Jamais de silence : le propriétaire voit l'erreur au lieu de
-                            // retaper ou de croire que c'est fait (issue #71).
-                            self.report_failure(&u, &e).await;
+                        let Some(id) = u["update_id"].as_i64() else {
+                            continue;
+                        };
+                        if id < offset || pending.contains_key(&id) {
+                            continue;
                         }
-                        let _ = s.kv_set("tg.offset", &(id + 1).to_string()).await;
+                        let msg = u
+                            .get("message")
+                            .or_else(|| u.get("edited_message"))
+                            .or_else(|| u.pointer("/callback_query/message"))
+                            .unwrap_or(&u);
+                        let key = (
+                            msg.pointer("/chat/id").and_then(Value::as_i64),
+                            msg["message_thread_id"].as_i64(),
+                        );
+                        let (done, tail) = tokio::sync::oneshot::channel();
+                        let prior = tails.insert(key, tail);
+                        let gateway = self.clone();
+                        pending.insert(
+                            id,
+                            tokio::spawn(async move {
+                                if let Some(prior) = prior {
+                                    let _ = prior.await;
+                                }
+                                if let Err(e) = gateway.process_update(&u).await {
+                                    tracing::error!(update=id,error=%e,"update Telegram en échec");
+                                    gateway.report_failure(&u, &e).await;
+                                }
+                                let _ = done.send(());
+                            }),
+                        );
+                    }
+                    // Un offset en attente peut renvoyer le même lot immédiatement.
+                    if before == pending.len() {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
                 Err(e) => {
@@ -351,6 +407,9 @@ impl TelegramGateway {
                     backoff = (backoff * 2).min(Duration::from_secs(60));
                 }
             }
+        }
+        for job in pending.into_values() {
+            job.abort();
         }
     }
 
@@ -511,6 +570,14 @@ impl TelegramGateway {
                     message_id: Some(message_id),
                 };
                 let session = self.daemon.chat_session_for(&origin).await?;
+                if !forwarded && replied.is_none() {
+                    let reply = inference_reply(s, &session, &text).await;
+                    if let Some(reply) = reply {
+                        return self
+                            .reply(chat_id, topic_id, Some(message_id), &reply)
+                            .await;
+                    }
+                }
                 let content = if forwarded {
                     penelope_observe::injection::wrap_untrusted("message transféré", &text)
                 } else {
@@ -748,3 +815,15 @@ impl TelegramGateway {
 
 #[cfg(test)]
 mod tests;
+
+async fn inference_reply(
+    s: &penelope_app::services::Services,
+    session: &str,
+    text: &str,
+) -> Option<String> {
+    match penelope_app::inference::owner(s, session, text).await {
+        Ok(Some(v)) => v["text"].as_str().map(str::to_owned),
+        Err(e) => Some(format!("Inférence suspendue ({e})")),
+        Ok(None) => None,
+    }
+}

@@ -507,7 +507,6 @@ async fn an_unrenderable_card_is_sent_plain_and_recorded() {
 #[tokio::test]
 async fn an_approval_card_click_resumes_the_turn() {
     let (_d, g, t, p) = gateway().await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {
@@ -564,7 +563,6 @@ async fn an_approval_card_click_resumes_the_turn() {
 #[tokio::test]
 async fn a_refusal_with_a_reason_reaches_the_model() {
     let (_d, g, t, p) = gateway().await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {

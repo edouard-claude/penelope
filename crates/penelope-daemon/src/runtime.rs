@@ -110,18 +110,22 @@ impl penelope_app::ports::ProviderSource for Providers {
         if guard.is_none() {
             let s = &self.services;
             let cfg = s.config.config();
-            // Le fournisseur Codex ne vit que si un compte ChatGPT est connecté : c'est
-            // le daemon qui tient les jetons et leur rotation (issue #142).
-            let codex = if cfg.local_only() {
-                None
-            } else {
-                penelope_ops::codex_auth::access(s).await
-            };
-            let set = penelope_llm::build_providers(
+
+            s.catalog.admission.configure(
+                s.config
+                    .config()
+                    .models
+                    .routing
+                    .hybrid
+                    .as_ref()
+                    .map(|h| h.resources.clone())
+                    .unwrap_or_default(),
+                Some(s.platform.dirs.data()),
+            );
+            let set = penelope_llm::build_local_providers(
                 &cfg,
                 s.platform.secrets.as_ref(),
                 s.catalog.clone(),
-                codex,
             )
             .map_err(|e| {
                 format!(
@@ -132,17 +136,7 @@ impl penelope_app::ports::ProviderSource for Providers {
             *guard = Some(Arc::new(set));
         }
         let set = guard.as_ref().expect("providers construits");
-        if policy.local_only()
-            || policy
-                .models
-                .routing
-                .hybrid
-                .as_ref()
-                .is_some_and(|h| h.local == model_id)
-        {
-            return set.resolve_loopback(model_id);
-        }
-        set.resolve(model_id)
+        set.resolve_loopback(model_id)
     }
 
     fn provider_override_active(&self) -> Option<Arc<dyn penelope_llm::Provider>> {
@@ -220,6 +214,10 @@ impl Daemon {
     }
 
     pub fn from_services(services: Arc<Services>) -> Self {
+        let _ = services
+            .inference
+            .resolve_project
+            .set(|s, sid, text| Box::pin(penelope_vault::session_project::resolve(s, sid, text)));
         let started_at_ms = services.clock.now_ms();
         let delivery = services.channel.delivery.clone();
         let slots = Slots {
@@ -377,7 +375,7 @@ impl Core {
                 cfg.telegram.mode.clone()
             },
             runners_alive: self.tasks.alive("runner-") as u64,
-            runners_expected: cfg.runners.count.max(1) as u64,
+            runners_expected: cfg.runners.count.max(4) as u64,
             outbox_failed: s
                 .store
                 .read(|c| {

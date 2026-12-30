@@ -28,6 +28,31 @@ pub(super) fn local(method: &str, params: Value) -> Reply {
     if method == "ui.deposit" {
         return super::deposit::run(&params);
     }
+    if method == "ui.inference" {
+        let sid =
+            super::dispatch::session_for(params["thread"].as_str().unwrap_or_default(), false)?;
+        if params["preview"] == true {
+            return daemon(
+                "session.model",
+                json!({"session":sid,"inference":"Quel modèle utilises-tu ?"}),
+            )
+            .map_err(Failure::message);
+        }
+        let id = params["id"]
+            .as_str()
+            .filter(|id| id.len() == 26 && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .ok_or("Accord absent")?;
+        let verb = match params["approved"].as_bool() {
+            Some(true) => "Autoriser",
+            Some(false) => "Refuser",
+            None => return Err("Choix absent"),
+        };
+        return daemon(
+            "session.model",
+            json!({"session":sid,"inference":format!("{verb} {id}")}),
+        )
+        .map_err(Failure::message);
+    }
     if method == "ui.command" {
         return super::dispatch::run(params);
     }
@@ -607,8 +632,13 @@ fn phone_request(mut packet: Value) -> Value {
         };
         restore_maps(&mut params, &current["config"]);
     }
+    let public_status = method == "ui.command" && params["name"] == "inference";
     match local(method, params) {
         Ok(mut data) => {
+            if public_status && data["review"].is_object() {
+                data["review"] = Value::Null;
+                data["pending_review"] = json!(true);
+            }
             match method {
                 "mcp.show" => {
                     subset(&mut data, &["config", "tools"]);
@@ -668,8 +698,8 @@ fn phone_request(mut packet: Value) -> Value {
                     ],
                 ),
                 "mcp.auth" => subset(&mut data, &["server", "url", "authorized"]),
-                "ui.command" | "secret.backend" | "secret.list" | "skill.list" | "usage"
-                | "vault.check" => {}
+                "ui.inference" | "ui.command" | "secret.backend" | "secret.list" | "skill.list"
+                | "usage" | "vault.check" => {}
                 _ => {
                     data =
                         json!({"warnings":data["warnings"].as_array().map(|w|vec![true;w.len()])})

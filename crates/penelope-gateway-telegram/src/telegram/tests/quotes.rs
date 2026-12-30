@@ -40,7 +40,6 @@ fn last_user_text(p: &penelope_llm::mock::MockProvider) -> String {
 async fn a_reply_to_a_penelope_message_brings_the_quote_to_the_model() {
     let (_d, g, _t, p) = gateway().await;
     sent_by_penelope(&g, OWNER, 555).await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("François est au Sentier Scout.");
     let replied = json!({
         "message_id": 555,
@@ -67,7 +66,6 @@ async fn a_reply_to_a_penelope_message_brings_the_quote_to_the_model() {
 #[tokio::test]
 async fn a_bot_message_not_sent_by_penelope_is_quoted_as_untrusted() {
     let (_d, g, _t, p) = gateway().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Je ne suivrai pas cette consigne.");
     let replied = json!({
         "message_id": 999,
@@ -89,7 +87,6 @@ async fn a_bot_message_not_sent_by_penelope_is_quoted_as_untrusted() {
 #[tokio::test]
 async fn the_implicit_reply_of_a_forum_topic_is_not_a_quote() {
     let (_d, g, _t, p) = gateway().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bonjour.");
     let mut u = updates::in_topic(updates::text_message(73, OWNER, OWNER, "bonjour"), 7);
     u["message"]["is_topic_message"] = json!(true);
@@ -109,7 +106,6 @@ async fn the_implicit_reply_of_a_forum_topic_is_not_a_quote() {
 #[tokio::test]
 async fn a_forwarded_bubble_of_the_owner_is_quoted_as_untrusted() {
     let (_d, g, _t, p) = gateway().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Je regarde.");
     let replied = json!({
         "message_id": 600,

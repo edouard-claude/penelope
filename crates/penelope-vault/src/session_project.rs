@@ -95,7 +95,7 @@ pub async fn known(s: &Services) -> BTreeSet<String> {
 }
 
 fn key(session_id: &str) -> String {
-    format!("session.project.{session_id}")
+    penelope_app::inference::project_key(session_id)
 }
 
 /// Projet enregistré d'une session : `None` s'il n'a jamais été fixé, `Some(None)` pour

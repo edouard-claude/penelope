@@ -315,7 +315,7 @@ pub(super) fn history() -> Vec<ToolSpec> {
             RiskClass::Read,
             "Lecture paginée d'un artefact ; le curseur n'avance que des octets renvoyés.",
             obj(
-                json!({"id": {"type":"string"}, "cursor": {"type":"integer","minimum":0}}),
+                json!({"id": {"type":"string"}, "sha256":{"type":"string"}, "cursor": {"type":"integer","minimum":0}}),
                 &["id"],
             ),
             true,

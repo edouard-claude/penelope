@@ -2,7 +2,7 @@
 {"type":"outcome","step":2,"input":"rpc : session.new","result":{"id":"{{session:2}}","kind":"chat","title":"Dossier Martin","model_alias":null,"model_id":null,"created_at":"{{ts}}","updated_at":"{{ts}}","closed_at":null,"parent_id":null,"tg_chat_id":null,"tg_topic_id":null,"workspace":null,"metadata":{},"usage_anchor":null,"spent_usd":0.0,"state":"active","episode_seq":0,"last_activity":"{{ts}}","budget_usd":null}}
 {"type":"outcome","step":3,"input":"rpc : session.switch","result":{"session":"{{session:2}}"}}
 {"type":"outcome","step":4,"input":"rpc : session.title","result":{"session":"{{session:2}}","title":"Dossier Martin, devis"}}
-{"type":"outcome","step":5,"input":"rpc : session.model","result":{"session":"{{session:2}}","mode":"épinglé","pinned":"main","pinned_model":"openrouter:deepseek/deepseek-v4-pro","last_alias":null,"last_model":null,"last_boundary":null,"classifier":true,"choices":[{"alias":"fast","model":"openrouter:deepseek/deepseek-v4-flash"},{"alias":"main","model":"openrouter:deepseek/deepseek-v4-pro"},{"alias":"reasoning","model":"openrouter:z-ai/glm-5.2"},{"alias":"tts","model":"openai_compat:mlx-community/Voxtral-4B-TTS-2603-mlx-4bit"}]}}
+{"type":"outcome","step":5,"input":"rpc : session.model","result":{"session":"{{session:2}}","mode":"épinglé","pinned":"main","pinned_model":"openrouter:deepseek/deepseek-v4-pro","last_alias":null,"last_model":null,"last_boundary":null,"classifier":false,"choices":[{"alias":"fast","model":"openrouter:deepseek/deepseek-v4-flash"},{"alias":"main","model":"openrouter:deepseek/deepseek-v4-pro"},{"alias":"reasoning","model":"openrouter:z-ai/glm-5.2"},{"alias":"tts","model":"openai_compat:mlx-community/Voxtral-4B-TTS-2603-mlx-4bit"}]}}
 {"type":"outcome","step":6,"input":"rpc : session.mode","result":{"session":"{{session:2}}","mode":"reads","label":"lectures sans demande"}}
 {"type":"outcome","step":7,"input":"rpc : session.mode","error":{"code":-32603,"message":"mode inconnu `partout` : ask, reads ou auto"}}
 {"type":"outcome","step":8,"input":"rpc : session.project","result":{"session":"{{session:2}}","project":"martin","how":"explicite","known":[]}}
@@ -47,7 +47,6 @@
 {"type":"observed","name":"kv","row":{"k":"session.approval_mode.{{session:2}}","v":"reads"}}
 {"type":"observed","name":"kv","row":{"k":"session.judged.{{session:1}}","v":[]}}
 {"type":"observed","name":"kv","row":{"k":"session.model_last.{{session:1}}","v":"main"}}
-{"type":"observed","name":"kv","row":{"k":"session.model_last.why.{{session:1}}","v":""}}
 {"type":"observed","name":"kv","row":{"k":"session.model_pin.{{session:1}}","v":"main"}}
 {"type":"observed","name":"kv","row":{"k":"session.model_pin.{{session:2}}","v":"main"}}
 {"type":"observed","name":"kv","row":{"k":"session.project.{{session:2}}","v":{"project":"martin","how":"explicite"}}}

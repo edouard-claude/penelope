@@ -221,14 +221,22 @@ impl Config {
                     "models.routing.hybrid.local exige un modèle local actif sur 127.0.0.1 ou [::1] avec port",
                 ));
             }
+            if !(1..=64).contains(&h.resources.slots)
+                || !(1..=64).contains(&h.resources.backend_slots)
+                || h.resources
+                    .max_load
+                    .is_some_and(|n| !n.is_finite() || n <= 0.)
+                || h.resources.output_tokens == 0
+                || h.resources.margin_tokens == 0
+            {
+                return Err(KernelError::config("créneaux, sortie ou marge invalides"));
+            }
             if h.mode == HybridMode::Balanced
                 && (!h.cloud.starts_with("openrouter:")
                     || check_model_id(&h.cloud).is_err()
                     || !self.providers.openrouter.enabled
                     || !h.max_usd_per_million.is_finite()
-                    || h.max_usd_per_million <= 0.0
-                    || h.local_chars == 0
-                    || h.local_ms == 0)
+                    || h.max_usd_per_million <= 0.0)
             {
                 return Err(KernelError::config(
                     "models.routing.hybrid exige OpenRouter actif, cloud explicite et seuils positifs",

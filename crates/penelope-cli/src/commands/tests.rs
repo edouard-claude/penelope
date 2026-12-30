@@ -19,11 +19,14 @@ fn model_list_shows_the_routing_in_force() {
     });
     let out = render_model_list(&v);
     assert!(
-        out.contains("simple    → fast (openrouter:deepseek/deepseek-v4-flash)"),
+        out.contains("fixe · profil main (openrouter:z-ai/glm-5.3)"),
         "{out}"
     );
-    assert!(out.contains("models.routing.classifier false"), "{out}");
-    assert!(out.contains("main → fast"), "{out}");
+    assert!(!out.contains("models.routing.classifier"), "{out}");
+    assert!(
+        out.contains("Aucune bascule distante automatique") && !out.contains("main → fast"),
+        "{out}"
+    );
 }
 
 /// #334 : `model list` dit d'abord le profil actif, puis rôle par rôle le modèle qui
@@ -651,15 +654,15 @@ fn schedule_list_says_when_each_kind_runs() {
 /// Routage fixe : tout passe par l'alias par défaut, et la commande pour l'adapter est
 /// donnée.
 #[test]
-fn a_fixed_routing_says_how_to_become_adaptive() {
+fn a_fixed_routing_names_the_status_command() {
     let out = render_model_list(&json!({
         "aliases": [],
         "routing": {"classifier": false, "default": {"alias": "main", "model": "openrouter:a/b"}},
         "models": [{"id": "a/b", "fenêtre": 128000}],
         "note": "catalogue vieux de 3 jours",
     }));
-    assert!(out.contains("fixe : tout passe par"), "{out}");
-    assert!(out.contains("models.routing.classifier true"), "{out}");
+    assert!(out.contains("fixe · profil"), "{out}");
+    assert!(out.contains("penelope session model status"), "{out}");
     assert!(out.contains("Catalogue"), "{out}");
     assert!(out.ends_with("catalogue vieux de 3 jours"), "{out}");
 }

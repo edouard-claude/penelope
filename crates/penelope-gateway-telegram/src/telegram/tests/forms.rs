@@ -307,7 +307,6 @@ async fn onboarding_writes_the_profile_from_the_answers() {
 async fn an_empty_profile_proposes_onboarding_once() {
     let (_d, g, t, p) = gateway().await;
     for i in 0..2 {
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("Bonjour !");
         g.process_update(&updates::text_message(430 + i, OWNER, OWNER, "salut"))
             .await

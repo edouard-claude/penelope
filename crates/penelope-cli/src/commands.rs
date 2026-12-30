@@ -250,6 +250,7 @@ async fn daemon(cli: &Cli) -> CliResult<()> {
     // pour qu'un plantage plus loin mène aussi au retour arrière.
     let dirs = penelope_platform::resolve_directories(cli.home.clone())
         .map_err(|e| CliError::Io(e.to_string()))?;
+    offline::isolate_network(&dirs.config_file())?;
     match upgrade::on_boot_now(&dirs.state(), penelope_daemon::VERSION) {
         Boot::RolledBack { from, to } => {
             // L'ancien binaire est au même chemin : `KeepAlive` le relance (issue #36). Le
@@ -300,7 +301,11 @@ async fn daemon(cli: &Cli) -> CliResult<()> {
         "Pénélope démarre"
     );
     let d = std::sync::Arc::new(d);
-    let gw = penelope_gateway_telegram::compose(&d).await; // avant `run` (#12, T29)
+    let gw = if cfg.offline() {
+        None
+    } else {
+        penelope_gateway_telegram::compose(&d).await
+    }; // avant `run` (#12, T29)
     let handle = d.handle.clone();
     let run = d.run(gw).await;
     let stop = handle.stop_reason();

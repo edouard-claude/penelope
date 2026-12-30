@@ -40,6 +40,7 @@ impl OpenAiCompatProvider {
         let builder = if penelope_kernel::config::loopback_url(&base_url) {
             builder
                 .no_proxy()
+                .retry(reqwest::retry::never())
                 .redirect(reqwest::redirect::Policy::none())
         } else {
             builder
@@ -176,6 +177,14 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn embed(&self, model: &str, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(
+                inputs.iter().map(|s| s.len() as u64).sum(),
+                &CancelToken::default(),
+            )
+            .await?;
         let mut req = self.http.post(format!("{}/embeddings", self.base_url));
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
@@ -190,6 +199,11 @@ impl Provider for OpenAiCompatProvider {
         filename: &str,
         language: Option<&str>,
     ) -> Result<Transcription> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(0, &CancelToken::default())
+            .await?;
         let mut request = self
             .http
             .post(format!("{}/audio/transcriptions", self.base_url));
@@ -200,6 +214,11 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn speak(&self, model: &str, input: &str, voice: &str, format: &str) -> Result<Vec<u8>> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(input.len() as u64, &CancelToken::default())
+            .await?;
         let mut request = self.http.post(format!("{}/audio/speech", self.base_url));
         if !self.api_key.is_empty() {
             request = request.bearer_auth(&self.api_key);
@@ -207,20 +226,38 @@ impl Provider for OpenAiCompatProvider {
         speak_openai(request, model, input, voice, format).await
     }
 
-    async fn chat_stream(&self, req: ChatRequest, cancel: CancelToken) -> Result<ChunkStream> {
+    async fn chat_stream(&self, mut req: ChatRequest, cancel: CancelToken) -> Result<ChunkStream> {
+        let gate = &self.catalog.admission;
+        use crate::admission::Reason;
+        let (body, manifest) = crate::render::prepare(&mut req, self.window, &gate.resources())
+            .inspect_err(|_| gate.failed(Reason::ContextTooLarge))?;
+        gate.rendered(req.session_id.as_deref(), &manifest);
+        let permit = gate.acquire(manifest.total(), &cancel).await?;
         let url = format!("{}/chat/completions", self.base_url);
         let mut r = self
             .http
             .post(&url)
             .header("Accept", "text/event-stream")
-            .json(&to_openai_body(&req));
+            .json(&body);
         if !self.api_key.is_empty() {
             r = r.bearer_auth(&self.api_key);
         }
-        let started = std::time::Instant::now();
-        let resp = r.send().await.map_err(map_reqwest_error)?;
-        if resp.status().is_success() {
-            self.catalog.observe_local(&req.model, started.elapsed());
+        let sending = r.send();
+        tokio::pin!(sending);
+        let resp = loop {
+            tokio::select! {
+                response = &mut sending => break response,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                    if cancel.is_cancelled() {
+                        return Err(LlmError::new(LlmErrorKind::Cancelled, "annulé avant les en-têtes MLX"));
+                    }
+                }
+            }
+        }
+            .map_err(map_reqwest_error)
+            .inspect_err(|_| gate.failed(Reason::LocalUnavailable))?;
+        if !resp.status().is_success() {
+            gate.failed(Reason::LocalUnavailable);
         }
         // Un serveur local laisse en texte les appels des modèles dont il ne connaît pas
         // le format (Llama 3.2 sous mlx_lm.server) : ils sont relus (#259).
@@ -230,6 +267,7 @@ impl Provider for OpenAiCompatProvider {
             cancel,
             self.label.clone(),
             self.stream_idle,
+            Some(permit),
             Box::new(StreamAccumulator::new().with_text_tool_calls(tools)),
         )
         .await

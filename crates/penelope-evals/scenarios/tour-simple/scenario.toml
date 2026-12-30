@@ -1,6 +1,5 @@
 name = "tour-simple"
-description = """Un message du propriétaire, le classifieur choisit l'alias, le modèle répond :
-le tour de base, avec le routage normal (un « low » ne rend pas la session collante)."""
+description = """Un message du propriétaire, une réponse du modèle configuré, sans classification préalable."""
 
 [[steps]]
 kind = "message"

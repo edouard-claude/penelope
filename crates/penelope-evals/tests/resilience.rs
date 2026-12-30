@@ -644,7 +644,6 @@ async fn mission_failed_close_cannot_advance() {
     let sid = running_mission(&s).await;
     let d = Arc::new(Daemon::from_services(s.clone()));
     let p = Arc::new(penelope_llm::mock::MockProvider::new());
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Je poursuis.");
     d.set_provider_override(p);
     let turn = s.turns.claim("runner").await.unwrap().unwrap();
@@ -688,7 +687,6 @@ async fn failed_publication(also_refuse_parking: bool) {
         let sid = running_mission(&s).await;
         let d = Arc::new(Daemon::from_services(s.clone()));
         let p = Arc::new(penelope_llm::mock::MockProvider::new());
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("Je poursuis.");
         d.set_provider_override(p);
         let turn = s.turns.claim("runner").await.unwrap().unwrap();

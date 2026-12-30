@@ -6,7 +6,6 @@
 //!    ├── reprise au démarrage (tours, effets, requêtes LLM)
 //!    ├── pool de runners ............ tours de conversation
 //!    ├── passerelle (Telegram) ...... reçue de la composition, démarrée après MCP
-//!    ├── catalogue de modèles ....... au démarrage puis toutes les 6 h
 //!    ├── maintenance ................ approbations échues, jetons de boutons expirés
 //!    └── socket RPC ................. CLI, jusqu'au signal d'arrêt
 //! ```
@@ -113,7 +112,6 @@ impl Daemon {
         let mut tasks = vec![
             tokio::spawn(crate::runner::run_pool(self.clone())),
             supervised("maintenance", |d| Box::pin(maintenance_loop(d)) as BoxLoop),
-            supervised("catalog", |d| Box::pin(catalog_loop(d)) as BoxLoop),
             supervised("machine", |d| Box::pin(machine_loop(d)) as BoxLoop),
             supervised("scheduler", |d| {
                 let ports = d.slots.scheduler();
@@ -244,12 +242,6 @@ async fn sleep_or_shutdown(d: &Daemon, total: Duration) {
         tokio::time::sleep(step).await;
         waited += step;
     }
-}
-
-/// Catalogue de chaque fournisseur visé par un alias (#324) : au démarrage, puis à
-/// l'intervalle configuré.
-async fn catalog_loop(d: Arc<Daemon>) {
-    penelope_app::catalog_refresh::run(&d.services, d.providers.as_ref(), &d.handle).await;
 }
 
 /// Inventaire de la machine (issue #156) : au démarrage, puis toutes les heures.

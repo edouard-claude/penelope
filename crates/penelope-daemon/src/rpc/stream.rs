@@ -65,6 +65,21 @@ impl Rpc {
             _ => {
                 let text = required_str(&params, "text")?;
                 let sid = self.session_param(&params).await?;
+                if let Some(v) = tokio::select! {
+                    biased;
+                    _=&mut closed, if penelope_app::inference::parse(&text).is_some()=>return Ok(()),
+                    v=async {
+                        if params["voice"] == true {Ok(None)} else if params["companion"] == true {
+                            penelope_app::inference::companion(&self.daemon.services, &sid, &text).await
+                        } else {
+                            penelope_app::inference::owner(&self.daemon.services, &sid, &text).await
+                        }
+                    }=>v?
+                } {
+                    let resp =
+                        RpcResponse::ok(req.id.clone(), penelope_app::inference::answered(&sid, v));
+                    return write_line(out, &serde_json::to_value(resp)?).await;
+                }
                 let id = self
                     .daemon
                     .enqueue_message(&sid, &text, &Origin::Cli, None)

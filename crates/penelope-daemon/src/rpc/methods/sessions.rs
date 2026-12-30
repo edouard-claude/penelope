@@ -13,6 +13,9 @@ impl Rpc {
             method::CHAT_SEND => {
                 let text = required_str(p, "text")?;
                 let sid = self.session_param(p).await?;
+                if let Some(v) = penelope_app::inference::owner(s, &sid, &text).await? {
+                    return Ok(penelope_app::inference::answered(&sid, v));
+                }
                 let id = self
                     .daemon
                     .enqueue_message(&sid, &text, &Origin::Cli, None)
@@ -188,6 +191,19 @@ impl Rpc {
                 }))
             }
             method::SESSION_MODEL => {
+                if p["catalog"] == true {
+                    return penelope_app::catalog_refresh::snapshot(s).await;
+                }
+                if let Some(command) = p["inference"].as_str() {
+                    let sid = self.session_param(p).await?;
+                    anyhow::ensure!(
+                        penelope_app::inference::parse(command).is_some(),
+                        "commande inconnue"
+                    );
+                    return penelope_app::inference::owner(s, &sid, command)
+                        .await?
+                        .ok_or_else(|| anyhow::anyhow!("commande non traitée"));
+                }
                 let sid = self.session_param(p).await?;
                 match p.get("alias").and_then(|a| a.as_str()) {
                     None | Some("") => {}

@@ -97,21 +97,24 @@ async fn rewind_undoes_exchanges_or_says_why_not() {
     );
 }
 
-/// `/model auto` bascule le routage ; `/model auth status` et `logout` répondent sans
+/// `/model auto` ne change plus le routage ; `/model auth status` et `logout` répondent sans
 /// connexion.
 #[tokio::test]
 async fn model_routing_and_account_subcommands() {
     let (_d, g, t, _p) = gateway().await;
     let s = g.daemon.services.clone();
+    let before = s.config.generation();
     let out = say(&g, &t, "/model auto off").await;
     assert!(out[0].contains("Routage fixe"), "{out:?}");
-    assert!(!s.config.config().models.routing.classifier);
+    assert_eq!(s.config.generation(), before);
     let out = say(&g, &t, "/model auto on").await;
-    assert!(out[0].contains("Routage adaptatif activé"), "{out:?}");
-    assert!(s.config.config().models.routing.classifier);
-    // Aucun « Usage : » (docs/telegram.md) : un écran à deux boutons.
+    assert!(
+        out[0].contains("Aucune bascule distante automatique"),
+        "{out:?}"
+    );
+    assert_eq!(s.config.generation(), before);
     let out = say(&g, &t, "/model auto peut-être").await;
-    assert!(out[0].contains("Routage adaptatif"), "{out:?}");
+    assert!(out[0].contains("/model session"), "{out:?}");
     let out = say(&g, &t, "/model auth status").await;
     assert!(out[0].contains("Aucun compte ChatGPT connecté"), "{out:?}");
     let out = say(&g, &t, "/model auth --logout").await;

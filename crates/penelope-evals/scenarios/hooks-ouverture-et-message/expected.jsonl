@@ -1,6 +1,6 @@
 {"type":"outcome","step":1,"input":"rpc : chat.send","result":{"session":"{{session:1}}","turn":"{{turn:1}}","outcome":"answered","text":"Bonjour ! Le dépôt est à jour.","iterations":1,"cost_usd":0.0},"drained":[{"outcome":"answered","text":"Bonjour ! Le dépôt est à jour.","iterations":1}]}
 {"type":"outcome","step":2,"input":"rpc : chat.send","result":{"session":"{{session:1}}","turn":"{{turn:2}}","outcome":"answered","text":"⛔ Message retenu par le hook `garde-message` : ce message demande une suppression totale","iterations":0,"cost_usd":0.0},"drained":[{"outcome":"answered","text":"⛔ Message retenu par le hook `garde-message` : ce message demande une suppression totale","iterations":0}]}
-{"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":"main","episode":0}
+{"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"message","session":"{{session:1}}","seq":1,"role":"user","text":"bonjour"}
 {"type":"message","session":"{{session:1}}","seq":2,"role":"assistant","text":"Bonjour ! Le dépôt est à jour."}
 {"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}

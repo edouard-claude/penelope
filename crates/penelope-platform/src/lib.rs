@@ -29,6 +29,11 @@ pub mod service;
 pub mod terminal;
 pub mod watcher;
 
+/// Verrou non bloquant. La fermeture du descripteur libère le créneau, même sur panne.
+#[cfg(unix)]
+pub fn try_exclusive(file: &std::fs::File) -> bool {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok()
+}
 pub use dirs::{Dir, Directories, RootedDirs, resolve_directories, slugify, validate_slug};
 pub use image::ImageShrinker;
 pub use power::{PowerManager, SleepGuard};
