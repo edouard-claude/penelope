@@ -18,9 +18,12 @@ impl NativeToolExecutor {
             }
             "read_terminal" => crate::terminals::tool(&s.platform.dirs.state(), args)
                 .map_err(ToolError::Invalid)?,
-            "session_notes" => penelope_vault::session_notes::tool(s, &self.env.session_id, args)
-                .await
-                .map_err(ToolError::Invalid)?,
+            "session_notes" => {
+                let trust = self.turn_trust().await?;
+                penelope_vault::session_notes::tool_in(s, &self.env.session_id, args, &trust)
+                    .await
+                    .map_err(ToolError::Invalid)?
+            }
             "session_metadata" => {
                 let op = penelope_kernel::session::MetadataOp::parse(&str_arg(args, "op")?)
                     .ok_or_else(|| ToolError::Invalid("op inconnue".into()))?;

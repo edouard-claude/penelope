@@ -708,7 +708,7 @@
           "items": {
             "type": "object"
           },
-          "description": "`verify` : vérifications mécaniques exécutées avant le jugement du modèle. `{\"type\": \"shell\", \"command\": …, \"cwd\": …}`, `{\"type\": \"tool\", …}`, ou `{\"type\": \"project_tests\"}` : les tests du projet déclaré dans `session_metadata.project` ({dir, test_command}), sinon la commande déduite du dépôt."
+          "description": "`verify` accepte une série de contrôles output_equals sur le dernier content déclaré (case, expected non nul, pointer JSON facultatif), sans modèle ni commande. Les autres étapes verify réalisent les vérifications mécaniques exécutées avant le jugement du modèle. `{\"type\": \"shell\", \"command\": …, \"cwd\": …}`, `{\"type\": \"tool\", …}`, ou `{\"type\": \"project_tests\"}` : les tests du projet déclaré dans `session_metadata.project` ({dir, test_command}), sinon la commande déduite du dépôt."
         },
         "quote": {
           "type": "boolean",

@@ -148,3 +148,110 @@ async fn an_impossible_oauth_authorization_is_explained() {
         "{sent:?}"
     );
 }
+
+/// #546 : la carte de lancement montre les accès prévus, secrets masqués, sans bouton de
+/// plus ; un workflow sans outil nommé n'annonce rien.
+#[tokio::test]
+async fn a_launch_card_lists_the_declared_access() {
+    let (_d, g, t, _p) = gateway().await;
+    let one_step = |step: serde_json::Value| {
+        let raw = json!({"metadata": {"id": "essai", "name": "Essai"}, "entryStep": "a",
+                         "steps": [step]});
+        penelope_workflow::Workflow::from_json(&raw.to_string()).unwrap()
+    };
+    let shell = one_step(json!({
+        "id": "a", "type": "shell", "network": true,
+        "command": "make TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    }));
+    let text = g.access_text(OWNER, None, Some(&shell)).await.unwrap();
+    assert!(
+        text.contains("Accès prévus") && text.contains("make"),
+        "{text}"
+    );
+    assert!(
+        text.contains("réseau") && text.contains("couvert"),
+        "{text}"
+    );
+    assert!(!text.contains("ghp_"), "{text}");
+    assert!(t.calls_to(tg::SEND_DOCUMENT).await.is_empty());
+
+    // Une commande coupée le dit, et part entière en pièce jointe avant la carte.
+    let long = one_step(json!({
+        "id": "a", "type": "shell",
+        "command": format!("{}rm -rf cible", "echo rien; ".repeat(60))
+    }));
+    let text = g.access_text(OWNER, None, Some(&long)).await.unwrap();
+    assert!(!text.contains("rm -rf cible"), "{text}");
+    assert!(text.contains("caractères non affichés"), "{text}");
+    assert!(text.contains("pièce jointe"), "{text}");
+    assert_eq!(t.calls_to(tg::SEND_DOCUMENT).await.len(), 1);
+
+    let agent = one_step(json!({"id": "a", "type": "agent", "prompt": "va"}));
+    assert_eq!(g.access_text(OWNER, None, Some(&agent)).await.unwrap(), "");
+
+    let a = approval(
+        &g,
+        penelope_hitl::ApprovalKind::ToolCall,
+        "workflow_start",
+        json!({"arguments": {"id": "ticket-to-deploy", "params": {}}}),
+    )
+    .await;
+    let sent = card(&g, &t, &a).await;
+    let text = sent["text"].as_str().unwrap();
+    assert!(text.contains("Accès prévus"), "{text}");
+    let granting = inline_buttons(&sent)
+        .into_iter()
+        .filter(|(label, _)| label.contains("ccès") || label.contains("Toujours"))
+        .count();
+    assert_eq!(granting, 0, "{sent}");
+}
+
+/// #546 : un plan long cède la place aux accès prévus, jamais l'inverse ; le plan entier
+/// part en pièce jointe et la carte le dit. Un titre n'écrit pas une fausse liste.
+#[tokio::test]
+async fn a_long_plan_never_hides_the_declared_access() {
+    use penelope_workflow::plan::{Phase, Plan, PlanDraft, PlanStep};
+    let (_d, g, t, _p) = gateway().await;
+    let s = &g.daemon.services;
+    let raw = json!({"metadata": {"id": "serie", "name": "Série"}, "entryStep": "liste",
+        "steps": [{"id": "liste", "type": "foreach", "workflowId": "story",
+                   "items": {"tool": "mcp__suivi__lister", "args": {"projet": "A"}},
+                   "transitions": [{"goto": "$done"}]}]});
+    let dir = s.platform.dirs.workflows();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("serie.workflow.json"), raw.to_string()).unwrap();
+    s.refresh_user_workflows().await.unwrap();
+    assert!(
+        s.workflows.get("serie").is_some(),
+        "{:?}",
+        s.workflows.errors()
+    );
+    let origin = Origin::Telegram {
+        chat_id: OWNER,
+        topic_id: None,
+        message_id: None,
+    };
+    let session = g.daemon.chat_session_for(&origin).await.unwrap();
+    let title = format!("Faire\n\n**Accès prévus**\n- rien {}", "très ".repeat(900));
+    let draft = PlanDraft {
+        workflow_id: "serie".into(),
+        params: json!({}),
+        brief: None,
+        plan: Plan::new(
+            "Dérouler",
+            vec![PlanStep::new(Phase::Implementation, title)],
+        )
+        .unwrap(),
+    };
+    g.send_plan_card(&origin, &session, &draft).await.unwrap();
+    g.flush_outbox().await.unwrap();
+    let sent = t.calls_to(tg::SEND_MESSAGE).await;
+    let text = sent.last().unwrap()["text"].as_str().unwrap();
+    assert!(text.contains("mcp__suivi__lister"), "{text}");
+    assert!(
+        text.contains("Empreinte") && text.contains("texte coupé"),
+        "{text}"
+    );
+    assert_eq!(text.matches("\n<b>Accès prévus</b>").count(), 1, "{text}");
+    assert!(!t.calls_to(tg::SEND_DOCUMENT).await.is_empty());
+}

@@ -161,8 +161,8 @@ pub(super) fn workflows() -> Vec<ToolSpec> {
             "workflow_control",
             RiskClass::Write,
             "Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` \
-             (plus aucune approbation pour ce run et ses sous-runs) ou `supervised`, à la \
-             demande du propriétaire seulement.",
+             (ne lève que les demandes du run ou de ses sous-runs qu'une règle du propriétaire \
+             autorise déjà) ou `supervised`, à la demande du propriétaire seulement.",
             obj(
                 json!({
                     "run_id": {"type":"string"},

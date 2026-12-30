@@ -593,10 +593,9 @@ async fn approvals_flow_over_rpc() {
     assert_eq!(resp.error.unwrap().code, CONFLICT);
 }
 
-/// #346 : `wf control <run> autonomous` rend le run autonome et lève l'approbation qu'il
-/// attendait ; `move` change sa destination ; `supervised` le remet sous supervision.
+/// #546 : sans règle du propriétaire, aucun changement de mode ne lève une carte.
 #[tokio::test]
-async fn a_run_made_autonomous_releases_its_pending_approval() {
+async fn switching_modes_never_approves_a_pending_call() {
     let (_d, r) = rpc().await;
     let s = r.services();
     let wf = penelope_workflow::Workflow::from_json(
@@ -637,10 +636,13 @@ async fn a_run_made_autonomous_releases_its_pending_approval() {
     .result
     .unwrap();
     assert_eq!(v["autonomous"], true, "{v}");
-    assert_eq!(v["released"], json!([a.id.0]), "{v}");
-    let decided = s.approvals.get(a.id.0.as_str()).await.unwrap().unwrap();
-    assert_eq!(decided.state, penelope_hitl::ApprovalState::Approved);
-    assert_eq!(decided.decided_via.as_deref(), Some("autonomie"));
+    assert_eq!(v["released"], json!([]));
+    assert_eq!(v["pending"], json!([a.id.0]));
+    let pending = || s.approvals.get(a.id.0.as_str());
+    assert_eq!(
+        pending().await.unwrap().unwrap().state,
+        penelope_hitl::ApprovalState::Pending
+    );
 
     let v = call(
         &r,
@@ -660,6 +662,10 @@ async fn a_run_made_autonomous_releases_its_pending_approval() {
     .result
     .unwrap();
     assert_eq!(v["autonomous"], false);
+    assert_eq!(
+        pending().await.unwrap().unwrap().state,
+        penelope_hitl::ApprovalState::Pending
+    );
     assert!(!penelope_app::autonomy::is_autonomous(s, &run.id).await);
 }
 

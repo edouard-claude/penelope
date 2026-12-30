@@ -21,7 +21,7 @@ command = "cargo"
 args    = ["fmt", "--check", "--", "{file}"]
 cwd     = "{workspace}"
 timeout = "90s"
-sandbox = "workspace-write"   # readonly | workspace-write
+sandbox = "workspace-write"   # read-only | workspace-write
 on_failure = "continue"       # continue | block
 deliver = "note"              # note | card | silent
 env     = { TOKEN = "${SECRET:mon_jeton}" }
@@ -84,9 +84,9 @@ verdict JSON :
 
 - `{"verdict": "deny", "reason": "…"}` : l'appel est refusé, le motif va au modèle ;
 - `{"verdict": "ask", "reason": "…"}` : une carte est forcée, même si une règle
-  « Toujours » ou le mode `auto` l'aurait laissé passer ; dans un tour autonome (mission,
-  run autonome), personne ne peut répondre : l'appel est refusé et la mission passe
-  `blocked` avec le motif ;
+  « Toujours » ou le mode `auto` l'aurait laissé passer. Un run, autonome ou non, attend
+  la réponse (#545). Dans une mission, personne ne peut répondre : l'appel est refusé et la
+  mission passe `blocked` avec le motif ;
 - `{"verdict": "args", "args": {…}}` : nouveaux arguments pour **le même outil** ; l'appel
   modifié repasse toute la politique, et finit au moins aussi strict que l'original ;
 - `{"verdict": "continue"}` ou code 0 : rien ne change.

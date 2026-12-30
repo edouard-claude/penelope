@@ -161,6 +161,17 @@ async fn retention_says_when_it_last_ran() {
     );
     set(&s, |c| c.retention.days = 0);
     let c = retention_check(&s).await;
+    assert!(
+        !c.ok
+            && c.detail
+                .contains("générale désactivée, historique 30 j, échantillons 365 j"),
+        "{c:?}"
+    );
+    set(&s, |c| {
+        c.retention.memory_history_days = 0;
+        c.observability.dataset.retention_days = 0;
+    });
+    let c = retention_check(&s).await;
     assert!(c.ok && c.detail.starts_with("désactivée"), "{c:?}");
 }
 

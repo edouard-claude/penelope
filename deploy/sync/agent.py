@@ -35,7 +35,9 @@ label = "app.penelope.sync." + mode
 dest = agents / (label + ".plist")
 with dest.open("xb") as f:
     plistlib.dump(dict(Label=label, ProgramArguments=args, RunAtLoad=True,
-                       **({"ExitTimeOut": 210} if mode == "worker" else {}),
+                       # Le worker finit sa prise avant de quitter : 30 min au plus
+                       # (LIMIT, activity.rs), et 30 s pour publier le résultat.
+                       **({"ExitTimeOut": 1830} if mode == "worker" else {}),
                        **({"StartInterval": 43200, "StartCalendarInterval": {"Hour": 10, "Minute": 15}} if mode == "renew" else {"KeepAlive": True}), ThrottleInterval=10, WorkingDirectory=str(base),
                        EnvironmentVariables={"HF_HUB_OFFLINE":"1","HOME":str(home)},
                        StandardErrorPath=str(base/(mode+".log"))),f)

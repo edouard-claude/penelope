@@ -11,27 +11,6 @@ impl NativeToolExecutor {
         cancel: &penelope_llm::CancelToken,
     ) -> Result<ToolOutcome, ToolError> {
         let started = std::time::Instant::now();
-        let result = match self.dispatch(name, args, cancel).await {
-            Err(e) => Err(self.explain(name, args, e).await),
-            Ok(mut o) => {
-                // Les hooks `post_tool` du propriétaire (#383).
-                let (tool, effective) = if name == "tool_call" {
-                    (
-                        args.get("name").and_then(Value::as_str).unwrap_or(name),
-                        effective_arguments(name, args),
-                    )
-                } else {
-                    (name, args.clone())
-                };
-                self.post_tool_hooks(tool, &effective, &mut o).await;
-                // Un secret lu (fichier, sortie de commande, page) devient une valeur
-                // connue : recopié plus tard dans une commande ou un message, il est
-                // masqué partout où la rédaction passe (issue #134). Rien n'est modifié
-                // de ce qui s'exécute.
-                penelope_observe::redact::learn_secrets(&o.text);
-                Ok(o)
-            }
-        };
         let (tool, effective_args) = if name == "tool_call" {
             (
                 args.get("name").and_then(Value::as_str).unwrap_or(name),
@@ -40,6 +19,30 @@ impl NativeToolExecutor {
         } else {
             (name, args.clone())
         };
+        // Sans provenance enregistrée, un outil externe ne part pas : rien n'a eu lieu,
+        // l'appel peut être refait.
+        let noted = self.observe_source(tool, &effective_args, "").await;
+        let dispatched = match noted {
+            Ok(()) => self.dispatch(name, args, cancel).await,
+            Err(_) => Err(ToolError::Other(format!(
+                "`{tool}` n'est pas parti : la provenance de son résultat n'a pas pu être \
+                 enregistrée. Réessaie."
+            ))),
+        };
+        let result = match dispatched {
+            Err(e) => Err(self.explain(name, args, e).await),
+            Ok(mut o) => {
+                // Les hooks `post_tool` du propriétaire (#383).
+                self.post_tool_hooks(tool, &effective_args, &mut o).await;
+                // Un secret lu (fichier, sortie de commande, page) devient une valeur
+                // connue : recopié plus tard dans une commande ou un message, il est
+                // masqué partout où la rédaction passe (issue #134). Rien n'est modifié
+                // de ce qui s'exécute.
+                penelope_observe::redact::learn_secrets(&o.text);
+                Ok(o)
+            }
+        };
+        let result = self.with_provenance(tool, &effective_args, result).await;
         let (ok, output) = match &result {
             Ok(outcome) => (!outcome.is_error, outcome.value.clone()),
             Err(error) => (false, json!({"error": error.to_string()})),
@@ -61,6 +64,36 @@ impl NativeToolExecutor {
             tracing::warn!(%error, tool, "événement d'outil non enregistré");
         }
         result
+    }
+
+    /// Un contenu externe reconnu à son texte. Si sa provenance ne s'enregistre pas, il ne
+    /// sort pas d'ici. L'outil, lui, a tourné : l'issue est incertaine, le ledger la fait
+    /// trancher au lieu de rejouer l'appel comme neuf.
+    async fn with_provenance(
+        &self,
+        tool: &str,
+        args: &Value,
+        result: Result<ToolOutcome, ToolError>,
+    ) -> Result<ToolOutcome, ToolError> {
+        let text = match &result {
+            Ok(o) => o.text.clone(),
+            Err(e) => e.to_string(),
+        };
+        // Un outil externe par nature est déjà noté.
+        if self.is_external(tool, args, "")
+            || !penelope_vault::turn_trust::framed(&text)
+            || self.observe_source(tool, args, &text).await.is_ok()
+        {
+            return result;
+        }
+        let lost = format!(
+            "`{tool}` a tourné, mais la provenance de son résultat n'a pas pu être \
+             enregistrée : résultat retenu"
+        );
+        Err(match result {
+            Err(e) if !e.uncertain() => ToolError::Other(lost),
+            _ => ToolError::Uncertain(lost),
+        })
     }
 
     /// Arguments d'un appel, validés sans rien exécuter (issue #117) : balisage laissé
@@ -257,6 +290,8 @@ impl ToolExecutor for NativeToolExecutor {
         copy.mcp = self.mcp.clone();
         copy.orchestrator = self.orchestrator.clone();
         copy.admin = self.admin.clone();
+        // Ce que le job lit d'externe expose aussi le tour qui l'a lancé.
+        copy.external = self.external.clone();
         Some(Arc::new(copy))
     }
 

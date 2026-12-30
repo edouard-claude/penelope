@@ -8,6 +8,11 @@
 //! sous-agent vit dans le daemon : un redémarrage pendant l'attente fait échouer le job
 //! en le disant (`LOST_WAITING_ON_BOOT`). Arrêté ou perdu, sa demande est retirée
 //! (`crate::withdrawn`, #464) : sa carte ne reste pas cliquable pour rien.
+//!
+//! Un sous-agent sans job (étape d'un run, appel attendu par son tour) attend de la même
+//! façon (#545) : avant, il échouait en laissant sa demande en attente, et l'accord du
+//! propriétaire n'allait nulle part. Sa demande porte la clé [`DIRECT`] ; elle vaut tant
+//! que l'attente vit dans ce processus ([`is_waiting`]).
 
 use super::*;
 use penelope_executor::jobs;
@@ -15,8 +20,43 @@ use penelope_executor::jobs;
 /// Battement de la lecture de la décision.
 const POLL: Duration = Duration::from_millis(250);
 
+/// Valeur de `approval.child.<id>` pour un sous-agent sans job.
+pub(crate) const DIRECT: &str = "direct";
+
+/// Les demandes qu'un sous-agent sans job attend en ce moment dans ce processus.
+static LIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Un sous-agent sans job attend-il encore cette décision ? Non après un redémarrage ou
+/// une étape arrêtée par son délai : la demande n'a plus de demandeur.
+pub(crate) fn is_waiting(approval_id: &str) -> bool {
+    LIVE.lock()
+        .map(|l| l.iter().any(|id| id == approval_id))
+        .unwrap_or(true)
+}
+
+/// L'attente, retirée de [`LIVE`] même si sa tâche est abandonnée.
+struct Live<'a>(&'a str);
+
+impl<'a> Live<'a> {
+    fn enter(id: &'a str) -> Live<'a> {
+        if let Ok(mut l) = LIVE.lock() {
+            l.push(id.to_string());
+        }
+        Live(id)
+    }
+}
+
+impl Drop for Live<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut l) = LIVE.lock() {
+            l.retain(|id| id != self.0);
+        }
+    }
+}
+
 pub(super) struct Waiting<'a> {
-    pub job: &'a str,
+    /// Le job d'arrière-plan qui porte le sous-agent, s'il y en a un.
+    pub job: Option<&'a str>,
     pub run_id: Option<&'a str>,
     pub kind: &'a str,
     pub task: &'a str,
@@ -50,14 +90,29 @@ pub(super) async fn await_owner(
 ) -> Result<(), String> {
     let s = &d.services;
     let store = jobs::store(s);
+    if w.job.is_none() && d.workflows.ports.messenger.get().is_none() {
+        // Sans canal (process enfant), personne ne verrait la carte : l'attendre
+        // tiendrait le tour pour rien.
+        if let Some(a) = s.approvals.get(w.approval_id).await.ok().flatten() {
+            let why = "le sous-agent qui la posait ne peut pas attendre ici";
+            let _ = crate::withdrawn::withdraw(s, None, &a, why).await;
+        }
+        return Err("le sous-agent a demandé un outil soumis à approbation".into());
+    }
+    let _live = Live::enter(w.approval_id);
     let _ = s
-        .kv_set(&jobs::child_approval_key(w.approval_id), w.job)
+        .kv_set(
+            &jobs::child_approval_key(w.approval_id),
+            w.job.unwrap_or(DIRECT),
+        )
         .await;
     let _ = s.approvals.note_child(w.approval_id, w.kind, w.task).await;
-    let _ = store.set_waiting(w.job, true).await;
+    if let Some(job) = w.job {
+        let _ = store.set_waiting(job, true).await;
+    }
     send_card_once(d, w.run_id, w.approval_id).await;
     tracing::info!(
-        job = w.job,
+        job = w.job.unwrap_or(DIRECT),
         approval = w.approval_id,
         "sous-agent en attente d'accord"
     );
@@ -81,6 +136,8 @@ pub(super) async fn await_owner(
         }
         tokio::time::sleep(POLL).await;
     }
-    let _ = store.set_waiting(w.job, false).await;
+    if let Some(job) = w.job {
+        let _ = store.set_waiting(job, false).await;
+    }
     Ok(())
 }

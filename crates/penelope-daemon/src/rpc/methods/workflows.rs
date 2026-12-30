@@ -35,7 +35,10 @@ impl Rpc {
                     .workflows
                     .get(&id)
                     .ok_or_else(|| anyhow::anyhow!("workflow `{id}` introuvable"))?;
-                Ok(json!({"definition": w, "graph": w.render_graph()}))
+                let access =
+                    penelope_orchestrator::workflow::inventory(&context_of(&self.daemon), &w)
+                        .await?;
+                Ok(json!({"definition": w, "graph": w.render_graph(), "access": access}))
             }
             method::WF_VALIDATE => {
                 let raw = required_str(p, "json")?;
@@ -71,17 +74,12 @@ impl Rpc {
                 let id = required_str(p, "id")?;
                 let params = p.get("params").cloned().unwrap_or(json!({}));
                 let origin = penelope_app::helpers::owner_origin_of(&self.daemon.services);
-                let run = penelope_orchestrator::workflow::start_run(
-                    &context_of(&self.daemon),
-                    &id,
-                    params,
-                    &origin,
-                    None,
-                    0,
-                )
-                .await
-                .map_err(anyhow::Error::msg)?;
-                Ok(serde_json::to_value(run)?)
+                let cx = context_of(&self.daemon);
+                let run =
+                    penelope_orchestrator::workflow::start_run(&cx, &id, params, &origin, None, 0)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                penelope_orchestrator::workflow::started(&cx, &run).await
             }
             method::WF_CONTROL => {
                 let run = required_str(p, "run")?;
@@ -109,19 +107,11 @@ impl Rpc {
                     .await?;
                     return Ok(json!({"run": run, "answered": choice}));
                 }
-                // Autonomie (#346) : `autonomous` lève aussi les approbations déjà posées
-                // par le run et ses sous-runs ; `supervised` les rétablit pour la suite.
+                // Changer le mode ne signe aucune carte : une règle déjà posée, si (#546).
                 if matches!(op.as_str(), "autonomous" | "supervised") {
-                    penelope_app::autonomy::set(s, &run, op == "autonomous").await?;
-                    let mut released = Vec::new();
-                    for id in penelope_orchestrator::workflow::pending_of_autonomous(s).await? {
-                        let d = penelope_hitl::Decision::approve_once("autonomie");
-                        if self.decide_and_resume(&id, &d).await.is_ok() {
-                            released.push(id);
-                        }
-                    }
-                    return Ok(json!({"run": run, "autonomous": op == "autonomous",
-                                     "released": released}));
+                    let cx = context_of(&self.daemon);
+                    let on = op == "autonomous";
+                    return penelope_orchestrator::workflow::set_autonomy(&cx, &run, on).await;
                 }
                 // Nouvelle destination du run et de ses sous-runs (#346).
                 if op == "move" {

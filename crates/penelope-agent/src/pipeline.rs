@@ -13,10 +13,11 @@ use decide::{
     DescribedCall, GuardContext, GuardStop, Refusal, Suspension, call_chain, nested_ask,
     run_call_guards,
 };
-use hooks::Gated;
+pub use hooks::{BY_RULE, CallScope, Gated, args_digest, asked_by_hook};
 use judge::JudgeStep;
 use policy::PolicyStage;
 pub use policy::{ApprovalMode, declared_allow, local_draft_allow};
+pub use policy::{Verdict, VerdictLayer};
 use sample::{Issue, Seen};
 
 /// Résolution des appels en attente.
@@ -380,15 +381,6 @@ impl AgentLoop {
                     answer,
                 }));
             }
-            Some(GuardStop::Approved) => {
-                return Ok(Decided::Step(Step::Execute {
-                    call: described.call,
-                    info: described.info,
-                    parallel: false,
-                    id: described.context.call_id,
-                    note: None,
-                }));
-            }
         }
         let DescribedCall {
             call,
@@ -396,51 +388,29 @@ impl AgentLoop {
             context,
         } = described;
 
-        // 4. Politique et approbation, sur les arguments de l'outil visé : par
-        // `tool_call`, ceux de l'appel interne (#110), sinon une règle
-        // « Toujours » couvrirait l'outil entier.
-        let effective_args = crate::effective_arguments(&call.name, &call.arguments);
-        let policy_workspace = execute.policy_workspace();
-        let mut verdict =
-            PolicyStage::evaluate(s, spec, policy_workspace.as_deref(), &info, &effective_args)
-                .await?;
-        // 4 ter. Un fichier local joint par référence (#310) sort de la machine : jamais
-        // sans carte, quelle que soit la classe de l'outil ou une règle « Toujours ».
-        if verdict.decision == PolicyDecision::Auto && carries_file(&effective_args) {
-            verdict.decision = PolicyDecision::Ask;
-            verdict.layer = policy::VerdictLayer::Default;
-            verdict.reason = "un fichier local part vers un outil (`$file_base64`)".into();
-        }
-        // 4 bis. Hooks `pre_tool` du propriétaire (#384) : après la politique, ils ne
-        // peuvent que resserrer ; des arguments modifiés repassent la politique.
-        let (call, effective_args, verdict, note) = match self
-            .pre_tool_hooks(
-                spec,
-                policy_workspace.as_deref(),
-                &info,
-                call,
-                effective_args,
-                verdict,
-            )
+        let scope = CallScope::from(spec);
+        let (call, info, effective_args, verdict, note) =
+            match scope.authorize(s, execute, call, info).await? {
+                Gated::Go {
+                    call,
+                    info,
+                    args,
+                    verdict,
+                    rewritten_by,
+                } => {
+                    let note = rewritten_by.map(|hook| hooks::rewrite_note(&hook, &args));
+                    (call, info, args, verdict, note)
+                }
+                Gated::Refused(call, text) => return Ok(Decided::Step(Step::Record(call, text))),
+            };
+        if matches!(
+            verdict.decision,
+            PolicyDecision::Ask | PolicyDecision::AskTwice
+        ) && let Some(a) = s
+            .approvals
+            .find_for_call(scope.session, &context.call_id.0)
             .await?
-        {
-            Gated::Go {
-                call,
-                args,
-                verdict,
-                rewritten_by,
-            } => {
-                let note = rewritten_by.map(|hook| hooks::rewrite_note(&hook, &args));
-                (call, args, verdict, note)
-            }
-            Gated::Refused(call, text) => return Ok(Decided::Step(Step::Record(call, text))),
-        };
-        // 4 quater. Reprise d'un appel réécrit (#446) : le transcript l'a rendu tel que le
-        // modèle l'a émis, ses hooks viennent de repasser. L'accord déjà donné vaut si la
-        // réécriture redonne les arguments de sa carte ; sinon une carte nouvelle les montre.
-        if note.is_some()
-            && verdict.decision != PolicyDecision::Deny
-            && self.approved_as(spec, &context, &effective_args).await?
+            && scope.covers(&a, &info, &effective_args, &call.arguments, &verdict)
         {
             return Ok(Decided::Step(Step::Execute {
                 call,
@@ -450,7 +420,7 @@ impl AgentLoop {
                 note,
             }));
         }
-
+        let policy_workspace = execute.policy_workspace();
         if let Some(refusal) = nested_ask(&context, verdict.decision, &verdict.reason) {
             return Ok(Decided::Step(Step::Record(call, refusal.text())));
         }

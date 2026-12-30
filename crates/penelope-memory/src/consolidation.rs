@@ -97,7 +97,7 @@ pub const LEGACY_ORIGIN_REJECTIONS: &[&str] = &[
 pub fn gate(g: &CandidateGroup, gates: &PromotionGates) -> Gate {
     // Les origines `untrusted` et `system` sont exclues **avant** toute construction de
     // prompt : elles ne doivent même pas atteindre le modèle de consolidation.
-    if !g.origins.iter().any(|o| o.can_be_promoted()) {
+    if g.origins.is_empty() || !g.origins.iter().all(|o| o.can_be_promoted()) {
         return Gate::Reject("origine non promouvable (contenu non fiable ou système)".into());
     }
 

@@ -196,16 +196,36 @@ pub async fn call_limited(
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?
         .ok_or_else(|| CliError::DaemonUnreachable("réponse vide".into()))?;
 
-    let resp: RpcResponse = serde_json::from_str(&line)
+    let reply = serde_json::from_str(&line)
         .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
-    match (resp.result, resp.error) {
-        (Some(v), None) => Ok(v),
-        (_, Some(e)) => Err(CliError::Rpc {
+    settle(method, reply)
+}
+
+/// Résultat d'une enveloppe. Un `result` nul est une réponse, son absence non : une
+/// enveloppe sans `result` ni `error` passait pour un succès (#551). `doctor` rend une
+/// liste ; toute autre forme se lisait comme un diagnostic sans défaut.
+fn settle(method: &str, reply: Value) -> CliResult<Value> {
+    let answered = reply.get("result").is_some();
+    let resp: RpcResponse = serde_json::from_value(reply)
+        .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
+    if let Some(e) = resp.error {
+        return Err(CliError::Rpc {
             code: e.code,
             message: e.message,
-        }),
-        _ => Ok(Value::Null),
+        });
     }
+    if !answered {
+        return Err(CliError::Io(
+            "réponse invalide : ni résultat ni erreur".into(),
+        ));
+    }
+    let result = resp.result.unwrap_or(Value::Null);
+    if method == penelope_kernel::api::method::DOCTOR && !result.is_array() {
+        return Err(CliError::Io(
+            "réponse invalide : liste de contrôles attendue".into(),
+        ));
+    }
+    Ok(result)
 }
 
 /// Appelle une méthode en flux : chaque notification est passée à `on_event`, la
@@ -244,16 +264,7 @@ pub async fn call_stream(
             }
             continue;
         }
-        let resp: RpcResponse = serde_json::from_value(v)
-            .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
-        return match (resp.result, resp.error) {
-            (Some(v), None) => Ok(v),
-            (_, Some(e)) => Err(CliError::Rpc {
-                code: e.code,
-                message: e.message,
-            }),
-            _ => Ok(Value::Null),
-        };
+        return settle(method, v);
     }
     Err(CliError::DaemonUnreachable(
         "connexion fermée avant la réponse".into(),
@@ -350,6 +361,81 @@ mod tests {
         assert_eq!(e.exit_code(), c::DAEMON_UNRESPONSIVE);
         assert!(e.hint().unwrap().contains("--timeout"));
         hold.abort();
+    }
+
+    /// #551. Mêmes cas que le compagnon, 10 ms par seconde. Après chaque erreur, un
+    /// nouvel essai aboutit.
+    #[tokio::test]
+    async fn doctor_deadline_and_bad_responses() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let sock = dir.path().join("rpc.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let limit = limit_of(None, "doctor").unwrap() / 100;
+        let valid = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}\n";
+        let head = "{\"jsonrpc\":\"2.0\",\"id\":1,";
+        type Check = fn(&CliResult<Value>) -> bool;
+        let ok: Check = |r| matches!(r, Ok(v) if *v == serde_json::json!([]));
+        let late: Check = |r| matches!(r, Err(CliError::DaemonUnresponsive(_)));
+        let closed: Check = |r| matches!(r, Err(CliError::DaemonUnreachable(_)));
+        let invalid: Check = |r| matches!(r, Err(CliError::Io(_)));
+        let cases: [(&[(u64, &str)], Check); 9] = [
+            (&[(5, valid)], ok),
+            (&[(35, valid)], ok),
+            (&[(65, valid)], late),
+            (&[(30, head), (30, "\"result\":"), (30, "[]}\n")], late),
+            (&[(0, "")], closed),
+            (&[(0, "{secret}\n")], invalid),
+            (&[(0, "{}\n")], invalid),
+            (&[(0, "{\"jsonrpc\":\"2.0\",\"id\":1}\n")], invalid),
+            (
+                &[(0, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")],
+                invalid,
+            ),
+        ];
+        for (parts, expected) in cases {
+            for (parts, expected) in [(parts, expected), (&[(0, valid)][..], ok)] {
+                let host = async {
+                    let (mut peer, _) = listener.accept().await.unwrap();
+                    BufReader::new(&mut peer)
+                        .read_line(&mut String::new())
+                        .await
+                        .unwrap();
+                    for (seconds, part) in parts {
+                        tokio::time::sleep(std::time::Duration::from_millis(seconds * 10)).await;
+                        let _ = peer.write_all(part.as_bytes()).await;
+                    }
+                };
+                let probe = call_limited(&sock, "doctor", serde_json::json!({}), Some(limit));
+                let (result, ()) = tokio::join!(probe, host);
+                assert!(expected(&result), "{parts:?} : {result:?}");
+            }
+        }
+    }
+
+    /// Un résultat nul reste une réponse ; seule son absence est refusée.
+    #[test]
+    fn a_null_result_is_not_a_missing_one() {
+        let packet = |extra: Value| {
+            let mut v = serde_json::json!({"jsonrpc":"2.0","id":1});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let null = packet(serde_json::json!({"result":null}));
+        assert_eq!(settle("status", null).unwrap(), Value::Null);
+        for empty in [serde_json::json!({}), serde_json::json!({"error":null})] {
+            assert!(matches!(
+                settle("status", packet(empty)),
+                Err(CliError::Io(_))
+            ));
+        }
+        let refused = packet(serde_json::json!({"error":{"code":-32000,"message":"refus"}}));
+        assert!(matches!(
+            settle("status", refused),
+            Err(CliError::Rpc { code: -32000, .. })
+        ));
     }
 
     #[test]

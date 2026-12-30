@@ -478,5 +478,39 @@ fn a_turn_window_stops_at_final_answers() {
     assert!(is_owner_text("Retiens ceci"));
     assert!(!is_owner_text("[déclencheur planifié] veille du matin"));
     assert!(!is_owner_text("[relance] toujours là ?"));
-    assert!(!is_owner_text("voici un mail :\n<<<DONNÉES NON FIABLES\n…"));
+    assert!(!is_owner_text("<<<DONNÉES NON FIABLES\n…"));
+}
+
+/// Un message encadré, ou une session exposée, demande la confirmation exacte : une phrase
+/// proche ne suffit plus à signer un rejet du nom du propriétaire (#542).
+#[tokio::test]
+async fn a_framed_message_only_reclaims_its_exact_statement() {
+    let framed = penelope_observe::injection::wrap_untrusted("mail", "un tiers");
+    let said = "Retiens que nos réunions d'équipe ont lieu le mardi matin à 9 h.";
+    let close = "Réunions d'équipe : mardi matin, 9 h.";
+    let exact = "Les réunions d'équipe ont lieu le mardi matin à 9 h.";
+    // Le message seul suffit, même absent du transcript.
+    let trust = crate::turn_trust::TurnTrust::default();
+    let message = format!("{said}\n\n{framed}");
+    assert_eq!(trust.statement(close, &message), None);
+    assert!(trust.statement(exact, &message).is_some());
+    for (sid, message, exposed, requeued) in [
+        ("s1", said.to_string(), false, 2),
+        ("s2", format!("{said}\n\n{framed}"), false, 1),
+        ("s3", said.to_string(), true, 1),
+    ] {
+        let (_dir, s, clock) = services().await;
+        if exposed {
+            let page = ChatMessage::tool_result("c1", "http_fetch", "page");
+            let history = &s.context.history;
+            history.append(sid, &page, 1, 0, false, None).await.unwrap();
+        }
+        user(&s, sid, &message, 0).await;
+        clock.advance_secs(5);
+        for text in [close, exact] {
+            rejected(&s, text, sid, &format!("episode:{sid}:0"), NOT_ENDORSED).await;
+        }
+        let report = run(&s, true, None).await.unwrap();
+        assert_eq!(report.rejected.requeued, requeued, "{sid} {report:?}");
+    }
 }

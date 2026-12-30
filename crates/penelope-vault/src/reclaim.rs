@@ -23,7 +23,6 @@ use penelope_context::Entry;
 use penelope_kernel::event::EventDraft;
 use penelope_llm::types::Role;
 use penelope_memory::grid::{NOT_ENDORSED, normalized};
-use penelope_memory::owner_quote::owner_statement;
 use penelope_memory::{Candidate, CandidateType, Origin};
 use penelope_store::rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -240,7 +239,10 @@ async fn reclaim_rejected(s: &Services, dry_run: bool) -> anyhow::Result<Rejecte
             out.kept += 1;
             continue;
         }
-        match messages.iter().find_map(|m| owner_statement(&c.text, m)) {
+        // Message encadré ou session exposée : la même confirmation exacte qu'à l'écriture.
+        let sid = c.session_id.as_deref().unwrap_or_default();
+        let trust = crate::turn_trust::load(s, sid, true).await;
+        match messages.iter().find_map(|m| trust.statement(&c.text, m)) {
             Some(q) => {
                 let quote = penelope_observe::redact::redact(&q);
                 out.items.push(Requeued {
@@ -360,7 +362,7 @@ fn turn_window(entries: Vec<Entry>, seq: i64) -> Vec<Entry> {
 fn is_owner_text(text: &str) -> bool {
     !(text.starts_with("[déclencheur")
         || text.starts_with("[relance]")
-        || text.contains("<<<DONNÉES NON FIABLES"))
+        || crate::turn_trust::owner_words(text).is_empty())
 }
 
 // ---------------------------------------------------------------- fiche

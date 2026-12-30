@@ -787,8 +787,8 @@ pub enum WfCmd {
     /// `pause`, `resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`,
     /// `answer --choice <choix> [--input <texte>]` pour une étape qui pose une question, ou
     /// `budget --usd <montant> --tokens <nombre> --cached-tokens <nombre> --minutes <durée>
-    /// --iterations <nombre>` pour relever les plafonds du run ; `autonomous` (plus aucune
-    /// approbation, celles en attente levées) ou `supervised` ; `move --chat <id> --topic
+    /// --iterations <nombre>` pour relever les plafonds du run ; `autonomous` (aucun droit
+    /// de plus ; ne lève que les cartes déjà couvertes par une règle) ou `supervised` ; `move --chat <id> --topic
     /// <id>` pour la destination de ses messages (#346).
     Control {
         run: String,

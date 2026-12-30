@@ -267,6 +267,82 @@ async fn a_stream_client_that_leaves_cancels_its_turn() {
     d.handle.shutdown();
 }
 
+/// Client parti avant que son tour soit actif : `closed` se résout à l'instant voulu, sans
+/// dépendre de la vitesse de la machine. Rend l'identifiant du tour, et le tour réclamé si
+/// `claim` est vrai.
+async fn leave_early(
+    d: &Arc<Daemon>,
+    claim: bool,
+) -> (String, Option<penelope_kernel::turn::Turn>) {
+    let rpc = penelope_daemon::rpc::Rpc::new(d.core.clone());
+    let left = std::sync::Mutex::new((String::new(), None));
+    let closed = async {
+        let id: String = d
+            .services
+            .store
+            .read(|c| Ok(c.query_row("SELECT id FROM turn_queue", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        let turn = match claim {
+            true => d.services.turns.claim("runner-test").await.unwrap(),
+            false => None,
+        };
+        *left.lock().unwrap() = (id, turn);
+    };
+    let req = RpcRequest::new(1, method::CHAT_STREAM, json!({"text": "bonjour"}));
+    rpc.handle_streaming(req, &mut Vec::new(), closed)
+        .await
+        .unwrap();
+    left.into_inner().unwrap()
+}
+
+async fn idle() -> (tempfile::TempDir, Arc<Daemon>, Arc<MockProvider>) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(dir.path().to_path_buf(), Arc::new(SystemClock))
+        .await
+        .unwrap();
+    let d = Arc::new(Daemon::from_services(Arc::new(s)));
+    let p = Arc::new(MockProvider::new());
+    d.set_provider_override(p.clone());
+    (dir, d, p)
+}
+
+/// CI de `main` rouge sur macOS (29/12, deux fois) : le client part entre la réclamation du
+/// tour par un runner et son inscription sur le bus. L'annulation se perdait, le tour
+/// tournait et facturait pour personne.
+#[tokio::test]
+async fn a_client_that_leaves_between_claim_and_start_cancels_its_turn() {
+    let (_dir, d, p) = idle().await;
+    p.reply(r#"{"complexity":"low"}"#);
+    p.reply("jamais lu");
+    let (_, turn) = leave_early(&d, true).await;
+    let turn = turn.expect("tour réclamé");
+    let out = penelope_daemon::runner::process(&d, turn, Duration::from_secs(15)).await;
+    assert_eq!(out, penelope_agent::TurnOutcome::Cancelled);
+    assert_eq!(p.call_count(), 0, "aucun appel au fournisseur");
+}
+
+/// Même départ, tour encore en file : personne ne le réclamera, ceux qui attendent son issue
+/// la reçoivent quand même.
+#[tokio::test]
+async fn a_client_that_leaves_before_the_claim_publishes_the_cancellation() {
+    let (_dir, d, _p) = idle().await;
+    let (id, _) = leave_early(&d, false).await;
+    let out = tokio::time::timeout(Duration::from_secs(5), d.bus.wait_for(&id))
+        .await
+        .expect("issue publiée")
+        .unwrap();
+    assert_eq!(out, penelope_agent::TurnOutcome::Cancelled);
+    assert!(
+        d.services
+            .turns
+            .claim("runner-test")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// Du commentaire SSE de MLX à la socket du worker, sans fragment de texte parasite.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mlx_prefill_reaches_the_chat_socket() {

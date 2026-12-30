@@ -347,10 +347,8 @@ fn exercise_companion(d: &Path, url: &str, endpoint: &str) {
                 "historique Mac dupliqué"
             );
             writeln!(sock,"{}",json!({"jsonrpc":"2.0","method":"event","params":{"type":"tool_call","name":"mcp__private","args":{"secret":"hidden"}}})).unwrap();
-            if seen == 0 {
-                tx.send(()).unwrap();
-                wait.recv_timeout(Duration::from_secs(15)).unwrap();
-            }
+            tx.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(15)).unwrap();
             writeln!(sock,"{}",json!({"jsonrpc":"2.0","id":1,"result":{"turn":"t_test","outcome":"answered","text":"Réponse locale"}})).unwrap();
             seen += 1;
             if seen == 2 {
@@ -431,8 +429,16 @@ esac
             let running = surface(json!({"op":"poll"}));
             assert_eq!(running["presence"]["activity"], "mcp");
             assert!(!running.to_string().contains("hidden"));
-            release.send(()).unwrap();
+        } else {
+            // Un arrêt demandé pendant le tour laisse finir la prise et la publie (#548).
+            rx.recv_timeout(Duration::from_secs(12)).unwrap();
+            let pid = local.0.id().to_string();
+            let sent = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
+            assert!(sent.success());
+            thread::sleep(Duration::from_millis(1500));
+            assert!(local.0.try_wait().unwrap().is_none(), "tour abandonné");
         }
+        release.send(()).unwrap();
         for _ in 0..50 {
             if run(cmd("ui").args(["result", id]))["state"] == "answered" {
                 break;
@@ -462,14 +468,6 @@ esac
         json!([])
     );
     daemon.join().unwrap();
-    assert!(
-        Command::new("kill")
-            .arg("-TERM")
-            .arg(local.0.id().to_string())
-            .status()
-            .unwrap()
-            .success()
-    );
     for _ in 0..50 {
         if let Some(status) = local.0.try_wait().unwrap() {
             assert!(status.success());

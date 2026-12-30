@@ -1,8 +1,43 @@
 //! Cycle de vie des serveurs : chargement de `mcp.d`, connexion, pompe, arrêt.
 
 use super::*;
+use penelope_mcp::supervisor::{LifecycleEvent, next_state, should_start_eagerly};
+
+/// Une annulation durant la négociation restitue l'état précédent.
+struct Attempt<'a>(&'a Slot, ServerState);
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        self.0.info(|i| {
+            if i.state == ServerState::Connecting {
+                i.state = self.1;
+            }
+        });
+    }
+}
 
 impl McpSupervisor {
+    /// Même reprise après un échec au démarrage ou la perte de la connexion.
+    fn record_failure(&self, slot: &Slot, error: String, logs: Vec<String>, auth: bool) {
+        let eager = should_start_eagerly(&slot.config());
+        slot.info(|i| {
+            i.backoff.max_failures = self.max_failures;
+            i.backoff.record_failure();
+            i.next_attempt_ms = self.now_ms() + i.backoff.delay_ms() as i64;
+            let event = if auth {
+                LifecycleEvent::AuthNeeded
+            } else {
+                LifecycleEvent::ConnectFailed {
+                    exhausted: i.backoff.exhausted(),
+                    eager,
+                }
+            };
+            i.state = next_state(i.state, event);
+            i.last_error = Some(error);
+            i.last_logs = logs;
+        });
+    }
+
     pub fn new(services: Arc<Services>, connector: Arc<dyn Connector>) -> Arc<McpSupervisor> {
         let dir = services.platform.dirs.mcp_d();
         let max_failures = services.config.config().mcp.max_failures.max(1);
@@ -288,9 +323,13 @@ impl McpSupervisor {
             return Err(why);
         }
 
-        slot.info(|i| i.state = ServerState::Connecting);
         let cfg = slot.config();
-        match self.connect(slot, &cfg).await {
+        let outcome = {
+            let previous = slot.info(|i| std::mem::replace(&mut i.state, ServerState::Connecting));
+            let _attempt = Attempt(slot, previous);
+            self.connect(slot, &cfg).await
+        };
+        match outcome {
             Ok((client, pump)) => {
                 let now_s = self.now();
                 slot.info(|i| {
@@ -298,6 +337,7 @@ impl McpSupervisor {
                     i.backoff.reset();
                     i.next_attempt_ms = 0;
                     i.last_error = None;
+                    i.last_logs.clear();
                     i.last_ok = Some(now_s);
                     i.last_used_ms = self.now_ms();
                     i.protocol = Some(client.version().as_str().to_string());
@@ -320,24 +360,7 @@ impl McpSupervisor {
                 Ok(client)
             }
             Err((e, logs, auth)) => {
-                let now = self.now_ms();
-                let max = self.max_failures;
-                slot.info(|i| {
-                    i.backoff.max_failures = max;
-                    i.backoff.record_failure();
-                    i.next_attempt_ms = now + i.backoff.delay_ms() as i64;
-                    i.state = if auth {
-                        ServerState::AuthRequired
-                    } else if i.backoff.exhausted() {
-                        ServerState::Failed
-                    } else {
-                        ServerState::Connecting
-                    };
-                    i.last_error = Some(e.clone());
-                    if !logs.is_empty() {
-                        i.last_logs = logs;
-                    }
-                });
+                self.record_failure(slot, e.clone(), logs, auth);
                 drop(live);
                 self.persist(slot).await;
                 tracing::warn!(server = %slot.name, error = %e, "connexion MCP en échec");
@@ -664,22 +687,7 @@ impl McpSupervisor {
     /// La connexion est perdue : on la ferme et on compte l'échec.
     pub(super) async fn connection_lost(&self, slot: &Arc<Slot>, e: &McpError) {
         let logs = self.stop_slot(slot).await;
-        let now = self.now_ms();
-        let max = self.max_failures;
-        slot.info(|i| {
-            i.backoff.max_failures = max;
-            i.backoff.record_failure();
-            i.next_attempt_ms = now + i.backoff.delay_ms() as i64;
-            i.state = if i.backoff.exhausted() {
-                ServerState::Failed
-            } else {
-                ServerState::Connecting
-            };
-            i.last_error = Some(e.to_string());
-            if !logs.is_empty() {
-                i.last_logs = logs;
-            }
-        });
+        self.record_failure(slot, e.to_string(), logs, e.needs_auth());
         self.persist(slot).await;
     }
 

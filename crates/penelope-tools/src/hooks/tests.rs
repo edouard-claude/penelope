@@ -251,3 +251,32 @@ fn decisions_follow_the_event_and_allow_never_exists() {
         Decision::Block(_)
     ));
 }
+
+#[test]
+fn the_guide_declares_valid_hooks_and_sandbox_profiles() {
+    let guide = include_str!("../../../../docs/hooks.md");
+    let examples: Vec<_> = guide
+        .split("```toml\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect();
+    assert!(examples.len() >= 2);
+    for example in &examples {
+        let hook = parse("guide", example).unwrap();
+        assert_eq!(hook.sandbox.effective("readonly"), "readonly");
+    }
+    let example = examples[0];
+    let declaration = example
+        .lines()
+        .find(|line| line.starts_with("sandbox"))
+        .unwrap();
+    let (_, choices) = declaration.split_once('#').unwrap();
+    let profiles: Vec<_> = choices
+        .split('|')
+        .map(|choice| {
+            let raw = example.replace(declaration, &format!("sandbox = \"{}\"", choice.trim()));
+            parse("guide", &raw).unwrap().sandbox
+        })
+        .collect();
+    assert_eq!(profiles, [Sandbox::ReadOnly, Sandbox::WorkspaceWrite]);
+}

@@ -440,3 +440,33 @@ fn safari_authorization_is_scoped_to_the_system_mcp_driver() {
         assert!(rules.starts_with(&seatbelt_profile(profile)));
     }
 }
+
+#[test]
+fn inventory_corruption_blocks_all_mutations() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = KeychainStore::with_program(dir.path(), &faithful_security(dir.path()));
+    assert!(store.list().unwrap().is_empty());
+    store.set("one", "value").unwrap();
+    std::fs::write(&store.index, b"{").unwrap();
+    assert!(store.list().is_err());
+    assert!(store.set("one", "replacement").is_err());
+    assert!(store.delete("one").is_err());
+    assert_eq!(std::fs::read(&store.index).unwrap(), b"{");
+    assert_eq!(store.get("one").unwrap().as_deref(), Some("value"));
+}
+
+#[test]
+fn inventory_serializes_concurrent_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = faithful_security(dir.path());
+    std::thread::scope(|scope| {
+        for name in ["a", "b", "c"] {
+            let store = KeychainStore::with_program(dir.path(), &fake);
+            scope.spawn(move || store.set(name, "test").unwrap());
+        }
+    });
+    let store = KeychainStore::with_program(dir.path(), &fake);
+    assert_eq!(store.list().unwrap(), ["a", "b", "c"]);
+    std::fs::remove_file(&store.index).unwrap();
+    assert!(store.list().is_err());
+}

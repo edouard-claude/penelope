@@ -56,6 +56,8 @@ pub struct Artifact {
     pub id: String,
     pub kind: String,
     pub media_type: Option<String>,
+    /// Nom du fichier reçu, posé par le canal qui le range : il marque un contenu de tiers,
+    /// que `artifact_read` encadre partout. Un artefact produit par un outil n'en a pas.
     pub filename: Option<String>,
     pub bytes: u64,
     pub head: String,
@@ -147,6 +149,53 @@ impl HistoryStore {
                     out.push(r?);
                 }
                 out.reverse();
+                Ok(out)
+            })
+            .await
+    }
+
+    /// Une page du transcript après `after_seq`, sans le texte des résultats d'outils :
+    /// SQLite y cherche `marks` sur place, et le message rendu ne porte que la première
+    /// marque si l'une d'elles y figure. De quoi parcourir une session entière sans en
+    /// charger les pages et les fichiers lus (issue #542).
+    pub async fn outline(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+        limit: usize,
+        marks: [&'static str; 2],
+    ) -> penelope_store::Result<Vec<(i64, ChatMessage)>> {
+        let sid = session_id.to_string();
+        self.store
+            .read(move |c| {
+                let mut st = c.prepare(
+                    "SELECT seq, role, CASE WHEN role = 'tool' THEN '' ELSE content END,
+                            tool_call_id, tool_name,
+                            role = 'tool' AND (instr(content, ?4) > 0 OR instr(content, ?5) > 0)
+                     FROM messages WHERE session_id = ?1 AND seq > ?2 AND sealed != 2
+                     ORDER BY seq LIMIT ?3",
+                )?;
+                let rows = st.query_map(
+                    params![sid, after_seq, limit as i64, marks[0], marks[1]],
+                    |r| {
+                        let role: String = r.get(1)?;
+                        let content: String = r.get(2)?;
+                        let mut message = deserialise_content(
+                            Role::parse(&role).unwrap_or(Role::User),
+                            &content,
+                            r.get(3)?,
+                            r.get(4)?,
+                        );
+                        if r.get(5)? {
+                            message.content = vec![Content::text(marks[0])];
+                        }
+                        Ok((r.get(0)?, message))
+                    },
+                )?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
                 Ok(out)
             })
             .await
@@ -268,7 +317,8 @@ impl HistoryStore {
 
     // ------------------------------------------------------------- artefacts
 
-    /// Externalise un payload volumineux.
+    /// Externalise un payload volumineux. `filename` est réservé aux fichiers reçus
+    /// ([`Artifact::filename`]).
     pub async fn put_artifact(
         &self,
         session_id: Option<&str>,

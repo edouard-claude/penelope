@@ -414,42 +414,38 @@ impl EventLog {
     pub async fn purge_session(&self, session_id: &str, reason: &str) -> Result<u64> {
         let sid = session_id.to_string();
         let reason = reason.to_string();
-        let reason_for_write = reason.clone();
+        let log = self.clone();
+        self.commit_with_events(move |tx| {
+            let (n, draft) = log.purge_session_in(tx, &sid, &reason)?;
+            Ok((n, vec![draft]))
+        })
+        .await
+    }
+
+    /// Le propriétaire de la transaction ajoute le brouillon avec commit_with_events.
+    pub fn purge_session_in(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        sid: &str,
+        reason: &str,
+    ) -> penelope_store::Result<(u64, EventDraft)> {
         let ts = self.clock.now_rfc3339();
-        let n = self
-            .store
-            .write(move |tx| {
-                let reason = reason_for_write;
-                let ids: Vec<(i64, String)> = {
-                    let mut st = tx.prepare("SELECT id, hash FROM events WHERE session_id = ?1")?;
-                    let rows =
-                        st.query_map([&sid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-                    let mut v = Vec::new();
-                    for r in rows {
-                        v.push(r?);
-                    }
-                    v
-                };
-                for (id, hash) in &ids {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO event_purges(event_id, purged_at, original_hash, reason)
-                         VALUES(?1,?2,?3,?4)",
-                        params![id, ts, hash, reason],
-                    )?;
-                    tx.execute(
-                        "UPDATE events SET payload = '{\"purged\":true}' WHERE id = ?1",
-                        params![id],
-                    )?;
-                }
-                Ok(ids.len() as u64)
-            })
-            .await?;
-        self.append(EventDraft::new(
-            "audit.purge",
-            json!({"session_id": session_id, "events": n, "reason": reason}),
+        tx.execute(
+            "INSERT OR IGNORE INTO event_purges(event_id,purged_at,original_hash,reason)
+            SELECT id,?2,hash,?3 FROM events WHERE session_id=?1",
+            params![sid, ts, reason],
+        )?;
+        let n = tx.execute(
+            r#"UPDATE events SET payload='{"purged":true}' WHERE session_id=?1"#,
+            [sid],
+        )? as u64;
+        Ok((
+            n,
+            EventDraft::new(
+                "audit.purge",
+                json!({"session_id":sid,"events":n,"reason":reason}),
+            ),
         ))
-        .await?;
-        Ok(n)
     }
 
     pub async fn count(&self) -> Result<i64> {

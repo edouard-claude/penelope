@@ -341,6 +341,50 @@ impl EffectLedger {
             .map_err(KernelError::from)
     }
 
+    /// Résultat d'un effet déjà terminé pour cette étape d'un run : la reprise le rejoue
+    /// sans redemander ni autorisation ni hook, puisque rien ne repart (#545). `step_id`
+    /// doit être propre à la visite.
+    pub async fn completed_step(&self, run_id: &str, step_id: &str) -> Result<Option<Value>> {
+        self.completed_where(
+            "run_id = ?1 AND step_id = ?2 ORDER BY updated_at DESC",
+            [run_id.to_string(), step_id.to_string()],
+        )
+        .await
+    }
+
+    /// Même lecture par la clé d'idempotence : exactement ce que [`Self::plan`] rejouerait.
+    pub async fn completed(&self, spec: &EffectSpec) -> Result<Option<Value>> {
+        self.completed_where(
+            "idem_key = ?1 AND ?2 = ''",
+            [spec.idem_key(), String::new()],
+        )
+        .await
+    }
+
+    async fn completed_where(
+        &self,
+        filter: &'static str,
+        args: [String; 2],
+    ) -> Result<Option<Value>> {
+        let raw: Option<Option<String>> = self
+            .store
+            .read(move |c| {
+                Ok(c.query_row(
+                    &format!(
+                        "SELECT result FROM effects WHERE state = 'completed' AND {filter} LIMIT 1"
+                    ),
+                    args,
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+            .await?;
+        Ok(raw.map(|r| {
+            r.and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null)
+        }))
+    }
+
     /// Un effet idempotent peut être perdu puis rejoué sans dommage : ses transitions
     /// n'ont pas besoin d'être durables contre la machine (#75).
     async fn needs_durability(&self, id: &EffectId) -> Result<bool> {

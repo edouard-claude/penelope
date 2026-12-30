@@ -92,19 +92,59 @@ impl KeychainStore {
         format!("penelope.{name}")
     }
 
-    fn read_index(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.index)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+    /// Verrou stable entre processus, distinct de l'inode remplacé par rename.
+    fn locked_index(&self) -> Result<(std::fs::File, Vec<String>)> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = self.index.parent().expect("répertoire de données");
+        std::fs::create_dir_all(dir)?;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.index.with_extension("lock"))?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(std::io::Error::from)?;
+        let invalid = || PlatformError::Secret("index des secrets illisible ou invalide".into());
+        let names: Vec<String> = match std::fs::symlink_metadata(&self.index) {
+            Ok(meta) if meta.is_file() => {
+                serde_json::from_slice(&std::fs::read(&self.index)?).map_err(|_| invalid())?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && lock.metadata()?.len() == 0 => {
+                return Ok((lock, Vec::new()));
+            }
+            _ => return Err(invalid()),
+        };
+        let mut seen = std::collections::HashSet::new();
+        if names
+            .iter()
+            .any(|n| crate::validate_secret_name(n).is_err() || !seen.insert(n))
+        {
+            return Err(invalid());
+        }
+        Self::mark_initialized(&lock)?;
+        Ok((lock, names))
     }
 
-    fn write_index(&self, names: &[String]) -> Result<()> {
-        if let Some(p) = self.index.parent() {
-            std::fs::create_dir_all(p)?;
+    fn mark_initialized(lock: &std::fs::File) -> Result<()> {
+        if lock.metadata()?.len() == 0 {
+            lock.set_len(1)?;
+            lock.sync_all()?;
         }
-        std::fs::write(&self.index, serde_json::to_vec_pretty(names)?)?;
         Ok(())
+    }
+
+    fn write_index(&self, lock: &std::fs::File, names: &[String]) -> Result<()> {
+        use std::io::Write;
+        let dir = self.index.parent().expect("répertoire de données");
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&serde_json::to_vec_pretty(names)?)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.index).map_err(|e| e.error)?;
+        std::fs::File::open(dir)?.sync_all()?;
+        Self::mark_initialized(lock)
     }
 
     /// Vrai si le binaire `security` est disponible et le trousseau accessible.
@@ -243,6 +283,14 @@ impl SecretStore for KeychainStore {
 
     fn set(&self, name: &str, value: &str) -> Result<()> {
         crate::secrets::validate_secret_name(name)?;
+        // En cas d'interruption après inscription du nom, le manifeste signalera
+        // une valeur à ressaisir. Une valeur sans nom serait perdue en silence.
+        let (lock, mut names) = self.locked_index()?;
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+            names.sort();
+            self.write_index(&lock, &names)?;
+        }
         // `security -i` n'accepte que 4 096 octets par ligne : au-delà, le reste de la
         // ligne est relu comme des commandes, et `security` recopie ces morceaux — donc
         // le secret — dans sa sortie d'erreur (issue #148). Une valeur trop longue est
@@ -261,25 +309,22 @@ impl SecretStore for KeychainStore {
             }
             self.write_item(&head, &chunks::header(parts.len()))?;
         }
-        let mut names = self.read_index();
-        if !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
-            names.sort();
-            self.write_index(&names)?;
-        }
         Ok(())
     }
 
     fn delete(&self, name: &str) -> Result<()> {
+        crate::validate_secret_name(name)?;
+        let (lock, mut names) = self.locked_index()?;
         self.drop_chunks(name);
-        self.remove_item(&self.service(name));
-        let mut names = self.read_index();
+        if !self.remove_item(&self.service(name)) && names.iter().any(|n| n == name) {
+            return Err(PlatformError::Secret("suppression non confirmée".into()));
+        }
         names.retain(|n| n != name);
-        self.write_index(&names)
+        self.write_index(&lock, &names)
     }
 
     fn list(&self) -> Result<Vec<String>> {
-        Ok(self.read_index())
+        Ok(self.locked_index()?.1)
     }
 }
 

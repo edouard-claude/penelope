@@ -98,24 +98,17 @@ pub async fn session(s: &Services, session_id: &str, reason: &str) -> anyhow::Re
         None => None,
     };
     let until_or_max = until.unwrap_or_else(|| "9999".into());
-    let media_root = s
-        .platform
-        .dirs
-        .data()
-        .join("media")
-        .to_string_lossy()
-        .to_string();
-    let artifacts_root = s.platform.dirs.artifacts();
+    let data = s.platform.dirs.data();
+    let log = s.events.clone();
+    let why = reason.to_owned();
     let forks = forks_of(s, session_id).await?;
     if !forks.is_empty() {
         tracing::warn!(session = %session_id, ?forks, "{}", forks_warning(&forks));
     }
 
-    let (counts, files) = s
-        .store
-        .write(move |tx| {
-            let files = session_files(tx, &sid, &media_root)?;
-
+    let (counts, events) = s.events.commit_with_events(move |tx| {
+            files::enqueue(tx,&sid,&data)?;
+            let (events,audit)=log.purge_session_in(tx,&sid,&why)?;
             // Les caches de la conversation, prompts système compris (#205) : seule
             // `penelope-context` les écrit (T16).
             let caches = HistoryStore::purge_session_in(tx, &sid)?;
@@ -160,7 +153,7 @@ pub async fn session(s: &Services, session_id: &str, reason: &str) -> anyhow::Re
                 steps,
                 runs,
             } = purge_session_work(tx, &sid)?;
-            Ok((
+            Ok(((
                 json!({
                     "messages": messages,
                     "lcm_nodes": nodes,
@@ -179,55 +172,40 @@ pub async fn session(s: &Services, session_id: &str, reason: &str) -> anyhow::Re
                     "workflow_steps": steps,
                     "workflow_runs": runs,
                 }),
-                files,
+                events),vec![audit]
             ))
         })
         .await?;
-
-    let removed = remove_session_files(s, &files, &artifacts_root);
-
-    // La chaîne d'audit garde ses lignes et ses hash : le payload seul est remplacé, et
-    // `audit.purge` dit ce qui vient d'être fait.
-    let events = s.events.purge_session(session_id, reason).await?;
+    let files = files::drain(s, Some(session_id)).await?;
 
     let mut report = json!({
         "session": session_id,
         "reason": reason,
         "events": events,
-        "files": removed,
+        "files": files.removed,
+        "files_absent":files.absent,
+        "files_pending":files.pending,
         "tables": counts,
     });
     if !forks.is_empty() {
         report["forks"] = json!(forks);
         report["avertissement"] = json!(forks_warning(&forks));
     }
-    tracing::info!(session = %session_id, %reason, "session purgée");
+    if files.pending > 0 {
+        tracing::warn!(restants = files.pending, "purge incomplète");
+    } else {
+        tracing::info!(session = %session_id, "session purgée");
+    }
     Ok(report)
 }
 
-/// Fichiers cités par le transcript (photos, vocaux) et artefacts externalisés.
-fn session_files(
-    tx: &penelope_store::rusqlite::Transaction<'_>,
-    sid: &str,
-    media_root: &str,
-) -> penelope_store::rusqlite::Result<Vec<String>> {
-    let mut files: Vec<String> = Vec::new();
-    {
-        let mut st = tx.prepare("SELECT content FROM messages WHERE session_id = ?1")?;
-        let rows = st.query_map([sid], |r| r.get::<_, String>(0))?;
-        for r in rows {
-            files.extend(media_paths(&r?, media_root));
-        }
-    }
-    {
-        let mut st =
-            tx.prepare("SELECT path FROM artifacts WHERE session_id = ?1 AND path IS NOT NULL")?;
-        let rows = st.query_map([sid], |r| r.get::<_, String>(0))?;
-        for r in rows {
-            files.push(r?);
-        }
-    }
-    Ok(files)
+mod files;
+
+pub fn file_summary(report: &Value) -> String {
+    format!(
+        "Fichiers supprimés {}, déjà absents {}, restant à supprimer {}.",
+        report["files"], report["files_absent"], report["files_pending"]
+    )
 }
 
 /// Le côté canal de la session, sur la fenêtre `[since, until[` de son chat : updates
@@ -346,33 +324,6 @@ fn purge_session_work(
     })
 }
 
-/// Efface du disque les fichiers de la session, s'ils vivent sous les médias ou les
-/// artefacts : un chemin cité ailleurs n'est jamais suivi.
-fn remove_session_files(s: &Services, files: &[String], artifacts_root: &std::path::Path) -> usize {
-    let mut removed = 0usize;
-    for f in files {
-        let path = std::path::Path::new(f);
-        let under_media = f.starts_with(
-            &s.platform
-                .dirs
-                .data()
-                .join("media")
-                .to_string_lossy()
-                .to_string(),
-        );
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            artifacts_root.join(path)
-        };
-        if (under_media || path.starts_with(artifacts_root)) && std::fs::remove_file(&path).is_ok()
-        {
-            removed += 1;
-        }
-    }
-    removed
-}
-
 /// Les sessions nées d'un fork de celle-ci : elles lisent leur préfixe dans son journal
 /// (fork par référence, §2.6) et le perdent à sa purge.
 async fn forks_of(s: &Services, session_id: &str) -> anyhow::Result<Vec<String>> {
@@ -470,14 +421,15 @@ fn media_paths(content: &str, root: &str) -> Vec<String> {
     let mut rest = content;
     while let Some(i) = rest.find(root) {
         let tail = &rest[i..];
-        let end = tail
+        // Sur Mac, la racine elle-même contient un espace (Application Support).
+        let suffix = &tail[root.len()..];
+        let len = suffix
             .find(['"', '\\', ' ', ')', '\''])
-            .unwrap_or(tail.len().min(512));
-        let path = &tail[..end];
-        if !path.is_empty() {
-            out.push(path.to_string());
+            .unwrap_or(suffix.len());
+        if suffix.starts_with('/') && len <= 512 {
+            out.push(tail[..root.len() + len].to_string());
         }
-        rest = &tail[end.max(1)..];
+        rest = &suffix[len..];
     }
     out
 }
@@ -529,8 +481,9 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
                      WHERE processed <> 2 AND received_at < ?1 AND payload <> '{}'",
                     [c],
                 )?;
-                // Un run suspendu peut rester sans activité plus longtemps que la rétention.
-                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%'
+                // Un run suspendu peut rester sans activité plus longtemps que la rétention. Les
+                // marques de provenance restent avec la ligne du run : sa sortie se relit (#542).
+                keys+=tx.execute("DELETE FROM kv WHERE ts<?1 AND k LIKE 'wf.%' AND k NOT GLOB 'wf.external.*'
                     AND EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('done','failed','cancelled')
                     AND r.finished_at<?1 AND instr('.'||kv.k||'.','.'||r.id||'.')>0)
                     AND NOT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('running','paused','blocked')
@@ -628,10 +581,10 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
         let root = penelope_app::media::mcp_root(&s.platform.dirs.data());
         let before = std::time::UNIX_EPOCH
             + std::time::Duration::from_millis((now - days as i64 * 86_400_000).max(0) as u64);
-        report["mcp_media"] = json!(remove_older(&root, before));
+        report["mcp_media"] = json!(remove_older(&root, before)?);
         // Vocaux envoyés (#316) : rangés par session comme les médias MCP.
         let root = penelope_app::media::voice_out_root(&s.platform.dirs.data());
-        report["voice_out"] = json!(remove_older(&root, before));
+        report["voice_out"] = json!(remove_older(&root, before)?);
     }
     let total: i64 = report
         .as_object()
@@ -639,44 +592,62 @@ pub async fn retention(s: &Services) -> anyhow::Result<Value> {
         .unwrap_or(0);
     if total > 0 {
         tracing::info!(detail = %report, "rétention appliquée");
-        let _ = s
-            .events
+        s.events
             .append(EventDraft::new(
                 "store.retention",
                 json!({"days": days, "memory_history_days": history_days, "rows": report}),
             ))
-            .await;
+            .await?;
     }
     Ok(report)
 }
 
 /// Efface les fichiers de `root` (un niveau de dossiers sous lui) modifiés avant
 /// `before`, puis les dossiers vidés. Renvoie le nombre de fichiers effacés.
-fn remove_older(root: &std::path::Path, before: std::time::SystemTime) -> usize {
+fn remove_older(root: &std::path::Path, before: std::time::SystemTime) -> std::io::Result<usize> {
+    use std::{fs, io::ErrorKind};
     let mut removed = 0;
-    let Ok(dirs) = std::fs::read_dir(root) else {
-        return 0;
+    let dirs = match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+        Ok(m) if m.is_dir() => fs::read_dir(root)?,
+        _ => return Err(ErrorKind::InvalidInput.into()),
     };
-    for dir in dirs.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
-        let Ok(files) = std::fs::read_dir(&dir) else {
+    for entry in dirs {
+        let dir = entry?;
+        if !dir.file_type()?.is_dir() {
             continue;
-        };
-        for f in files.flatten() {
-            let old = f
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|m| m < before);
-            if old && f.path().is_file() && std::fs::remove_file(f.path()).is_ok() {
-                removed += 1;
+        }
+        for file in fs::read_dir(dir.path())? {
+            let file = file?;
+            if file.file_type()?.is_file() && file.metadata()?.modified()? < before {
+                let relative = std::path::PathBuf::from(dir.file_name()).join(file.file_name());
+                match penelope_platform::dirs::unlink_beneath(root, &relative) {
+                    Ok(()) => removed += 1,
+                    Err(e) if e.kind() == ErrorKind::NotFound => (),
+                    Err(e) => return Err(e),
+                }
             }
         }
-        // Échoue sans bruit tant que le dossier n'est pas vide.
-        let _ = std::fs::remove_dir(&dir);
+        if let Err(e) = fs::remove_dir(dir.path())
+            && !matches!(e.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound)
+        {
+            return Err(e);
+        }
     }
-    removed
+    Ok(removed)
 }
 
-/// Une passe de rétention par jour, appelée par le superviseur.
+// La v1 pouvait être renseignée malgré des lots en échec, même avec un total positif.
+pub(crate) const REDACTION_DONE: &str = "outbox.reredacted.v2";
+const RETRY_MS: i64 = 300_000;
+
+async fn recent_attempt(s: &Services, key: &str, interval: i64) -> anyhow::Result<bool> {
+    Ok(s.kv_get(key)
+        .await?
+        .and_then(|t| t.parse::<i64>().ok())
+        .is_some_and(|t| (0..interval).contains(&s.clock.now_ms().saturating_sub(t))))
+}
+
 /// Repasse le rédacteur sur les messages déjà en file (issue #148).
 ///
 /// Le 20/09, cinq lignes de `tg_outbox` ont gardé un `Grant` Codex en hexadécimal :
@@ -684,10 +655,11 @@ fn remove_older(root: &std::path::Path, before: std::time::SystemTime) -> usize 
 /// vingt-dix jours. Les règles ont changé ; les lignes déjà écrites, non. Une passe, une
 /// fois, les réécrit avec les règles du jour.
 pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
-    const FLAG: &str = "outbox.reredacted.v1";
-    if s.kv_get(FLAG).await?.is_some() {
+    const ATTEMPT: &str = "outbox.reredact.attempt";
+    if s.kv_get(REDACTION_DONE).await?.is_some() || recent_attempt(s, ATTEMPT, RETRY_MS).await? {
         return Ok(0);
     }
+    s.kv_set(ATTEMPT, &s.clock.now_ms().to_string()).await?;
     // La rédaction se fait **hors** transaction, et hors du thread écrivain (issue
     // #153) : elle traversait toute la file dans une seule écriture, et le premier texte
     // qui la faisait boucler emportait le processus au démarrage. Ici, une lecture, un
@@ -695,33 +667,37 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
     let rows: Vec<(String, String)> = s
         .store
         .read(|c| {
-            let mut st = c.prepare("SELECT id, payload FROM tg_outbox")?;
+            let mut st = c.prepare("SELECT id, payload FROM tg_outbox ORDER BY id")?;
             let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(r.collect::<Result<Vec<_>, _>>()?)
         })
         .await?;
-    let changed: Vec<(String, String)> = rows
+    let changed: Vec<_> = rows
         .into_iter()
         .filter_map(|(id, payload)| {
             let red = penelope_observe::redact(&payload);
-            (red != payload).then_some((id, red))
+            (red != payload).then_some((id, red, payload))
         })
         .collect();
     let mut fixed = 0usize;
+    let mut failed = 0;
     // Par paquets : une transaction par centaine de lignes, pour qu'un redémarrage au
     // milieu ne perde que le paquet en cours. La passe est idempotente — rédiger une
     // ligne déjà rédigée ne la change plus.
     for lot in changed.chunks(100) {
-        let lot: Vec<(String, String)> = lot.to_vec();
+        let lot = lot.to_vec();
         let n = lot.len();
         match s
             .store
             .write(move |tx| {
-                for (id, red) in &lot {
-                    tx.execute(
-                        "UPDATE tg_outbox SET payload = ?2 WHERE id = ?1",
-                        params![id, red],
-                    )?;
+                for (id, red, old) in &lot {
+                    if tx.execute(
+                        "UPDATE tg_outbox SET payload = ?2 WHERE id = ?1 AND payload = ?3",
+                        params![id, red, old],
+                    )? != 1
+                    {
+                        return Err(penelope_store::StoreError::other("file modifiée"));
+                    }
                 }
                 Ok(())
             })
@@ -730,10 +706,14 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
             Ok(()) => fixed += n,
             // Un paquet qui échoue est dit, il n'arrête pas la passe : le drapeau n'est
             // posé qu'à la fin, la prochaine reprendra ce qui reste.
-            Err(e) => tracing::error!(erreur = %e, lignes = n, "paquet non réécrit"),
+            Err(_) => failed += 1,
         }
     }
-    s.kv_set(FLAG, &fixed.to_string()).await?;
+    anyhow::ensure!(
+        failed == 0,
+        "masquage incomplet, {failed} lot(s) à reprendre, {fixed} ligne(s) traitée(s)"
+    );
+    s.kv_set(REDACTION_DONE, &fixed.to_string()).await?;
     if fixed > 0 {
         tracing::warn!(
             lignes = fixed,
@@ -744,23 +724,53 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
 }
 
 pub async fn retention_tick(s: &Services) -> anyhow::Result<()> {
-    let now = s.clock.now_ms();
-    let last = s
-        .kv_get("retention.last")
-        .await?
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0);
-    if now - last < 24 * 3_600_000 {
+    // Même avec une rétention quotidienne déjà passée, reprendre une purge interrompue.
+    if !recent_attempt(s, "purge.retry", RETRY_MS).await? {
+        let pending = s
+            .store
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT EXISTS(SELECT 1 FROM purge_files)", [], |r| {
+                        r.get::<_, bool>(0)
+                    })?,
+                )
+            })
+            .await?;
+        if pending {
+            s.kv_set("purge.retry", &s.clock.now_ms().to_string())
+                .await?;
+            let left = files::drain(s, None).await?.pending;
+            if left > 0 {
+                tracing::warn!(restants = left, "purge incomplète");
+            }
+        }
+    }
+    if recent_attempt(s, "retention.attempt", RETRY_MS).await?
+        || (s.kv_get("retention.partial").await?.is_none()
+            && recent_attempt(s, "retention.last", 86_400_000).await?)
+    {
         return Ok(());
     }
-    s.kv_set("retention.last", &now.to_string()).await?;
-    // Les flux des services, que le système écrit sans jamais les tourner (#469).
+    let now = s.clock.now_ms().to_string();
+    s.store
+        .write(move |tx| {
+            penelope_store::kv_set(tx, "retention.attempt", &now)?;
+            penelope_store::kv_set(tx, "retention.partial", "1")
+        })
+        .await?;
     let logs = s.platform.dirs.logs();
-    let _ = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         penelope_observe::bound_stream_logs(&logs, penelope_observe::STREAM_LOG_MAX_BYTES)
     })
-    .await;
+    .await??;
     retention(s).await?;
+    let end = s.clock.now_ms().to_string();
+    s.store
+        .write(move |tx| {
+            tx.execute("DELETE FROM kv WHERE k='retention.partial'", [])?;
+            penelope_store::kv_set(tx, "retention.last", &end)
+        })
+        .await?;
     Ok(())
 }
 

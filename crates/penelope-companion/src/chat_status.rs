@@ -1,6 +1,31 @@
 //! Le journal peut être à jour pendant une inférence, y compris après une approbation.
 use crate::Workspace;
 
+/// Motif fermé, conservé dans le journal même si le flux n’a pas rendu de réponse.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatTimeout {
+    FirstProgress,
+    Idle,
+    Limit,
+}
+
+impl ChatTimeout {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::FirstProgress => {
+                "Aucune progression reçue dans le délai initial. Vérifie les actions avant de réessayer. Aucun renvoi automatique."
+            }
+            Self::Idle => {
+                "Réponse incomplète après trois minutes sans progression. Vérifie les actions avant de réessayer. Aucun renvoi automatique."
+            }
+            Self::Limit => {
+                "Réponse incomplète après trente minutes de traitement. Vérifie les actions avant de réessayer. Aucun renvoi automatique."
+            }
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Delivery {
     #[default]

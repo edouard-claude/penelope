@@ -575,6 +575,7 @@ impl TelegramGateway {
                 file_name,
                 mime_type,
                 file_size,
+                dictated,
                 ..
             } => {
                 // Téléchargement puis transcription : détachés, sinon `/stop` et les
@@ -591,6 +592,7 @@ impl TelegramGateway {
                             file_name.as_deref(),
                             mime_type.as_deref(),
                             file_size,
+                            dictated,
                         )
                         .await
                     {

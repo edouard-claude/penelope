@@ -150,6 +150,13 @@ pub const MIGRATIONS: &[Migration] = &[
             PRIMARY KEY(uid,content_hash,candidate_id));
             CREATE INDEX mem_evidence_candidate ON mem_evidence(candidate_id);",
     },
+    Migration {
+        version: "0033_purge_files",
+        // L'ancienne date attestait seulement une tentative.
+        sql: "CREATE TABLE purge_files(session_id TEXT NOT NULL, path TEXT NOT NULL,
+              PRIMARY KEY(session_id,path));
+              DELETE FROM kv WHERE k='retention.last';",
+    },
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

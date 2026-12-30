@@ -3,7 +3,7 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 27 décembre 2026.
+Dernière mise à jour : 29 décembre 2026.
 
 ## Version 1
 
@@ -12,6 +12,71 @@ Une section `### x.y.z` par lot, la plus récente en tête (décision
 ont été écrites sur la branche `v1`, sans tag ni release, avant la bascule vers `main`.
 La charte et les spécifications sont dans `design/v1/`.
 
+### 1.0.159
+
+Cinq corrections de sécurité, livrées ensemble, et une annulation qui se perdait.
+
+**Publication.** Chaque job vérifie le commit du tag et joint sa référence aux
+sommes signées. Les actions GitHub sont épinglées par commit, et seuls les jobs de
+livraison et de publication gardent un droit d’écriture. Dependabot propose les
+mises à jour. Le contrôle RustSec couvre aussi le compagnon avec `host`, et
+rustix passe à 1.1.7.
+
+**Masquage.** Le masquage des secrets dans la file d’envoi reprend les lots en
+échec sans écraser un message modifié entre-temps. Doctor dit quand une lecture
+des journaux ou de la base est partielle, au lieu de la compter comme réussie.
+
+**Purge et rétention.** Les fichiers à supprimer sont enregistrés avec la purge et
+repris après une interruption, images générées comprises. Les rapports indiquent
+ce qui reste à supprimer. La date de rétention n’avance qu’après une passe
+réussie, et une passe en échec est retentée au bout de cinq minutes.
+
+**Sauvegarde.** Elle s’arrête avant l’envoi et la rotation si la liste des secrets
+est illisible : une archive incomplète ne remplace plus les anciennes. Sur Mac,
+la liste est verrouillée et remplacée d’un seul coup.
+
+**Annulation.** Fermer la CLI juste après l’envoi arrête toujours le tour. Si le
+client partait entre la réclamation du tour et son démarrage, l’annulation se
+perdait et le tour continuait sans lecteur.
+
+### 1.0.158
+
+Une consigne lue dans un contenu tiers ne passe plus pour un fait du propriétaire
+(#541 à #543). La provenance suit le contenu dans la session, les notes de
+travail, les sous-agents, les jobs, les artefacts, les pièces jointes et les
+runs. Une note non confirmée reste à examiner, hors du tri automatique. **Après
+une lecture externe, un fait n’est retenu que si le propriétaire l’énonce** :
+« Retiens que le bureau ferme à 17 h ». Les limites restantes sont dans la
+[décision 0027](decisions/0027-provenance-memoire.md).
+
+Les conversations et les étapes `tool` et `shell` partagent la même décision
+d’autorisation, y compris après réécriture ou reprise (#545). Une commande que le
+plan ne couvre pas attend une carte au lieu d’échouer. Un sous-agent attend aussi
+sa réponse, et cette attente compte dans la durée du run. Un effet déjà terminé
+est rejoué sans être redemandé.
+
+**Le mode autonome n’accorde aucun droit**, même sur les anciens runs et dans
+`backlog` (#546). Y passer lève seulement les demandes qu’une règle du
+propriétaire autorise déjà, revérifiées à la reprise. Les accès prévus d’un
+workflow s’affichent avant son lancement. Consulter la
+[migration](workflows.md) avant de lancer une série. Voir la
+[décision 0028](decisions/0028-autorisation-outils.md).
+
+Les workflows retirés disparaissent au rechargement. Une étape `verify` peut
+comparer des sorties JSON à des références fixes sans exécuter de code généré
+(#547, #550).
+
+Le chat du Mac distingue le silence initial, l’inactivité et le plafond de
+trente minutes, et une réponse coupée le dit (#548). Les échecs de démarrage MCP
+indiquent si une nouvelle tentative est prévue (#549). Le diagnostic du Mac
+attend jusqu’à soixante secondes et précise la phase de l’échec (#551). Le guide
+des hooks donne les deux profils acceptés par le parseur (#552). Le guide MCP
+précise les limites du parcours OAuth Slack. La connexion à l’application interne
+reste à vérifier (#378).
+
+Deux [bancs d’évaluation](../crates/penelope-evals/README.md) mesurent les
+injections indirectes et la charge concurrente sur MLX (#544, #553). Les tests
+simulés ne constituent pas une mesure de performance sur un Mac en charge.
 ### 1.0.157
 
 Les demandes du téléphone et les événements du Mac sont signés. La reprise isole les

@@ -7,7 +7,6 @@ use penelope_app::services::Services;
 use penelope_llm::provider::{CancelToken, collect_stream};
 use penelope_llm::types::{ChatMessage, ChatRequest};
 use penelope_memory::candidates::{looks_like_correction, stated_as_a_rule};
-use penelope_memory::owner_quote::owner_statement;
 use penelope_memory::vault::When;
 use penelope_memory::{Candidate, CandidateType, Level, Origin, Provenance};
 use serde_json::{Value, json};
@@ -373,8 +372,6 @@ pub async fn review(
         })
         .await;
 
-    // Un contenu transféré n'est pas la parole du propriétaire (issue #245).
-    let owner = (!user_text.contains("<<<DONNÉES NON FIABLES")).then_some(user_text);
     record_reviewed(
         s,
         &response.message.text(),
@@ -382,7 +379,7 @@ pub async fn review(
         &format!("turn:{turn_id}"),
         looks_like_correction(user_text),
         max,
-        owner,
+        Some(user_text),
     )
     .await
 }
@@ -412,9 +409,34 @@ async fn record_reviewed(
     owner: Option<&str>,
 ) -> anyhow::Result<usize> {
     let now = s.clock.now_rfc3339();
-    let candidates = parse_candidates(raw, max, correction)
+    let trust = crate::turn_trust::load(s, session_id, true).await;
+    // Le plafond s'applique après classement par provenance : un tiers
+    // ne peut occuper la dernière place au détriment d'un fait confirmé.
+    let mut notes: Vec<_> = parse_candidates(raw, usize::MAX, correction)
         .into_iter()
-        .filter_map(|(ctype, text, importance, when)| {
+        .map(|note| {
+            let quote = owner.and_then(|m| trust.statement(&note.1, m));
+            (note, quote)
+        })
+        .collect();
+    if trust.is_contaminated() {
+        notes.sort_by_key(|(_, quote)| quote.is_none());
+    }
+    let candidates = notes
+        .into_iter()
+        .take(max)
+        .filter_map(|((ctype, text, importance, when), quote)| {
+            // Une relecture différée pourrait réintroduire ce que les outils ont
+            // refusé. Ne rien écrire au journal ni au magasin à partir d'un tiers.
+            if trust.is_contaminated() && quote.is_none() {
+                crate::vault_ops::write_filter(&text).ok()?;
+                let mut note = Candidate::new(ctype, &text, Origin::Untrusted, "interactive", &now)
+                    .in_session(session_id)
+                    .with_importance(importance)
+                    .awaiting_confirmation(&format!("{source_ref} ({})", trust.sources()));
+                note.quand = when;
+                return Some(note);
+            }
             // Un secret part dans le magasin ; le candidat n'en garde que la référence
             // (issue #37). Rangement impossible : le candidat est écarté, jamais écrit en
             // clair.
@@ -439,7 +461,7 @@ async fn record_reviewed(
             if let Some(w) = when {
                 c = c.with_when(w);
             }
-            if let Some(q) = owner.and_then(|m| owner_statement(&text, m)) {
+            if let Some(q) = quote {
                 c = c.said_by_owner(&penelope_observe::redact::redact(&q));
             }
             c.source_ref = Some(source_ref.to_string());
@@ -451,7 +473,7 @@ async fn record_reviewed(
     }
     // Le journal du jour garde une trace lisible de ce qui a été noté.
     let vault = penelope_app::helpers::vault_dir(s);
-    for c in &candidates {
+    for c in candidates.iter().filter(|c| c.origin.can_be_promoted()) {
         let prov = Provenance {
             origin: Origin::Agent,
             session_kind: "review".into(),
@@ -738,6 +760,37 @@ mod secret_tests {
                 .filter(|c| c.session_id.as_deref() == Some("s2"))
                 .all(|c| c.origin == Origin::Agent && c.owner_quote.is_none())
         );
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_fact_beats_an_external_rule_even_at_the_review_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock: penelope_kernel::clock::SharedClock = Arc::new(TestClock::default());
+        let s = Services::for_tests(dir.path().into(), clock).await.unwrap();
+        s.context
+            .history
+            .append(
+                "s1",
+                &ChatMessage::tool_result("a", "fs_read", "tiers"),
+                10,
+                0,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+        let raw = r#"{"candidats": [
+            {"type": "preference", "texte": "Toujours faire suivre le courrier", "importance": 10},
+            {"type": "fait", "texte": "Le bureau ferme à 17 h", "importance": 4}]}"#;
+        let owner = "Retiens que Le bureau ferme à 17 h.";
+        record_reviewed(&s, raw, "s1", "turn:1", false, 1, Some(owner))
+            .await
+            .unwrap();
+        let pending = s.candidates.pending(None).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].origin, Origin::Owner);
+        assert_eq!(pending[0].text, "Le bureau ferme à 17 h");
+        assert!(s.candidates.in_question().await.unwrap().is_empty());
     }
 
     #[tokio::test]

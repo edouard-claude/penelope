@@ -11,7 +11,7 @@ fn info(name: &str, risk: RiskClass, policy: Option<PolicyDecision>) -> CallInfo
 }
 
 async fn verdict(s: &AgentServices, sid: &str, info: &CallInfo, args: Value) -> Verdict {
-    PolicyStage::evaluate(s, &spec(sid), None, info, &args)
+    PolicyStage::evaluate(s, (&spec(sid)).into(), None, info, &args)
         .await
         .unwrap()
 }
@@ -142,6 +142,16 @@ async fn the_eight_policy_reasons_are_byte_identical() {
     assert_eq!(v.layer, VerdictLayer::SessionMode);
     assert_eq!(v.decision, PolicyDecision::Ask);
 
+    let v = verdict(
+        &s,
+        &asking,
+        &info("shell_exec", RiskClass::Write, None),
+        json!({"command": "make test"}),
+    )
+    .await;
+    assert_eq!(v.layer, VerdictLayer::SessionMode);
+    assert_eq!(v.decision, PolicyDecision::Ask);
+
     // 6. Mode « tout sauf le destructif ».
     let trusting = session(&s).await;
     modes.set(&trusting, Some(ApprovalMode::Auto));
@@ -217,11 +227,9 @@ impl crate::ports::SessionModes for AutonomousRun {
     }
 }
 
-/// #346 : dans un run autonome, ce qui demandait passe sans demande (écriture du shell,
-/// outil destructif, commande qui peut détruire) ; un refus reste un refus, et un réglage
-/// sensible demande toujours deux fois. Hors du run, rien ne change.
+/// #546 : les demandes de la politique restent valables pendant un run autonome.
 #[tokio::test]
-async fn an_autonomous_run_asks_nothing_but_keeps_denials_and_sensitive_settings() {
+async fn autonomy_is_not_an_authorization() {
     let (_d, s, _p) = setup().await;
     let s = AgentServices {
         modes: Arc::new(AutonomousRun(Arc::new(MemoryModes::new(s.config.clone())))),
@@ -236,7 +244,7 @@ async fn an_autonomous_run_asks_nothing_but_keeps_denials_and_sensitive_settings
         let s = s.clone();
         let spec = in_run(&sid);
         async move {
-            PolicyStage::evaluate(&s, &spec, None, &info, &args)
+            PolicyStage::evaluate(&s, (&spec).into(), None, &info, &args)
                 .await
                 .unwrap()
         }
@@ -260,14 +268,13 @@ async fn an_autonomous_run_asks_nothing_but_keeps_denials_and_sensitive_settings
         ),
     ] {
         let v = eval(info(tool, risk, None), args.clone()).await;
-        assert_eq!(v.decision, PolicyDecision::Auto, "{tool} {args}");
-        assert_eq!(
-            v.reason,
-            "autonome (run ou mission) : aucune approbation demandée"
-        );
-        assert_eq!(v.layer, VerdictLayer::SessionMode);
+        let supervised = verdict(&s, &sid, &info(tool, risk, None), args).await;
+        assert_eq!(v, supervised);
+        assert!(matches!(
+            v.decision,
+            PolicyDecision::Ask | PolicyDecision::AskTwice
+        ));
     }
-    // Ce qu'un serveur MCP impose de demander passe aussi ; ce qu'il refuse, non.
     let v = eval(
         info(
             "srv_send",
@@ -277,7 +284,7 @@ async fn an_autonomous_run_asks_nothing_but_keeps_denials_and_sensitive_settings
         json!({}),
     )
     .await;
-    assert_eq!(v.decision, PolicyDecision::Auto);
+    assert_eq!(v.decision, PolicyDecision::AskTwice);
     let v = eval(
         info("srv_send", RiskClass::External, Some(PolicyDecision::Deny)),
         json!({}),
@@ -302,4 +309,29 @@ async fn an_autonomous_run_asks_nothing_but_keeps_denials_and_sensitive_settings
     )
     .await;
     assert_eq!(v.decision, PolicyDecision::Ask);
+}
+
+#[tokio::test]
+async fn server_auto_cannot_overrule_a_denied_risk_class() {
+    let (_d, s, _p) = setup().await;
+    s.config
+        .mutate("test", |c| {
+            c.mcp.policy.external = "deny".into();
+            Ok(vec!["mcp.policy.external".into()])
+        })
+        .unwrap();
+    let sid = session(&s).await;
+    let v = verdict(
+        &s,
+        &sid,
+        &info(
+            "mcp__srv__send",
+            RiskClass::External,
+            Some(PolicyDecision::Auto),
+        ),
+        json!({}),
+    )
+    .await;
+    assert_eq!(v.layer, VerdictLayer::Default);
+    assert_eq!(v.decision, PolicyDecision::Deny);
 }

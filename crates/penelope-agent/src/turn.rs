@@ -242,6 +242,13 @@ impl AgentLoop {
                 if let Some(note) = hook_note.take() {
                     text.push_str(&note);
                 }
+                // Une réponse coupée se dit incomplète à qui la lit, hors historique (#548) ;
+                // un sous-agent, sans tour d'origine, rend son texte tel quel.
+                if spec.turn_id.is_some()
+                    && let Some(note) = response.finish.cut_note()
+                {
+                    text.push_str(note);
+                }
                 // L'image que le fournisseur a refusée n'a pas été lue : on le dit, hors
                 // historique.
                 if let Some(motif) = recovery.dropped {

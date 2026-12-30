@@ -446,12 +446,15 @@ pub struct SubAgentRequest {
 #[async_trait::async_trait]
 pub trait Orchestrator: Send + Sync {
     /// `brief` : résumé de la conversation qui décide du lancement (issue #35).
+    /// `sources` : sources externes de ce qui le lance, portées par le run dès sa création
+    /// (#542) ; vide s'il n'y en a pas.
     async fn start_workflow(
         &self,
         id: &str,
         params: Value,
         brief: Option<&str>,
         origin: &Origin,
+        sources: &[String],
     ) -> Result<Value, String>;
     /// `cancel` : le jeton du tour parent. Le sous-agent en reçoit un enfant, pour que
     /// `/stop` l'arrête aussi (issue #57).

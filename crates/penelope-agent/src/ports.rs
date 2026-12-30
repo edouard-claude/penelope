@@ -69,8 +69,8 @@ pub trait SessionModes: Send + Sync {
     /// Le mode de la session s'il a été choisi, sinon celui de la configuration.
     async fn of_session(&self, session_id: &str) -> ApprovalMode;
 
-    /// Le mode d'un tour : celui de la session, sauf dans un run autonome (#346), où rien
-    /// ne demande.
+    /// Le mode autonome signale un tour sans supervision. Il ne vaut jamais
+    /// autorisation d’un appel (#546).
     async fn of_turn(&self, session_id: &str, _run_id: Option<&str>) -> ApprovalMode {
         self.of_session(session_id).await
     }

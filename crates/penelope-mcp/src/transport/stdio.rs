@@ -51,6 +51,7 @@ impl StdioTransport {
             death: Arc::new(std::sync::Mutex::new(None)),
         });
 
+        let (stderr_done, drained) = oneshot::channel();
         if let Some(out) = stdout {
             let pending = t.pending.clone();
             let tx = tx.clone();
@@ -74,6 +75,10 @@ impl StdioTransport {
                     Some(c) => c.wait_exit(std::time::Duration::from_secs(2)).await,
                     None => None,
                 };
+                // Les deux tubes se ferment indépendamment. Laisser le lecteur
+                // terminer avant de catégoriser stderr, sans attendre un descendant
+                // qui aurait gardé le descripteur ouvert.
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(100), drained).await;
                 if let Some(exit) = exit
                     && let Ok(mut g) = death.lock()
                 {
@@ -97,6 +102,7 @@ impl StdioTransport {
                     }
                     g.push(line);
                 }
+                let _ = stderr_done.send(());
             });
         }
 
@@ -114,22 +120,25 @@ impl StdioTransport {
         Some(format!("{} après {lived}", d.exit.describe()))
     }
 
-    /// Ce qu'on sait de la fermeture de la connexion : la mort du processus et ce qu'il a
-    /// écrit en dernier sur sa sortie d'erreur, ou qu'il n'y a rien écrit.
+    /// L'erreur circule dans le statut, le journal et les notifications. Ne jamais
+    /// y copier de texte du processus, même tronqué.
     async fn closed_reason(&self) -> String {
         let Some(death) = self.death_line() else {
             return "le serveur a fermé la connexion".into();
         };
         let stderr = self.stderr_buf.lock().await;
-        match stderr.last() {
-            None => format!(
-                "le serveur s'est arrêté : {death}, sans rien écrire sur sa sortie d'erreur"
-            ),
-            Some(last) => format!(
-                "le serveur s'est arrêté : {death} ; dernière ligne d'erreur : {}",
-                last.chars().take(300).collect::<String>()
-            ),
-        }
+        let reason = if stderr.is_empty() {
+            "sans rien écrire sur sa sortie d'erreur"
+        } else if stderr.iter().any(|line| line.ends_with(" is not set")) {
+            "variable d’environnement manquante"
+        } else if stderr.iter().any(|line| {
+            line.contains("Permission denied") || line.contains("Operation not permitted")
+        }) {
+            "accès refusé"
+        } else {
+            "vérifier le journal local du serveur"
+        };
+        format!("le serveur s'est arrêté : {death}, {reason}")
     }
 
     async fn write_line(&self, payload: &str) -> Result<()> {

@@ -269,6 +269,15 @@ impl FinishReason {
             _ => FinishReason::Stop,
         }
     }
+
+    /// Ce que le propriétaire lit sous un texte coupé par le plafond de jetons (#548) :
+    /// sans elle, la réponse se lit comme complète.
+    pub fn cut_note(self) -> Option<&'static str> {
+        (self == FinishReason::Length).then_some(
+            "\n\n_Réponse incomplète : le plafond de jetons de sortie est atteint. Aucun \
+             renvoi automatique._",
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]

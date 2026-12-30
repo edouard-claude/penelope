@@ -21,7 +21,13 @@ impl NativeToolExecutor {
     ) -> ToolResult<ToolOutcome> {
         match name {
             "fs_read" | "fs_list" | "fs_search" | "fs_write" | "fs_edit" => {
-                self.fs_tools(name, args, cancel).await
+                let mut out = self.fs_tools(name, args, cancel).await?;
+                // L'accès à la racine ne prouve pas l'auteur des octets lus,
+                // même pour une page partielle ou sur un hôte de mission.
+                if penelope_vault::turn_trust::reads_raw_file(name) {
+                    out.text = penelope_observe::injection::wrap_untrusted(name, &out.text);
+                }
+                Ok(out)
             }
             "shell_exec" => self.shell_tools(name, args, cancel).await,
             "git_status" | "git_diff" | "git_branch" | "git_commit" | "git_clone" | "git_push" => {

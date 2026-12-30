@@ -280,7 +280,25 @@ pub(super) fn config_unknown_check(s: &Services) -> DoctorCheck {
 pub(super) async fn retention_check(s: &Services) -> DoctorCheck {
     const ID: &str = "retention";
     const LABEL: &str = "Rétention";
-    let days = s.config.config().retention.days;
+    let cfg = s.config.config();
+    let (days, history, samples) = (
+        cfg.retention.days,
+        cfg.retention.memory_history_days,
+        cfg.observability.dataset.retention_days,
+    );
+    let policy = |n: u32| {
+        if n == 0 {
+            "désactivée".to_owned()
+        } else {
+            format!("{n} j")
+        }
+    };
+    let policies = format!(
+        "générale {}, historique {}, échantillons {}",
+        policy(days),
+        policy(history),
+        policy(samples)
+    );
     let read = s
         .store
         .read(|c| {
@@ -307,10 +325,14 @@ pub(super) async fn retention_check(s: &Services) -> DoctorCheck {
                 },
             )?;
             let last = penelope_store::kv_get(c, "retention.last")?;
-            Ok((sizes, last))
+            Ok((
+                sizes,
+                last,
+                penelope_store::kv_get(c, "retention.partial")?.is_some(),
+            ))
         })
         .await;
-    let Ok((sizes, last)) = read else {
+    let Ok((sizes, last, partial)) = read else {
         return DoctorCheck::fail(ID, LABEL, "tables illisibles", None);
     };
     let mo = |b: i64| format!("{:.1} Mo", b as f64 / (1024.0 * 1024.0));
@@ -323,17 +345,26 @@ pub(super) async fn retention_check(s: &Services) -> DoctorCheck {
         mo(sizes[4]),
         mo(sizes[5])
     );
-    if days == 0 {
-        return DoctorCheck::ok(ID, LABEL, format!("désactivée ; contenu gardé : {kept}"));
+    let kept = format!("{kept}. {policies}");
+    if partial {
+        return DoctorCheck::fail(
+            ID,
+            LABEL,
+            format!("passe partielle ou interrompue. {kept}"),
+            Some("vérifier les accès et la reprise dans cinq minutes".into()),
+        );
+    }
+    if days == 0 && history == 0 && samples == 0 {
+        return DoctorCheck::ok(ID, LABEL, format!("désactivée. {kept}"));
     }
     let age_h = last
         .and_then(|v| v.parse::<i64>().ok())
         .map(|ms| (s.clock.now_ms() - ms) / 3_600_000);
     match age_h {
-        Some(h) if h <= 48 => DoctorCheck::ok(
+        Some(h) if (0..=48).contains(&h) => DoctorCheck::ok(
             ID,
             LABEL,
-            format!("dernière passe il y a {h} h ({days} j) ; contenu gardé : {kept}"),
+            format!("dernière passe il y a {h} h ; contenu gardé : {kept}"),
         ),
         Some(h) => DoctorCheck::fail(
             ID,

@@ -72,32 +72,13 @@ pub(super) fn call_error(e: &McpError) -> String {
     }
 }
 
-/// Message d'échec de connexion, avec les dernières lignes de stderr et la cause quand
+/// Message d'échec de connexion, avec la cause quand
 /// elle se lit : un gabarit resté tel quel, sinon le bac à sable qui semble refuser une
 /// écriture, avec la marche à suivre.
 pub(super) fn explain(cfg: &ServerConfig, e: &McpError, logs: &[String]) -> String {
     let mut msg = e.to_string();
-    // Les lignes ajoutées par le transport (fin du processus, sortie vide) sont déjà dans
-    // l'erreur (issue #114).
-    let tail: Vec<&String> = logs
-        .iter()
-        .filter(|l| !l.starts_with("(rien sur la sortie d'erreur") && !l.starts_with("(processus "))
-        .rev()
-        .take(5)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    if !tail.is_empty() {
-        msg.push_str(" ; stderr : ");
-        msg.push_str(
-            &tail
-                .iter()
-                .map(|l| l.as_str())
-                .collect::<Vec<_>>()
-                .join(" | "),
-        );
-    }
+    // stderr peut contenir des secrets. Seul `mcp logs` en conserve le détail,
+    // jamais le statut persistant ni sa diffusion dans les alertes.
     let blocked = logs.iter().any(|l| {
         let l = l.to_lowercase();
         l.contains("operation not permitted") || l.contains("permission denied")

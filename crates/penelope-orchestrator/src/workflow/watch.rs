@@ -9,7 +9,7 @@ use super::*;
 use penelope_workflow::foreach::ItemState;
 
 /// Le run et ses sous-runs encore actifs, lui en tête.
-async fn family(s: &Services, root: &Run) -> anyhow::Result<Vec<Run>> {
+pub(super) async fn family(s: &Services, root: &Run) -> anyhow::Result<Vec<Run>> {
     let all = s.runs.list(None, 500).await?;
     let mut out = vec![root.clone()];
     let mut i = 0;
@@ -22,6 +22,51 @@ async fn family(s: &Services, root: &Run) -> anyhow::Result<Vec<Run>> {
                 .cloned(),
         );
         i += 1;
+    }
+    Ok(out)
+}
+
+/// Le run actif qui parle dans `session_id` : la sienne, ou la session neuve d'une de ses
+/// étapes `context: fresh`, dont elle est la mère (#191).
+pub(super) async fn run_of_session(s: &Services, session_id: &str) -> Option<String> {
+    let session = s.sessions.get(session_id).await.ok().flatten()?;
+    if session.kind != SessionKind::WorkflowRun {
+        return None;
+    }
+    let runs = s.runs.list(None, 500).await.ok()?;
+    runs.into_iter()
+        .find(|r| {
+            !r.state.is_terminal()
+                && (r.session_id == session_id
+                    || session.parent_id.as_deref() == Some(r.session_id.as_str()))
+        })
+        .map(|r| r.id)
+}
+
+/// Les demandes en attente de ces runs, avec le run qui les porte : les leurs, et celles de
+/// la session de leur mission en cours, qui ne nomment aucun run (#546).
+pub(super) async fn asked_by<'a>(
+    s: &Services,
+    runs: &'a [Run],
+) -> anyhow::Result<Vec<(penelope_hitl::ApprovalRequest, &'a Run)>> {
+    let mut missions = HashMap::new();
+    for r in runs {
+        if let Some(session) = s.kv_get(&step_mission::current_key(&r.id)).await? {
+            missions.insert(session, r);
+        }
+    }
+    let mut out = Vec::new();
+    for a in s.approvals.pending(500).await? {
+        let run = match a.run_id.as_deref() {
+            Some(id) => runs.iter().find(|r| r.id == id),
+            None => a
+                .session_id
+                .as_deref()
+                .and_then(|sid| missions.get(sid).copied()),
+        };
+        if let Some(run) = run {
+            out.push((a, run));
+        }
     }
     Ok(out)
 }
@@ -40,14 +85,7 @@ fn since(ms: i64) -> String {
 /// bloqué, avec la durée. `None` : il avance.
 async fn waiting(s: &Services, runs: &[Run]) -> anyhow::Result<Option<String>> {
     let now = s.clock.now_ms();
-    for a in s.approvals.pending(500).await? {
-        let Some(run) = a
-            .run_id
-            .as_deref()
-            .and_then(|id| runs.iter().find(|r| r.id == id))
-        else {
-            continue;
-        };
+    if let Some((a, run)) = asked_by(s, runs).await?.into_iter().next() {
         let at = penelope_kernel::time::parse(&a.created_at)
             .map(|t| t.as_millisecond())
             .unwrap_or(now);
@@ -157,17 +195,20 @@ pub async fn relocate(
     Ok(out)
 }
 
-/// Les approbations en attente des runs autonomes : celles posées avant que le run le
-/// devienne, à trancher d'office.
-pub async fn pending_of_autonomous(s: &Services) -> anyhow::Result<Vec<String>> {
-    let mut out = Vec::new();
-    for a in s.approvals.pending(500).await? {
-        if a.kind != penelope_hitl::ApprovalKind::EffectUnknown
-            && let Some(run) = a.run_id.as_deref()
-            && penelope_app::autonomy::is_autonomous(s, run).await
-        {
-            out.push(a.id.to_string());
-        }
-    }
-    Ok(out)
+/// Les cartes du run ciblé, de ses descendants actifs et de leurs missions. Les effets
+/// incertains ont leur propre procédure.
+pub async fn pending_for_run(s: &Services, root: &str) -> anyhow::Result<Vec<String>> {
+    let root = s
+        .runs
+        .get(root)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("run {root} introuvable"))?;
+    anyhow::ensure!(!root.state.is_terminal(), "run terminé");
+    let runs = family(s, &root).await?;
+    Ok(asked_by(s, &runs)
+        .await?
+        .into_iter()
+        .filter(|(a, _)| a.kind == penelope_hitl::ApprovalKind::ToolCall)
+        .map(|(a, _)| a.id.to_string())
+        .collect())
 }

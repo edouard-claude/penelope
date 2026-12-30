@@ -84,9 +84,16 @@ penelope doctor
 Chaque contrôle en échec rend une commande de correction. `doctor` vérifie d'abord ce qui
 ne dépend pas du daemon (binaire, fichier de configuration) puis lui demande ses propres
 contrôles : un daemon arrêté ou figé devient le premier contrôle en échec du rapport, pas
-une commande qui pend. Toute commande attend au plus 15 s une réponse du daemon (sauf les
+une commande qui pend. Pour `doctor`, la CLI et le diagnostic du Mac dans l’Atelier
+attendent au plus 60 s après l’envoi. Une réponse à 35 s reste donc recevable. Le
+compagnon distingue une expiration du délai, une connexion interrompue et une réponse
+invalide. Il journalise la phase et la durée de l’échec sans le contenu du diagnostic.
+Chaque essai ouvre une nouvelle socket. Une réponse tardive ne peut pas être confondue
+avec celle de l’essai suivant.
+
+Les autres commandes de la CLI attendent au plus 15 s une réponse du daemon (sauf les
 commandes longues par nature : `chat`, `session compact`, `mem dream`, `backup`, `upgrade`…),
-puis sort avec le code 7 et la marche à suivre ; `--timeout 60` attend plus, `--timeout 0`
+puis sortent avec le code 7 et la marche à suivre ; `--timeout 60` attend plus, `--timeout 0`
 sans limite. Les contrôles propres à macOS :
 
 | Contrôle | Ce qu'il vérifie | Correction usuelle |
@@ -2127,7 +2134,7 @@ et `/stop` interrompt tout le lot.
 | `mem_forget` | destructive | Retire une entrée de mémoire. (à la demande) |
 | `mem_get` | read | Lit une entrée par uid ou slug. (à la demande) |
 | `mem_neighbors` | read | Voisins d'une note dans le graphe du vault : concepts d'une source, sources et entrées de mémoire qui citent un concept (liens `[[slug]]` sortants et entrants). (à la demande) |
-| `mem_note` | write | Note une observation dans le journal du jour. |
+| `mem_note` | write | Propose une observation au prochain rêve. |
 | `mem_remember` | write | Écrit directement en mémoire ce que le propriétaire vient de dire ou de confirmer. (à la demande) |
 | `mem_search` | read | Recherche dans la mémoire curée, dans les documents ingérés (`vault/sources`, passages encadrés comme non fiables, `slug` pour un seul document) et, sur demande explicite, épisodique. |
 | `read_terminal` | read | Lit les dernières lignes d'un terminal que le propriétaire a ouvert avec `penelope term` et accepté de partager : ce qu'il a lancé, ses erreurs. (à la demande) |
@@ -2152,7 +2159,7 @@ et `/stop` interrompt tout le lot.
 | `sub_agent_spawn` | write | Sub-agent à contexte neuf. |
 | `time_now` | read | Date et heure courantes dans le fuseau du propriétaire. |
 | `workflow_author` | write | Rédige un workflow (format décrit dans `docs/workflows.md` : lis-le avec `self_docs` avant d'écrire, n'invente aucun type d'étape ni champ). (à la demande) |
-| `workflow_control` | write | Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` (plus aucune approbation pour ce run et ses sous-runs) ou `supervised`, à la demande du propriétaire seulement. (à la demande) |
+| `workflow_control` | write | Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` (ne lève que les demandes du run ou de ses sous-runs qu'une règle du propriétaire autorise déjà) ou `supervised`, à la demande du propriétaire seulement. (à la demande) |
 | `workflow_describe` | read | Décrit un workflow : étapes, paramètres, budget. (à la demande) |
 | `workflow_list` | read | Liste les workflows disponibles. (à la demande) |
 | `workflow_plan` | write | Propose ou révise un plan de workflow avant tout lancement. (à la demande) |
@@ -2915,14 +2922,18 @@ exploitables ou réduite à un seul fait pour une longue entrée est retentée u
 si elle reste insuffisante, la commande explique l'échec sans créer de carte. `penelope
 doctor` liste les entrées actives au-delà de la borne et le Cœur au-delà de son budget.
 
-**Qui l'a dit.** `mem_remember` signe l'entrée de son origine (1.0.101) : `owner` quand le
-texte reprend une phrase que tu as écrite dans le tour, même reformulée ; `agent` sinon.
-Un tour qui a lu du contenu externe (page web, outil réseau, outil MCP, commande lancée
-avec le réseau, passage d'un document ingéré, message transféré) n'écrit rien par
-`mem_remember` hors de tes mots : l'outil refuse en nommant la source, l'agent te pose la
-question, et ton « oui » au message suivant ouvre un tour propre. Le rêve ne protège comme
-ta parole que les règles d'origine `owner` ; le profil, lui, reste protégé quel que soit
-son auteur.
+**Qui l'a dit.** Dans une session sans contenu externe, `mem_remember` signe
+`owner` ce que tu viens de dire et `agent` les déductions. Après une lecture web,
+MCP, réseau ou de fichier brut, un document tiers ou un message transféré, la
+[protection](decisions/0027-provenance-memoire.md) continue aux tours suivants,
+même après une compaction ou un redémarrage. Elle vaut aussi si l'historique
+dépasse les 200 messages relus. Une nouvelle session vierge repart sans ces sources.
+
+Pour valider un fait, répète-le précisément, par exemple « Oui, retiens que le
+bureau ferme à 17 h. » Un simple « oui » ne suffit plus. Sans cette confirmation,
+`mem_remember` refuse l'écriture et nomme les sources. `mem_note` garde la
+proposition avec son origine externe dans `penelope mem candidates`, hors du
+rêve et du rappel. Tu peux reprendre le fait souhaité avec `/retiens`.
 
 **Les lots et leur coût.** La passe juge les candidats par lots d'au plus
 `memory.dream_batch` = `40`. Une sortie coupée fait rejouer le même début de lot deux
@@ -3111,8 +3122,8 @@ penelope eval mem-bench
 OPENROUTER_API_KEY=… penelope eval mem-bench-live
 ```
 
-**Règles dictées.** Une règle que tu énonces et que Pénélope note avec `mem_note` porte ta
-citation exacte : retrouvée dans tes messages récents, elle compte comme venant de toi.
+**Règles dictées.** Dans une session sans source externe, `mem_note` vérifie
+que la citation figure dans ton message du tour et qu'elle justifie le texte proposé.
 Notée sans citation, ou reformulée (« Retiens que nos réunions ont lieu le mardi à 9 h »
 noté avec un fuseau ajouté), elle compte encore comme venant de toi si elle reprend une
 phrase de **ton message du même tour** (1.0.11, #245 : au moins trois mots pleins en
@@ -4053,6 +4064,10 @@ leur début : … », avec leurs identifiants et titres), l'écran de `/purge` a
 terminal pour répondre (script, tube), elle refuse sans `--yes`. La méthode
 `session.purge_preview` rend cette lecture sans rien effacer.
 
+Le rapport distingue les fichiers supprimés, déjà absents et restant à supprimer.
+Le superviseur reprend les suppressions en attente toutes les cinq minutes. Les fichiers
+anciens sans référence nécessitent un inventaire séparé en lecture seule.
+
 La mémoire durable n'est pas touchée : elle vit dans le vault et s'édite avec ses propres
 outils (`penelope mem …`). Une entrée née d'une conversation purgée reste donc en mémoire
 si elle y a été promue.
@@ -4069,7 +4084,7 @@ Ce qui n'est ni la mémoire ni la chaîne d'audit finit par disparaître, une pa
 
 `0` désactive la rétention correspondante. Le payload d'un update Telegram est de toute
 façon vidé dès qu'il est traité : seul son identifiant sert encore, pour ne pas traiter
-deux fois le même message. `penelope doctor` donne la date de la dernière passe et ce que
+deux fois le même message. `penelope doctor` indique les trois délais, les passes incomplètes, la date du dernier succès et ce que
 gardent encore les tables d'effets, d'envois, de demandes, de tâches MCP, d'étapes et de
 prompts système : ce sont elles qui grossissent avec l'activité, et elles partent dans la
 sauvegarde. Un prompt système suit la ligne d'`usage` qui le cite : tant qu'une

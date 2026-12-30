@@ -16,7 +16,7 @@
 //!
 //! Le tour de 24 appels reste l'unité de travail : il borne une réponse, garde le
 //! journal, la reprise après redémarrage et la compaction à leur place. La mission ne fait
-//! qu'enchaîner les tours sans « Continuer », avec l'autonomie d'un run (aucune carte), son
+//! qu'enchaîner les tours sans « Continuer », avec l'autonomie d'un run (aucun droit de plus), son
 //! propre budget à la place de celui de la session, et une fin vérifiable.
 //!
 //! L'état vit dans `kv` (`mission.<session>`) : il survit au redémarrage, la clôture réserve la suite.
@@ -288,12 +288,18 @@ async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
     })
 }
 
-/// La session porte une mission en cours : ses tours partent sans carte et son budget
+/// La session porte une mission en cours : ses tours respectent les règles et son budget
 /// remplace celui de la session.
 pub async fn is_running(s: &Services, session_id: &str) -> bool {
-    load(s, session_id)
-        .await
-        .is_some_and(|m| m.state == State::Running)
+    checked_running(s, session_id).await.unwrap_or(false)
+}
+
+/// La politique doit distinguer une mission absente d’un état illisible.
+pub async fn checked_running(s: &Services, session_id: &str) -> Option<bool> {
+    match s.kv_get(&key(session_id)).await.ok()? {
+        None => Some(false),
+        Some(raw) => Some(serde_json::from_str::<Mission>(&raw).ok()?.state == State::Running),
+    }
 }
 
 /// Enregistre une mission et rend la consigne du premier tour, à mettre en file.
