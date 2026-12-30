@@ -1,8 +1,5 @@
 //! Politique d'interaction commune au clavier, à la palette et aux deux clients.
-use crate::model::{
-    Page,
-    Page::{Library, Missions, Rules},
-};
+use crate::model::{Page, Page::Rules};
 #[derive(PartialEq)]
 pub enum Intent {
     New,
@@ -27,9 +24,7 @@ pub fn plan(key: &str, arg: &str) -> Intent {
         "sessions" | "switch" => Threads,
         "model" | "models" => Picker,
         "help" => Help,
-        "wf" => Page(Library),
         "schedules" => Page(Rules),
-        "runs" => Page(Missions),
         "accueil" if arg.is_empty() => Welcome,
         "home" => Hint(penelope_commands::HOME_HINT),
         "note" if arg.is_empty() => Need("Saisis le texte de la note."),
@@ -46,9 +41,7 @@ pub fn plan(key: &str, arg: &str) -> Intent {
         "oublie" if arg.is_empty() => Need("Indique le souvenir à rechercher."),
         "approvals" | "p" | "mien" | "retiens" | "forget" | "oublie" => Form,
         "title" if !arg.is_empty() && !super::valid_title(arg) => Hint(super::TITLE_HINT),
-        "title" | "rewind" | "run" | "resume" | "recall" | "pratique" | "skill"
-            if arg.is_empty() =>
-        {
+        "title" | "rewind" | "recall" | "pratique" | "skill" if arg.is_empty() => {
             Need(super::field(key).unwrap_or("Complète la commande."))
         }
         "mission"
@@ -72,8 +65,9 @@ pub fn plan(key: &str, arg: &str) -> Intent {
         "upgrade" if !matches!(arg, "" | "check") => {
             Hint("Utilise /upgrade, /upgrade install ou /upgrade rollback.")
         }
-        "close" | "purge" | "fork" | "rewind" | "compact" | "skill" | "restart" | "run"
-        | "resume" | "dream" => Confirm,
+        "close" | "purge" | "fork" | "rewind" | "compact" | "skill" | "restart" | "dream" => {
+            Confirm
+        }
         "title" | "export" | "stop" | "projet" | "mission" | "mode" | "budget" | "usage"
         | "context" | "audit" | "accueil" | "recall" | "appris" | "pratique" | "intentions"
         | "policies" | "quiet" | "status" | "doctor" | "logs" | "upgrade" => Direct,

@@ -342,8 +342,6 @@ fn disposable_settings() {
     };
     for m in [
         "session.list",
-        "wf.runs",
-        "wf.worktrees",
         "schedule.list",
         "config.status",
         "jobs",
@@ -356,11 +354,8 @@ fn disposable_settings() {
     ] {
         run(m, "");
     }
-    let workflows = run("wf.list", "");
-    if let Some(id) = workflows[0]["id"].as_str() {
-        run("wf.show", id);
-        assert!(run("wf.validate", id)["valid"].is_boolean());
-        let schedule = run("schedule.add", &format!("08:15|{id}"));
+    {
+        let schedule = run("schedule.add", "notify|08:15|Rappel");
         let key = schedule["id"].as_str().unwrap();
         for op in ["schedule.pause", "schedule.resume", "schedule.rm"] {
             run(op, key);

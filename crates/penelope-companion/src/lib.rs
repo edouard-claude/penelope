@@ -12,7 +12,6 @@ pub mod chat_status;
 pub mod context;
 pub mod decision;
 pub mod device;
-pub mod execution;
 pub mod link;
 pub mod live;
 pub mod metrics;

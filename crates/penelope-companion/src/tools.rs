@@ -26,7 +26,6 @@ tools! {
         ("Arrêter les traitements du fil","chat.stop","","",true),
         ("Modèle du fil","session.model","","",false),
         ("Estimer la purge du fil","session.purge_preview","","",false),
-        ("Plan de travail du fil","wf.plan.show","","",false),
         ("État de la mission","mission.status","","",false),
     ],
     "Missions"=>[
@@ -37,18 +36,8 @@ tools! {
         ("Autorisations permanentes","policies","","",false),
         ("Révoquer une autorisation","policy.revoke","id","Identifiant de la règle",true),
     ],
-    "Workflows"=>[
-        ("Valider le workflow du Mac", "wf.validate", "id", "Identifiant du workflow", false),
-        ("Espaces de travail Git", "wf.worktrees", "", "", false),
-        ("Piloter une exécution", "wf.control", "run", "Identifiant de l’exécution", true),
-
-        ("Workflows du Mac","wf.list","","",false),
-        ("Définition du workflow","wf.show","id","Identifiant du workflow",false),
-        ("Exécutions du Mac","wf.runs","","",false),
-        ("Trace d’une exécution","wf.trace","run","Identifiant de l’exécution",false),
-    ],
     "Automatisations"=>[
-        ("Planifier un workflow", "schedule.add", "workflow", "Identifiant du workflow sur le Mac", true),
+        ("Planifier une notification", "schedule.add", "template", "Texte du rappel", true),
         ("Rediriger vers le propriétaire", "schedule.move", "id", "Identifiant de la planification", true),
 
         ("Planifications du Mac","schedule.list","","",false),
@@ -147,22 +136,19 @@ pub fn prepare(
         "model.auth" => data = json!({"action":"status"}),
         "import.hermes" => data = json!({"apply":false,"test":false}),
         "schedule.move" => data["private"] = json!(true),
-        "wf.control" => {
-            let (op, run) = arg.split_once('|').ok_or("Opération requise")?;
-            if !["pause", "resume", "cancel", "retry-step"].contains(&op) || run.is_empty() {
-                return Err("Opération invalide");
-            }
-            data = json!({"op":op,"run":run});
-        }
         "schedule.add" => {
-            let (time, id) = arg.split_once('|').ok_or("Horaire requis")?;
+            // Le préfixe exclut les anciens paquets heure|identifiant.
+            let (time, id) = arg
+                .strip_prefix("notify|")
+                .and_then(|v| v.split_once('|'))
+                .ok_or("Horaire requis")?;
             let (hr, min) = time.split_once(':').ok_or("Horaire invalide")?;
             let hr = hr.parse::<u8>().map_err(|_| "Heure requise")?;
             let min = min.parse::<u8>().map_err(|_| "Minute requise")?;
             if hr > 23 || min > 59 || id.is_empty() {
-                return Err("Horaire ou workflow invalide");
+                return Err("Horaire ou notification invalide");
             }
-            data = json!({"kind":"cron","spec":{"expr":format!("{min} {hr} * * *")},"target":{"type":"workflow","workflowId":id,"params":{}}});
+            data = json!({"kind":"cron","spec":{"expr":format!("{min} {hr} * * *")},"target":{"type":"notify","template":id}});
         }
 
         "model.profile" => data["action"] = json!("use"),
@@ -183,8 +169,7 @@ fn closed_contracts() {
             prepare(
                 t.method,
                 match t.method {
-                    "wf.control" => "pause|123",
-                    "schedule.add" => "08:15|abc",
+                    "schedule.add" => "notify|08:15|abc",
                     _ if t.field.is_empty() => "",
                     _ => "12",
                 },
@@ -206,7 +191,7 @@ pub fn confirmation_required(packet: &Value) -> bool {
         Some("tool") => TOOLS
             .iter()
             .any(|t| t.write && t.method == packet["operation"]),
-        Some("launch_plan" | "welcome_save") => true,
+        Some("welcome_save") => true,
         _ => false,
     }
 }
@@ -214,20 +199,12 @@ impl Tool {
     pub fn needs_input(&self, input: &str) -> bool {
         !self.field.is_empty() && input.trim().is_empty()
     }
-    pub fn request(
-        &self,
-        thread: &str,
-        input: &str,
-        time: &str,
-        operation: &str,
-        confirmed: bool,
-    ) -> Option<Value> {
+    pub fn request(&self, thread: &str, input: &str, time: &str, confirmed: bool) -> Option<Value> {
         if self.write && !confirmed {
             return None;
         }
         let arg = match self.method {
-            "schedule.add" => format!("{time}|{}", input.trim()),
-            "wf.control" => format!("{operation}|{}", input.trim()),
+            "schedule.add" => format!("notify|{time}|{}", input.trim()),
             _ => input.to_owned(),
         };
         Some(
@@ -235,24 +212,18 @@ impl Tool {
         )
     }
     pub fn follow_up(&self, value: &Value) -> bool {
-        value["question"].is_object()
-            || value["done"] == true && value["rel"].is_string()
-            || self.method == "wf.plan.show" && value["fingerprint"].is_string()
+        value["question"].is_object() || value["done"] == true && value["rel"].is_string()
     }
 }
-pub fn follow_up_packet(
-    value: &Value,
-    session: &str,
-    answer: &str,
-    confirmed: bool,
-) -> Option<Value> {
+pub fn follow_up_packet(value: &Value, answer: &str, confirmed: bool) -> Option<Value> {
     let q = &value["question"];
-    if !confirmed && (value["fingerprint"].is_string() || !q.is_object()) {
+    if value.get("fingerprint").is_some() || (!confirmed && !q.is_object()) {
         return None;
     }
-    Some(if value["fingerprint"].is_string() {
-        json!({"name":"launch_plan","confirmed":confirmed,"thread":session,"fingerprint":value["fingerprint"],"version":value["draft"]["plan"]["version"]})
-    } else if q.is_object() {
+    if !q.is_object() && !(value["done"] == true && value["rel"].is_string()) {
+        return None;
+    }
+    Some(if q.is_object() {
         json!({"name":"welcome_answer","rel":q["rel"],"n":q["n"],"input":answer})
     } else {
         json!({"name":"welcome_save","confirmed":confirmed,"rel":value["rel"]})
@@ -260,15 +231,13 @@ pub fn follow_up_packet(
 }
 #[test]
 fn form_matches_host_contract() {
-    for (method, time, op, ok) in [
-        ("schedule.add", "23:59", "", true),
-        ("schedule.add", "24:00", "", false),
-        ("wf.control", "", "pause", true),
-        ("wf.control", "", "drop", false),
+    for (method, time, ok) in [
+        ("schedule.add", "23:59", true),
+        ("schedule.add", "24:00", false),
     ] {
         let tool = TOOLS.iter().find(|t| t.method == method).unwrap();
-        assert!(tool.request("t", "test", time, op, false).is_none());
-        let packet = tool.request("t", "test", time, op, true).unwrap();
+        assert!(tool.request("t", "test", time, false).is_none());
+        let packet = tool.request("t", "test", time, true).unwrap();
         assert_eq!(
             prepare(method, packet["input"].as_str().unwrap(), || unreachable!()).is_ok(),
             ok
@@ -280,11 +249,15 @@ fn form_matches_host_contract() {
 fn follow_up_confirms_mutations_only() {
     let question = json!({"question":{"rel":"q","n":2}});
     assert_eq!(
-        follow_up_packet(&question, "t", "ok", false).unwrap()["name"],
+        follow_up_packet(&question, "ok", false).unwrap()["name"],
         "welcome_answer"
     );
-    for data in [json!({"fingerprint":"abc"}), json!({"done":true,"rel":"q"})] {
-        assert!(follow_up_packet(&data, "t", "", false).is_none());
-        assert!(follow_up_packet(&data, "t", "", true).is_some());
+    for confirmed in [false, true] {
+        assert!(follow_up_packet(&json!({"fingerprint":"abc"}), "", confirmed).is_none());
+        assert_eq!(
+            follow_up_packet(&json!({"done":true,"rel":"q"}), "", confirmed).is_some(),
+            confirmed
+        );
     }
+    assert!(prepare("schedule.add", "08:15|ancien", || unreachable!()).is_err());
 }
