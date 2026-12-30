@@ -156,7 +156,14 @@ async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
         .transpose()?;
     let project = match binding.as_ref().and_then(|v| v.get("project")) {
         Some(Value::String(name)) => name.clone(),
-        None if binding.is_none() && session.tg_topic_id.is_none() && resolved.is_none() => {
+        None if binding.is_none()
+            && !s
+                .channel
+                .delivery
+                .get()
+                .is_some_and(|channel| channel.requires_project(&session))
+            && resolved.is_none() =>
+        {
             session.workspace.unwrap_or_else(|| "personal".into())
         }
         Some(Value::Null) => "personal".into(),

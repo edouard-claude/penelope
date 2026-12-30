@@ -17,6 +17,10 @@ impl ChannelDelivery for TelegramGateway {
         channel::place_name(&self.daemon.services, origin).await
     }
 
+    fn requires_project(&self, session: &penelope_kernel::session::Session) -> bool {
+        session.tg_topic_id.is_some()
+    }
+
     /// Le nom du sujet de la session, quand il vaut projet : ni Général, ni le foyer (#301).
     async fn subject_of(&self, session_id: &str) -> Option<String> {
         self.session_subject(session_id).await

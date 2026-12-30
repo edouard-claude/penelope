@@ -534,6 +534,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn four_runners_progress_without_cross_cancellation() {
+        use penelope_kernel::session::SessionKind;
+        let (_dir, d) = pool_daemon().await;
+        let p = Arc::new(MockProvider::new());
+        p.slow(Duration::from_secs(90));
+        for _ in 0..4 {
+            p.reply("réponse indépendante");
+        }
+        d.set_provider_override(p.clone());
+        let pool = tokio::spawn(run_pool(d.clone()));
+        let mut waiting = Vec::new();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            for i in 0..4 {
+                if i == 3 {
+                    p.slow(Duration::ZERO);
+                }
+                let sid = d
+                    .services
+                    .sessions
+                    .create(SessionKind::Chat, None)
+                    .await
+                    .unwrap()
+                    .id
+                    .to_string();
+                let id = d
+                    .enqueue_message(
+                        &sid,
+                        &format!("Question isolée numéro {i}"),
+                        &Origin::Cli,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                waiting.push((sid, d.bus.wait_for(id.as_str())));
+                while p.call_count() < i + 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            let (_, fast) = waiting.pop().unwrap();
+            assert!(matches!(fast.await.unwrap(), TurnOutcome::Answered { .. }));
+            for (sid, _) in &waiting {
+                assert!(d.bus.is_active(sid));
+            }
+            let (sid, first) = waiting.remove(0);
+            assert!(d.bus.cancel_session(&sid));
+            assert_eq!(first.await.unwrap(), TurnOutcome::Cancelled);
+            for (sid, _) in &waiting {
+                assert!(d.bus.is_active(sid));
+            }
+            for (sid, out) in waiting {
+                assert!(d.bus.cancel_session(&sid));
+                assert_eq!(out.await.unwrap(), TurnOutcome::Cancelled);
+            }
+            assert_eq!(p.call_count(), 4);
+            assert_eq!(d.services.turns.pending_count().await.unwrap(), 0);
+            d.handle.shutdown();
+            d.bus.notify_enqueued();
+            pool.await.unwrap();
+        })
+        .await
+        .expect("un fil lent a bloqué le pool");
+    }
+
+    #[tokio::test]
     async fn the_pool_answers_queued_turns_and_waiters_get_the_outcome() {
         let (_dir, d) = pool_daemon().await;
         let p = Arc::new(MockProvider::new());
