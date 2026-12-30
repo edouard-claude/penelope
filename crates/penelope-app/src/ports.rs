@@ -499,7 +499,7 @@ pub trait Orchestrator: Send + Sync {
     /// réponse (issue #39).
     async fn schedule_create(
         &self,
-        kind: penelope_workflow::TriggerKind,
+        kind: penelope_kernel::schedules::TriggerKind,
         spec: Value,
         target: Value,
         dedup: Value,

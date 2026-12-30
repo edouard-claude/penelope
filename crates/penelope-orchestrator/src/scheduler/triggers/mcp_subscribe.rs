@@ -15,7 +15,7 @@
 //! lecture, tirs de l'heure, depuis quand l'abonnement est perdu.
 
 use super::*;
-use penelope_workflow::schedules::subscribe::{
+use penelope_kernel::schedules::subscribe::{
     DEFAULT_EVERY_MS, DEFAULT_MAX_PER_HOUR, DEFAULT_WINDOW_MS,
 };
 use serde::{Deserialize, Serialize};
@@ -291,16 +291,14 @@ pub fn resource_payload(read: &Value) -> Value {
 /// `mcp_poll` ; sans `id_path`, la ressource entière, identifiée par son `uri`.
 fn extract(spec: &Value, uri: &str, payload: &Value) -> Vec<PolledItem> {
     let items = match spec.get("id_path").and_then(|p| p.as_str()) {
-        Some(id_path) => penelope_workflow::schedules::extract_items(
+        Some(id_path) => penelope_kernel::schedules::extract_items(
             payload,
             spec["item_path"].as_str().unwrap_or("$"),
             id_path,
         ),
         None => {
             let value = match spec["item_path"].as_str() {
-                Some(p) => {
-                    penelope_workflow::conditions::json_path(payload, p).unwrap_or(Value::Null)
-                }
+                Some(p) => penelope_kernel::schedules::json_path(payload, p).unwrap_or(Value::Null),
                 None => payload.clone(),
             };
             vec![PolledItem {
@@ -312,6 +310,6 @@ fn extract(spec: &Value, uri: &str, payload: &Value) -> Vec<PolledItem> {
     };
     items
         .into_iter()
-        .filter(|i| penelope_workflow::schedules::passes_filter(&i.value, spec.get("filter")))
+        .filter(|i| penelope_kernel::schedules::passes_filter(&i.value, spec.get("filter")))
         .collect()
 }

@@ -275,7 +275,7 @@ async fn world() -> World {
         let sched = s
             .schedules
             .create(
-                penelope_workflow::TriggerKind::Cron,
+                penelope_kernel::schedules::TriggerKind::Cron,
                 json!({"expr": "30 3 * * *"}),
                 json!({"type": "prompt", "prompt": "fais le point"}),
                 json!({}),

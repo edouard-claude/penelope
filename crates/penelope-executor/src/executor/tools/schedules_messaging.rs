@@ -14,7 +14,7 @@ impl NativeToolExecutor {
 
         let v = match name {
             "schedule_create" => {
-                let kind = penelope_workflow::TriggerKind::parse(&str_arg(args, "kind")?)
+                let kind = penelope_kernel::schedules::TriggerKind::parse(&str_arg(args, "kind")?)
                     .ok_or_else(|| ToolError::Invalid("kind inconnu".into()))?;
                 let mut target = args.get("target").cloned().unwrap_or(Value::Null);
                 // Le déclencheur répond par ce canal ; la session d'origine n'est qu'une

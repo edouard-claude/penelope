@@ -117,7 +117,7 @@ async fn schedules_are_driven_by_id() {
         .services
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Interval,
+            penelope_kernel::schedules::TriggerKind::Interval,
             json!({"every_ms": 3_600_000}),
             json!({"type": "notify", "template": "Bonjour"}),
             json!({}),
@@ -169,7 +169,7 @@ async fn unknown_schedules_are_refused() {
         .services
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Interval,
+            penelope_kernel::schedules::TriggerKind::Interval,
             json!({"every_ms": 3_600_000}),
             json!({"type": "notify", "template": "Bonjour"}),
             json!({}),

@@ -145,7 +145,7 @@ async fn removal_prevents_new_manual_and_scheduled_runs_but_keeps_the_snapshot()
     let schedule = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Interval,
+            penelope_kernel::schedules::TriggerKind::Interval,
             json!({"every_ms":3600000}),
             json!({"type":"workflow","workflowId":"archive","params":{}}),
             json!({}),

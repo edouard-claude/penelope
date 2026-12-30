@@ -31,9 +31,9 @@ use penelope_app::bus::Origin;
 use penelope_app::helpers::owner_origin_of;
 use penelope_app::ports::{McpAdmin, Messenger, Slot};
 use penelope_app::services::Services;
+use penelope_kernel::schedules::{PolledItem, Schedule, TargetKind, TriggerKind};
 use penelope_kernel::session::SessionKind;
 use penelope_kernel::turn::TurnKind;
-use penelope_workflow::schedules::{PolledItem, Schedule, TargetKind, TriggerKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -278,7 +278,7 @@ async fn rearm(d: &Context, ports: &Ports) -> anyhow::Result<()> {
             .await;
     }
     for sched in &stuck {
-        alert(d, ports, sched, penelope_workflow::schedules::NO_NEXT_RUN).await;
+        alert(d, ports, sched, penelope_kernel::schedules::NO_NEXT_RUN).await;
     }
     Ok(())
 }

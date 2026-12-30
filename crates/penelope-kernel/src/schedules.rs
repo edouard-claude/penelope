@@ -18,9 +18,11 @@
 //! et chaque changement de contenu déclenche. Un serveur qui ne sait pas s'abonner est
 //! sondé toutes les `every_ms` (60 s au moins), sans que l'utilisateur ait à choisir.
 
-use penelope_kernel::clock::SharedClock;
-use penelope_kernel::cron::Cron;
-use penelope_kernel::time::InstantExt as _;
+mod path;
+use crate::clock::SharedClock;
+use crate::cron::Cron;
+use crate::time::InstantExt as _;
+pub use path::json_path;
 use penelope_store::{
     Store,
     rusqlite::params,
@@ -184,7 +186,7 @@ impl Schedule {
                     .ok_or("`expr` est obligatoire pour un cron")?;
                 Cron::parse(expr).map_err(|e| e.to_string())?;
                 let zone = self.spec.get("tz").and_then(|t| t.as_str()).unwrap_or(tz);
-                zone.parse::<penelope_kernel::time::Tz>()
+                zone.parse::<crate::time::Tz>()
                     .map_err(|_| format!("fuseau inconnu : {zone}"))?;
             }
             TriggerKind::Interval => {
@@ -340,7 +342,7 @@ pub struct PolledItem {
 
 /// Extrait les éléments d'une réponse d'outil MCP.
 pub fn extract_items(result: &Value, item_path: &str, id_path: &str) -> Vec<PolledItem> {
-    let container = crate::conditions::json_path(result, item_path).unwrap_or(Value::Null);
+    let container = json_path(result, item_path).unwrap_or(Value::Null);
     let array = match container {
         Value::Array(a) => a,
         Value::Null => return Vec::new(),
@@ -349,11 +351,11 @@ pub fn extract_items(result: &Value, item_path: &str, id_path: &str) -> Vec<Poll
     array
         .into_iter()
         .filter_map(|v| {
-            let id = crate::conditions::json_path(&v, id_path).map(|x| match x {
+            let id = json_path(&v, id_path).map(|x| match x {
                 Value::String(s) => s,
                 other => other.to_string(),
             })?;
-            let fingerprint = penelope_kernel::canonical::canonical_hash(&v);
+            let fingerprint = crate::canonical::canonical_hash(&v);
             Some(PolledItem {
                 id,
                 fingerprint,
@@ -370,7 +372,7 @@ pub fn passes_filter(item: &Value, filter: Option<&Value>) -> bool {
         return true;
     };
     obj.iter().all(|(path, expected)| {
-        crate::conditions::json_path(item, path)
+        json_path(item, path)
             .map(|actual| &actual == expected)
             .unwrap_or(false)
     })
@@ -412,7 +414,7 @@ impl ScheduleStore {
         dedup: Value,
     ) -> Result<Schedule, String> {
         let s = Schedule {
-            id: format!("sch_{}", penelope_kernel::ids::Ulid::new()),
+            id: format!("sch_{}", crate::ids::Ulid::new()),
             kind,
             spec,
             target,
@@ -958,9 +960,7 @@ fn row_to_schedule(
 }
 
 fn ms_to_rfc3339(ms: i64) -> String {
-    penelope_kernel::time::millis(ms)
-        .unwrap_or_default()
-        .iso_millis()
+    crate::time::millis(ms).unwrap_or_default().iso_millis()
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ async fn a_scheduled_digest_is_delivered_once() {
         let sched = s
             .schedules
             .create(
-                penelope_workflow::TriggerKind::Cron,
+                penelope_kernel::schedules::TriggerKind::Cron,
                 json!({"expr": "33 8 * * *"}),
                 json!({"type": "prompt", "prompt": "Fais la veille",
                        "origin": {"channel": "telegram", "chat_id": OWNER}}),
@@ -352,7 +352,7 @@ async fn a_schedule_is_deleted_after_confirmation() {
     let sched = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * 1"}),
             json!({"type": "notify", "template": "⏰ Revue hebdo"}),
             json!({}),
@@ -420,7 +420,7 @@ async fn a_schedule_is_moved_to_the_topic_it_is_asked_from() {
     let sched = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * *"}),
             json!({"type": "notify", "template": "🧭 Veille"}),
             json!({}),
@@ -638,7 +638,7 @@ async fn schedules_are_listed_paused_and_run_from_telegram() {
         .services
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * 1"}),
             json!({"type": "notify", "template": "⏰ Revue hebdo"}),
             json!({}),
@@ -695,7 +695,7 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
     let created_in = d.chat_session_for(&chat).await.unwrap();
     let sched = penelope_orchestrator::scheduler::create(
         s,
-        penelope_workflow::TriggerKind::Cron,
+        penelope_kernel::schedules::TriggerKind::Cron,
         json!({"expr": "30 8 * * *"}),
         json!({"type": "prompt", "label": "Veille agents IA", "prompt": "Fais la veille du jour",
                "origin_session": created_in, "origin": chat.to_value()}),

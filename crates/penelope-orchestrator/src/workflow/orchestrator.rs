@@ -100,7 +100,7 @@ impl penelope_executor::executor::Orchestrator for WorkflowOrchestrator {
 
     async fn schedule_create(
         &self,
-        kind: penelope_workflow::TriggerKind,
+        kind: penelope_kernel::schedules::TriggerKind,
         spec: Value,
         target: Value,
         dedup: Value,

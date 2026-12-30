@@ -139,7 +139,7 @@ async fn a_tick_rearms_a_schedule_without_next_run_and_alerts_once_when_it_canno
     let stuck = s.schedules.get(&never.id).await.unwrap().unwrap();
     assert_eq!(
         stuck.last_error.as_deref(),
-        Some(penelope_workflow::schedules::NO_NEXT_RUN)
+        Some(penelope_kernel::schedules::NO_NEXT_RUN)
     );
     let doctor = penelope_ops::doctor::schedules_check(s).await;
     assert!(doctor.detail.contains(&never.id), "{doctor:?}");

@@ -23,7 +23,7 @@ use super::*;
 use penelope_kernel::canonical::sha256_hex;
 use penelope_kernel::event::EventDraft;
 use penelope_kernel::hmac::{constant_time_eq, hmac_sha256};
-use penelope_workflow::schedules::{WEBHOOK_PATH_PREFIX, passes_filter};
+use penelope_kernel::schedules::{WEBHOOK_PATH_PREFIX, passes_filter};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Mutex;

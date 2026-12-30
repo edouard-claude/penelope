@@ -247,7 +247,7 @@ pub(super) async fn fire(
 /// avec l'adresse locale du hook.
 pub async fn create(
     s: &Services,
-    kind: penelope_workflow::TriggerKind,
+    kind: penelope_kernel::schedules::TriggerKind,
     spec: Value,
     target: Value,
     dedup: Value,

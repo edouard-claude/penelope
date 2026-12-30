@@ -593,7 +593,7 @@ async fn schedules_are_named_and_moved_by_the_telegram_channel() {
     let sched = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * *"}),
             json!({"type": "notify", "template": "🧭 Veille", "label": "Veille du matin",
                    "origin": {"channel": "telegram", "chat_id": OWNER, "message_id": 99}}),
@@ -604,7 +604,7 @@ async fn schedules_are_named_and_moved_by_the_telegram_channel() {
     let other = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 1 6 *"}),
             json!({"type": "notify", "template": "☀️ Été"}),
             json!({}),

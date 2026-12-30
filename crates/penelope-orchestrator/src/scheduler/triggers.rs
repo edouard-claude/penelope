@@ -96,13 +96,13 @@ pub(super) async fn fetch(
         .await
         .map_err(anyhow::Error::msg)?;
     let payload = tool_payload(&result);
-    Ok(penelope_workflow::schedules::extract_items(
+    Ok(penelope_kernel::schedules::extract_items(
         &payload,
         spec["item_path"].as_str().unwrap_or("$"),
         spec["id_path"].as_str().unwrap_or("id"),
     )
     .into_iter()
-    .filter(|i| penelope_workflow::schedules::passes_filter(&i.value, spec.get("filter")))
+    .filter(|i| penelope_kernel::schedules::passes_filter(&i.value, spec.get("filter")))
     .collect())
 }
 

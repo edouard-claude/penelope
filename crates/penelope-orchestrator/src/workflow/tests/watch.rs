@@ -228,7 +228,7 @@ async fn a_lost_destination_moves_live_runs_and_schedules() {
         if let Some(origin) = origin {
             target["origin"] = origin.to_value();
         }
-        let kind = penelope_workflow::TriggerKind::Cron;
+        let kind = penelope_kernel::schedules::TriggerKind::Cron;
         let spec = json!({"expr": "0 9 * * *"});
         let created = s.schedules.create(kind, spec, target, json!({})).await;
         schedules.push(created.unwrap().id);

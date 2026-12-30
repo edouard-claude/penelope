@@ -1,7 +1,7 @@
 //! SQLite is authoritative. Broadcast wakes the single scheduler, never a second consumer.
 use super::*;
 use penelope_kernel::event::Event;
-use penelope_workflow::schedules::event_key;
+use penelope_kernel::schedules::event_key;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 

@@ -178,8 +178,9 @@ impl Rpc {
                 Ok(json!({"id": id, "destination": to}))
             }
             method::SCHEDULE_ADD => {
-                let kind = penelope_workflow::TriggerKind::parse_known(&required_str(p, "kind")?)
-                    .map_err(anyhow::Error::msg)?;
+                let kind =
+                    penelope_kernel::schedules::TriggerKind::parse_known(&required_str(p, "kind")?)
+                        .map_err(anyhow::Error::msg)?;
                 penelope_orchestrator::scheduler::create(
                     s,
                     kind,

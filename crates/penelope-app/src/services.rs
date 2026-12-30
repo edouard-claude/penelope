@@ -10,6 +10,7 @@ use penelope_kernel::clock::SharedClock;
 use penelope_kernel::config::{ApplyResult, Config, ConfigStore};
 use penelope_kernel::effects::EffectLedger;
 use penelope_kernel::event::EventLog;
+use penelope_kernel::schedules::ScheduleStore;
 use penelope_kernel::session::SessionStore;
 use penelope_kernel::turn::TurnQueue;
 use penelope_llm::{Catalog, LlmStateMachine, TokenEstimator};
@@ -18,7 +19,7 @@ use penelope_memory::{CandidateStore, IntentStore, MemoryIndex};
 use penelope_platform::Platform;
 use penelope_skills::SkillRegistry;
 use penelope_store::Store;
-use penelope_workflow::{RunStore, ScheduleStore, WorkflowRegistry};
+use penelope_workflow::{RunStore, WorkflowRegistry};
 use std::path::PathBuf;
 use std::sync::Arc;
 
