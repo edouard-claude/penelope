@@ -11,12 +11,13 @@ impl NativeToolExecutor {
         cancel: &penelope_llm::CancelToken,
     ) -> Result<ToolOutcome, ToolError> {
         let s = &self.services;
-        if !penelope_app::delegation::admit(
+        if !penelope_app::delegation::admit_call(
             &s.store,
             &s.budget,
             &self.env.session_id,
             self.env.run_id.as_deref(),
             s.clock.now_ms(),
+            penelope_app::delegation::Caller::tool(self.env.turn_model.is_some()),
         )
         .await
         {

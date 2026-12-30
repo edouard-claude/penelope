@@ -1,6 +1,6 @@
 //! Admission au dernier instant, y compris sur repli, reprise et réponse de fin.
 use super::*;
-use penelope_app::delegation::{Authority, authority};
+use penelope_app::delegation::{Authority, Caller, authority};
 use penelope_kernel::budget::Reservation;
 use penelope_llm::{catalog::Catalog, tokens::TokenEstimator};
 
@@ -53,6 +53,7 @@ async fn dispatch(
     let session = spec.session_id.0.clone();
     let run = spec.run().map(str::to_owned);
     let main_turn = spec.turn_id.is_some();
+    let caller = Caller::model(main_turn);
     let estimate = estimate(&s.catalog, request);
     let (clock, config, budget, cancel) = (
         s.clock.clone(),
@@ -66,11 +67,17 @@ async fn dispatch(
             if cancel.is_cancelled() {
                 return Ok(false);
             }
-            let mission_limit = match authority(tx, &session, run.as_deref(), now, main_turn)? {
+            let mission_limit = match authority(tx, &session, run.as_deref(), now, caller)? {
                 Authority::Denied => return Ok(false),
                 Authority::Mission(limit) => Some(limit),
                 Authority::Ordinary => None,
             };
+            // Sans tarif, répartir le palier de coût sur un tour standard.
+            // Chaque tentative inconnue garde sa part jusqu’à rapprochement.
+            let cfg = config.config();
+            let checkpoint = cfg.budget.turn_checkpoint_usd;
+            let estimate = estimate
+                .or_else(|| (checkpoint > 0.0).then_some(checkpoint / f64::from(TURN_CALLS)));
             Reservation {
                 request_id,
                 session: &session,
@@ -80,7 +87,7 @@ async fn dispatch(
                 mission_limit,
                 main_turn,
             }
-            .reserve(tx, &config.config().budget)
+            .reserve(tx, &cfg.budget)
         })
         .await
 }

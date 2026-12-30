@@ -173,3 +173,33 @@ async fn reservations_distinguish_before_send_from_ambiguous_cancellation() {
     agent.run_memory(child, &e).await.unwrap();
     assert_eq!(p.call_count(), 2);
 }
+
+#[tokio::test]
+async fn unknown_tariffs_keep_a_share_for_each_child_and_never_resume_a_held_parent() {
+    let (_dir, s, p) = setup().await;
+    let mut child = parent(&s, 0.50).await;
+    child.model_id = "sans-tarif".into();
+    let agent = AgentLoop::new(s.clone(), p.clone()).delegated();
+    let e = exec(false);
+    p.set_usage(Usage::default()).reply("un").reply("deux");
+    for _ in 0..2 {
+        assert!(matches!(
+            agent.run_memory(child.clone(), &e).await.unwrap(),
+            TurnOutcome::Answered { .. }
+        ));
+    }
+    let share = s.config.config().budget.turn_checkpoint_usd / f64::from(TURN_CALLS);
+    assert!(share > 0.0);
+    assert_eq!(held(&s).await, 2.0 * share);
+    let key = format!("mission.{}", child.session_id);
+    s.store.write(move |tx|{
+        tx.execute("UPDATE kv SET v=json_set(v,'$.state','waiting','$.hold',json_object('by','owner')) WHERE k=?",[key])?;
+        Ok(())
+    }).await.unwrap();
+    let outcome = penelope_llm::admission::INTERACTIVE
+        .scope(true, agent.run_memory(child, &e))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, TurnOutcome::Cancelled));
+    assert_eq!(p.call_count(), 2);
+}

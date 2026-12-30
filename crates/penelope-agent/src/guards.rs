@@ -124,7 +124,7 @@ impl TurnGuard for CancelGuard {
                     cx.spec.session_id.as_str(),
                     cx.spec.run(),
                     s.clock.now_ms(),
-                    cx.spec.turn_id.is_some(),
+                    penelope_app::delegation::Caller::model(cx.spec.turn_id.is_some()),
                 )
                 .await
             {

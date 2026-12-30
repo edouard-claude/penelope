@@ -21,6 +21,42 @@ pub(crate) fn public_id(session_id: &str, generation: &str) -> Option<String> {
     ))
 }
 
+/// Le statut interactif doit être capturé dans la tâche d'origine,
+/// avant le transfert de la décision au thread SQLite.
+#[derive(Clone, Copy)]
+pub enum Caller {
+    Background,
+    Main,
+    Owner,
+    OwnerTool,
+}
+
+impl Caller {
+    pub fn model(main: bool) -> Self {
+        if !main {
+            Self::Background
+        } else if interactive() {
+            Self::Owner
+        } else {
+            Self::Main
+        }
+    }
+
+    pub fn tool(main: bool) -> Self {
+        if main && interactive() {
+            Self::OwnerTool
+        } else {
+            Self::Background
+        }
+    }
+}
+
+fn interactive() -> bool {
+    penelope_llm::admission::INTERACTIVE
+        .try_with(|v| *v)
+        .unwrap_or(false)
+}
+
 /// Réévaluer la génération avant chaque appel, y compris dans un enfant déjà lancé.
 /// Le plafond est celui du pilote de mission, commun à toute la session.
 pub async fn admit(
@@ -30,23 +66,23 @@ pub async fn admit(
     run: Option<&str>,
     now: i64,
 ) -> bool {
-    admit_call(store, budget, sid, run, now, false).await
+    admit_call(store, budget, sid, run, now, Caller::Background).await
 }
 
 /// Après le refus d'un hook, le tour principal peut encore expliquer son arrêt.
-/// Les outils et les enfants passent toujours par admit, sans cette exception.
+/// Les outils et les enfants ne bénéficient jamais de cette exception.
 pub async fn admit_call(
     store: &penelope_store::Store,
     budget: &penelope_kernel::budget::BudgetLedger,
     sid: &str,
     run: Option<&str>,
     now: i64,
-    main_turn: bool,
+    caller: Caller,
 ) -> bool {
     let session = sid.to_owned();
     let run = run.map(str::to_owned);
     match store
-        .read(move |c| authority(c, &session, run.as_deref(), now, main_turn))
+        .read(move |c| authority(c, &session, run.as_deref(), now, caller))
         .await
     {
         Ok(Authority::Ordinary) => true,
@@ -70,7 +106,7 @@ pub fn authority(
     session: &str,
     run: Option<&str>,
     now: i64,
-    main_turn: bool,
+    caller: Caller,
 ) -> penelope_store::Result<Authority> {
     let parent = run.filter(|id| id.starts_with("m_"));
     let stopped:bool=c.query_row(
@@ -86,11 +122,20 @@ pub fn authority(
         return Ok(Authority::Denied);
     };
     let m: Parent = serde_json::from_str(&raw)?;
+    // Une pause suspend le travail autonome. Un message explicite reste
+    // supervisé dans son fil, avec le même identifiant pour les approbations.
+    let supervised = matches!(caller, Caller::Owner | Caller::OwnerTool)
+        && m.state == "waiting"
+        && m.hold
+            .as_ref()
+            .and_then(|h| h["by"].as_str())
+            .is_some_and(|by| !by.starts_with("watch:"));
+    let closing = matches!(caller, Caller::Owner | Caller::Main) && m.state == "blocked";
+    let active = m.hold.is_none() && (m.state == "running" || closing);
     Ok(
-        if (m.state == "running" || (main_turn && m.state == "blocked"))
+        if (active || supervised)
             && public_id(session, &m.generation).as_deref() == Some(id)
             && m.deadline_ms > now
-            && m.hold.is_none()
             && m.budget_usd > 0.0
         {
             Authority::Mission(m.budget_usd)
