@@ -267,3 +267,66 @@ async fn binding_fences_context_and_mission() {
             .is_err()
     );
 }
+
+/// Quatre vrais fils du service applicatif. La quatrième mission a déjà
+/// atteint sa barrière d'approbation quand les autres reprennent leur tour.
+#[tokio::test]
+async fn waiting_mission_is_not_resumed_by_other_threads() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(dir.path().to_owned(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let (a, b, personal, waiting) =
+        tokio::join!(session(&s), session(&s), session(&s), session(&s));
+    let m = s.personal();
+    let project_a = m.create("Atlas").await.unwrap();
+    let project_b = m.create("Boreal").await.unwrap();
+    for (sid, pid) in [(&a, &project_a), (&b, &project_b), (&waiting, &project_b)] {
+        command(&s, sid, &format!("lier {pid}")).await.unwrap();
+    }
+    let (mut mission, _) = mission::start(
+        &s,
+        &waiting,
+        mission::Request {
+            goal: "Attendre l'accord du propriétaire".into(),
+            ..Default::default()
+        },
+        &Origin::Cli,
+    )
+    .await
+    .unwrap();
+    mission.state = mission::State::Waiting;
+    mission::save(&s, &mission).await.unwrap();
+    let scope = m.scope(&b).await.unwrap();
+    m.policy(&scope, "demo", "mcp", 30, true).await.unwrap();
+    let p = m.permit(&scope, "demo", "mcp").await.unwrap().unwrap();
+    let packet = json!({"observations":[{"conversation":"B","reference":"1","version":"1","excerpt":"preuve boréale"}]});
+    capture(&m, &p, "demo", &packet).await;
+    let attempt = format!("lier {project_a}");
+    let (analysis, (), profile, blocked, report) = tokio::join!(
+        command(&s, &a, "déclarer decision option comparaison analytique"),
+        capture(&m, &p, "demo", &packet),
+        command(&s, &personal, "déclarer pratique langage Rust"),
+        command(&s, &waiting, &attempt),
+        m.consolidate(32, 1000, true)
+    );
+    analysis.unwrap();
+    profile.unwrap();
+    assert!(blocked.is_err());
+    assert_eq!(report.unwrap().examined, 1);
+    for (sid, expected) in [
+        (&a, "comparaison analytique"),
+        (&b, "preuve boréale"),
+        (&personal, "Rust"),
+        (&waiting, "preuve boréale"),
+    ] {
+        let result = command(&s, sid, "chercher").await.unwrap();
+        let rows = result["recall"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["excerpt"], expected);
+    }
+    let saved = mission::read(&s, &waiting).await.unwrap().unwrap();
+    assert_eq!(saved.public_id(), mission.public_id());
+    assert_eq!(saved.state, mission::State::Waiting);
+    assert!(s.events.verify().await.unwrap().ok);
+}
