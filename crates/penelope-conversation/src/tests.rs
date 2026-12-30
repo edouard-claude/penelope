@@ -581,3 +581,92 @@ async fn reading_the_conversation_absorbs_nothing_and_the_inbox_claims_once() {
         "{texts:?}"
     );
 }
+
+#[tokio::test]
+async fn personal_question_sourced_only_on_local_route() {
+    use penelope_app::helpers::set_config_path;
+    use penelope_llm::{
+        ChatRequest, Provider, collect_stream,
+        mock::{MockProvider, Scripted},
+    };
+    let (_dir, s) = services().await;
+    let sid = session(&s).await;
+    set_config_path(
+        &s,
+        "providers.local.base_url",
+        json!("http://127.0.0.1:8091/v1"),
+    )
+    .unwrap();
+    set_config_path(&s, "providers.local.enabled", json!(true)).unwrap();
+    let m = s.personal();
+    let scope = m.scope(&sid).await.unwrap();
+    m.policy(&scope, "rail", "exemple", 10, true).await.unwrap();
+    let permit = m.permit(&scope, "rail", "exemple").await.unwrap().unwrap();
+    penelope_app::personal::capture(&m,&permit,"rail",&json!({"observations":[{"conversation":"trajet","reference":"billet312","version":"2","event_ms":1767225600000_i64,"excerpt":"Départ du train de Nantes à 14h37"}]})).await;
+    let q = "À quelle heure part mon train de Nantes ?";
+    let local = "local:demo";
+    let conv = SessionConversation::new(
+        s.clone(),
+        &sid,
+        local,
+        build_tiers(&s, q, &[], None).await,
+        0,
+    );
+    conv.record(&ChatMessage::user(q), false).await.unwrap();
+    let msgs = conv.request_for_route(local, &[]).await.unwrap();
+    let p = MockProvider::new();
+    p.set_responder(Some(Arc::new(|req| {
+        let prompt = req.messages.last().unwrap().text();
+        assert!(
+            prompt.contains("billet312")
+                && prompt.contains("#1")
+                && prompt.contains("2026")
+                && prompt.contains("external")
+                && prompt.contains("40"),
+            "{prompt}"
+        );
+        let time = prompt
+            .split("Nantes à ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        Scripted::Text(format!("{time} selon le billet312 [#1]"))
+    })));
+    let stream = p
+        .chat_stream(
+            ChatRequest {
+                model: local.into(),
+                messages: msgs,
+                ..Default::default()
+            },
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+    let answer = collect_stream(stream, local, "mock", &s.catalog)
+        .await
+        .unwrap();
+    assert_eq!(answer.message.text(), "14h37 selon le billet312 [#1]");
+    for route in [
+        conv.request_for_route(local, &["openrouter:demo".into()])
+            .await
+            .unwrap(),
+        conv.request_for_route("openrouter:demo", &[])
+            .await
+            .unwrap(),
+        conv.tail().await.unwrap(),
+    ] {
+        assert!(!route.iter().any(|msg| msg.text().contains("14h37")));
+    }
+    m.policy(&scope, "rail", "exemple", 0, false).await.unwrap();
+    assert!(
+        !conv
+            .request_messages()
+            .await
+            .unwrap()
+            .iter()
+            .any(|msg| msg.text().contains("14h37"))
+    );
+}

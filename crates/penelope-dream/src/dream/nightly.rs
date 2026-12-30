@@ -70,9 +70,6 @@ pub async fn system_crons(
 /// Passe nocturne : une nuit ratée ne passe jamais en silence (issue #127).
 pub async fn nightly(d: &Context, messenger: &Slot<dyn Messenger>) {
     let s = &d.services;
-    if let Err(error) = penelope_app::personal::night(s).await {
-        tracing::warn!(%error,"consolidation des observations");
-    }
     // L'ancien circuit a aussi des entrées hors mem_candidates (épisodes,
     // procédures, notes). Le curseur n'avance qu'après une passe réussie.
     let work = s
@@ -89,6 +86,7 @@ pub async fn nightly(d: &Context, messenger: &Slot<dyn Messenger>) {
         })
         .await;
     let key = "personal.legacy_cursor";
+    let mut personal_only = false;
     if let Ok((cursor, false)) = &work {
         let done = s
             .kv_get(key)
@@ -98,10 +96,13 @@ pub async fn nightly(d: &Context, messenger: &Slot<dyn Messenger>) {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if *cursor == done {
-            return;
+            if !s.personal().due().await.unwrap_or(true) {
+                return;
+            }
+            personal_only = true;
         }
     }
-    match run_as(d, messenger, false, Trigger::Scheduled).await {
+    match coordinated(d, messenger, false, Trigger::Scheduled, personal_only).await {
         Ok(o) => {
             if let Ok((cursor, _)) = work
                 && let Err(error) = s.kv_set(key, &cursor.to_string()).await

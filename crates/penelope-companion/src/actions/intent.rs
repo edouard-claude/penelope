@@ -60,6 +60,7 @@ pub fn plan(key: &str, arg: &str) -> Intent {
                         | ":source"
                         | ":profil"
                         | ":bilan"
+                        | ":candidats"
                         | ":chercher"
                         | ":entité"
                         | ":avant"

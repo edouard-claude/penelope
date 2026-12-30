@@ -224,6 +224,24 @@ impl Daemon {
             delivery,
             ..Slots::default()
         };
+        let providers = Arc::new(Providers::new(services.clone()));
+        let weak = Arc::downgrade(&providers);
+        let _ = services
+            .inference
+            .personal_encoder
+            .set(Arc::new(move |model, inputs| {
+                let providers = weak.upgrade();
+                Box::pin(async move {
+                    let p = providers?;
+                    penelope_vault::embeddings::private_batch(
+                        p.services.as_ref(),
+                        p.as_ref(),
+                        &model,
+                        &inputs,
+                    )
+                    .await
+                })
+            }));
         let core = Core {
             handle: Handle::new(started_at_ms),
             bus: Arc::new(penelope_app::bus::Bus::new()),
@@ -232,7 +250,7 @@ impl Daemon {
             )),
             embeddings: Arc::default(),
             tasks: Arc::new(penelope_app::tasks::Tasks::default()),
-            providers: Arc::new(Providers::new(services.clone())),
+            providers,
             services,
             slots,
         };

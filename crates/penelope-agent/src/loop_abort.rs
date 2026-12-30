@@ -76,7 +76,9 @@ impl AgentLoop {
         attempts: &Attempts,
     ) -> anyhow::Result<TurnOutcome> {
         let s = &self.services;
-        let mut messages = conv.request_messages().await?;
+        let mut messages = conv
+            .request_for_route(&spec.model_id, &spec.fallback_models)
+            .await?;
         if spec.cancel.is_cancelled() {
             return Ok(TurnOutcome::Cancelled);
         }

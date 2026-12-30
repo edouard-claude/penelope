@@ -112,7 +112,10 @@ impl AgentLoop {
             // pendant le tour est réclamé et écrit d'abord : la lecture n'a pas d'effet.
             let steers = steering.claim(Checkpoint::BeforeModelCall).await?;
             steering.record(s, spec, conv, &steers).await?;
-            let mut messages = steering.with_merge_note(conv.request_messages().await?);
+            let mut messages = steering.with_merge_note(
+                conv.request_for_route(&spec.model_id, &spec.fallback_models)
+                    .await?,
+            );
             // Le tour précédent a été arrêté pendant ses outils : le modèle le sait, par
             // une note après le dernier message utilisateur, hors du préfixe (§3.4).
             if let Some(note) = interruption_note(&messages) {

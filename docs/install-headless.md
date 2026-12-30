@@ -2580,24 +2580,82 @@ projet actif à la place de 2, cette dernière commande vise toutes ses observat
 Une édition manuelle suspend l'effacement de la copie en conflit. Rétablis la
 copie initiale ou retire-la explicitement avant de relancer la purge.
 
-L'enregistrement des observations externes est désactivé par défaut.
-`:autoriser OUTIL_QUALIFIÉ mcp 30 CONFIRMER` ouvre trente jours de conservation
-par observation dans le périmètre courant. L'accès à l'outil reste soumis à ses
-propres contrôles. Seul le tableau `structuredContent.observations` est pris en
-charge. Chaque entrée fournit conversation, reference, version et excerpt.
-event_ms est facultatif. Un outil doit représenter un seul compte. Ne l'active
-pas sur un agrégateur de comptes. Le connecteur doit fournir un extrait minimal.
-`:cesser OUTIL_QUALIFIÉ mcp CONFIRMER` arrête la collecte.
-`:révoquer OUTIL_QUALIFIÉ mcp CONFIRMER` suspend aussi la lecture des anciennes
-traces. L'oubli ne modifie ni l'original, ni les conversations et sauvegardes
+Une correction reprend les attributs de la source. Une confirmation explicite
+dépend de la preuve retenue. La purge suit ces dépendances et celles des résumés.
+Un simple lien, désaccord, remplacement, annulation ou appui indépendant ne
+transmet pas l’effacement. Le fait remplacé reste daté dans l’historique même
+après disparition de son remplaçant. Utilise `:avant` pour l’historique autorisé.
+Une révocation bloque également les dérivés. Une invalidation les exclut du rappel.
+
+Une question ordinaire peut recevoir jusqu’à trois extraits sourcés dans la partie
+volatile du tour, dans la limite de 512 jetons estimés et du budget de rappel. Le
+modèle et tous ses replis doivent être configurés en boucle locale. Un extrait
+suspect est masqué. Les citations décrivent les preuves conservées au moment du
+rappel. Vérifie l’original avant de t’engager. Les messages et réponses du fil
+restent soumis à leur propre politique de conservation.
+
+Sans encodeur, la recherche est lexicale. Pour l’hybride, associe le rôle
+`models.roles.embedding` à un alias existant de la forme `local:MODELE` sur
+une adresse de boucle locale. L’encodeur doit déjà être disponible. À chaque
+recherche, la question et huit extraits admissibles au plus sont encodés en un
+lot. Les vecteurs restent sur les observations. Un délai dépassé ou une route
+distante ramène à la recherche lexicale. Aucun téléchargement automatique.
+
+##### Comptes de collecte
+
+La capture est désactivée par défaut. Sur un serveur mono-compte, configure
+`observation_account = "bureau"` dans sa déclaration MCP. Pour un outil qui
+sélectionne réellement son compte via un argument de routage obligatoire, utilise
+à la place une table locale comme celle-ci dans la déclaration du serveur.
+
+```toml
+[observation_routes.lire.boite]
+p = "prive"
+b = "bureau"
+```
+
+Ici, l’argument validé `boite` de l’outil `lire` sélectionne p ou b. L’outil
+doit garantir ce routage. N’associe aucune identité à une lecture agrégée.
+Une valeur inconnue, une configuration ambiguë ou un champ de compte dans la
+réponse du serveur ne confèrent aucun droit. L’accès à l’outil a ses propres
+contrôles. La capture ne lit que `structuredContent.observations`, avec
+conversation, reference, version, excerpt et éventuellement event_ms.
+
+`:autoriser OUTIL_QUALIFIÉ bureau 30 CONFIRMER` ouvre trente jours de conservation
+par observation dans le périmètre courant. `:cesser OUTIL_QUALIFIÉ bureau CONFIRMER`
+arrête la collecte. `:révoquer OUTIL_QUALIFIÉ bureau CONFIRMER` suspend aussi la
+lecture. L’oubli ne modifie ni l’original, ni les conversations et sauvegardes
 indépendantes. Évite de saisir du contenu sensible dans un canal journalisé.
 
-`:bilan` montre la dernière passe utile des observations. Pour réduire le travail
-de nuit, utilise
+##### Consolidation
+
+`:bilan` distingue le dernier travail personnel du bilan du coffre.
+`:candidats` relit les propositions accessibles dans le périmètre actif.
+Confirme explicitement une preuve avec `:confirmer ID - Texte validé`.
+Le passage manuel ou nocturne de dream ne promeut jamais seul un extrait externe.
+Pour limiter le travail, utilise
 `:nuit {"enabled":true,"budget_ms":1500,"priority":"low","inference":0,"propose":false} CONFIRMER`.
-L'horaire de la mémoire et le fuseau du propriétaire restent applicables. Le
-coffre Markdown existant conserve ses propres règles. Les outils globaux de ce
-coffre sont suspendus pendant un rattachement au registre.
+L’horaire et le fuseau du propriétaire s’appliquent. Les outils globaux du coffre
+restent suspendus pendant un rattachement au registre.
+
+##### Lecture temporaire entre deux projets
+
+Dans le fil source, indique un dépôt Git situé dans les espaces autorisés via
+`:décrire ID N {"repo":"/espace/atelier"}` en conservant les autres champs voulus.
+Puis utilise `:autoriser repo demo 30 CONFIRMER` et
+`:référencer demo controles.txt CONFIRMER`. Le seul format pris en charge est un
+fichier UTF-8 ordinaire à la racine du dépôt, de 64 Kio au plus, contenant une ou
+plusieurs lignes exactes `verify issuer`, `verify audience`, `verify expiration`.
+La référence et l’empreinte de version sont conservées dans le projet source.
+
+Dans le fil cible avec une mission en cours, utilise
+`:transfert demander FIL_SOURCE NUMÉRO`, vérifie les deux projets et la mission,
+puis `:transfert autoriser TICKET CONFIRMER`. Le prochain rappel local de cette
+mission ou `:transfert utiliser TICKET` consomme le permis avant la lecture.
+Seuls les contrôles reconnus et le numéro de preuve sont transmis. Pour annuler
+avant usage, utilise `:transfert fermer TICKET`. La fenêtre de 60 secondes court
+dès la demande. La fin de mission, un changement de portée, une révocation,
+une modification du fichier ou un redémarrage rendent le permis inutilisable.
 
 #### Wiki du coffre
 

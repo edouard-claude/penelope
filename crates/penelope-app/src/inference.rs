@@ -56,6 +56,8 @@ type ResolveProject =
     for<'a> fn(&'a Services, &'a str, &'a str) -> futures::future::BoxFuture<'a, Option<String>>;
 #[derive(Default)]
 pub struct Inference {
+    pub personal_encoder: std::sync::OnceLock<crate::personal::Encoder>,
+    pub transfers: crate::personal_transfer::Requests,
     pub resolve_project: std::sync::OnceLock<ResolveProject>,
     sessions: std::sync::Mutex<HashMap<String, Arc<Mutex<Preference>>>>,
     // L'enveloppe de dépense est commune à toutes les conversations.

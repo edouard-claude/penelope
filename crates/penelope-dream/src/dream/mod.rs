@@ -95,6 +95,15 @@ pub async fn run_as(
     dry_run: bool,
     trigger: Trigger,
 ) -> anyhow::Result<DreamOutcome> {
+    coordinated(d, messenger, dry_run, trigger, false).await
+}
+async fn coordinated(
+    d: &Context,
+    messenger: &Slot<dyn Messenger>,
+    dry_run: bool,
+    trigger: Trigger,
+    personal_only: bool,
+) -> anyhow::Result<DreamOutcome> {
     let s = &d.services;
     let now = s.clock.now_ms();
     if !dry_run {
@@ -108,7 +117,7 @@ pub async fn run_as(
         }
         s.kv_set(LOCK_KEY, &now.to_string()).await?;
     }
-    let result = run_locked(d, dry_run).await;
+    let result = run_locked(d, dry_run, personal_only).await;
     if !dry_run {
         let _ = s.kv_delete(LOCK_KEY).await;
     }
@@ -127,7 +136,11 @@ pub async fn run_as(
     result
 }
 
-async fn run_locked(d: &Context, dry_run: bool) -> anyhow::Result<DreamOutcome> {
+async fn run_locked(
+    d: &Context,
+    dry_run: bool,
+    personal_only: bool,
+) -> anyhow::Result<DreamOutcome> {
     let s = &d.services;
     let cfg = s.config.config();
     let vault = crate::helpers::vault_dir(s);
@@ -155,6 +168,12 @@ async fn run_locked(d: &Context, dry_run: bool) -> anyhow::Result<DreamOutcome> 
 
     let outcome = async {
         // ---------------------------------------------------------------- Light
+        if !dry_run {
+            report.personal = penelope_app::personal::night(s).await?;
+            if personal_only {
+                return Ok(());
+            }
+        }
         // Décisions des notes de travail : candidats, jamais réécrits (issue #32).
         if !dry_run {
             // Épisodes qu'une relecture en échec a laissés sans candidats (#410) : rattrapés

@@ -194,8 +194,15 @@ async fn e_mission_transfer() {
     );
     assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
     assert_eq!(fs::read_to_string(src.join("auth.txt")).unwrap(), raw);
+    penelope_app::helpers::set_config_path(&s, "sandbox.workspaces", json!([d.path()])).unwrap();
+    let ticket = exercise_private_commands(&s, &a, &b, &scope, &src, raw).await;
     let revoked = grant(true).await.unwrap();
     m.policy(&scope, "repo", "demo", 0, false).await.unwrap();
+    assert!(
+        command(&s, &b, &format!("transfert utiliser {ticket}"))
+            .await
+            .is_err()
+    );
     assert!(
         revoked
             .read::<Check, _>(&s, |_, _| async { panic!("lecture interdite") })
@@ -329,4 +336,177 @@ async fn waiting_mission_is_not_resumed_by_other_threads() {
     assert_eq!(saved.public_id(), mission.public_id());
     assert_eq!(saved.state, mission::State::Waiting);
     assert!(s.events.verify().await.unwrap().ok);
+}
+
+#[tokio::test]
+async fn personal_embedding_independent_query_and_lexical_fallback() {
+    use penelope_app::helpers::set_config_path;
+    let d = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(d.path().to_owned(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let sid = session(&s).await;
+    command(&s, &sid, "déclarer fact ville trajet ferroviaire")
+        .await
+        .unwrap();
+    command(&s, &sid, "déclarer fact repas déjeuner")
+        .await
+        .unwrap();
+    assert!(references(&s, &sid, "locomotive").await.unwrap().is_none());
+    for (path, v) in [
+        (
+            "providers.local.base_url",
+            json!("http://127.0.0.1:8091/v1"),
+        ),
+        ("providers.local.enabled", json!(true)),
+        ("models.aliases.vecteur", json!("local:demo")),
+        ("models.roles.embedding", json!("vecteur")),
+    ] {
+        set_config_path(&s, path, v).unwrap();
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    assert!(
+        s.inference
+            .personal_encoder
+            .set(Arc::new(move |model, inputs| {
+                assert_eq!(model, "local:demo");
+                seen.lock().unwrap().push(inputs.clone());
+                Box::pin(async move {
+                    Some(
+                        inputs
+                            .iter()
+                            .map(|t| match t.as_str() {
+                                "trajet ferroviaire" => vec![0.9, 0.1],
+                                "locomotive" => vec![0.8, 0.2],
+                                _ => vec![0., 1.],
+                            })
+                            .collect(),
+                    )
+                })
+            }))
+            .is_ok()
+    );
+    let ctx = references(&s, &sid, "locomotive").await.unwrap().unwrap();
+    assert!(ctx.contains("trajet ferroviaire") && !ctx.contains("déjeuner"));
+    let r = command(&s, &sid, "chercher locomotive").await.unwrap();
+    assert_eq!(r["recall"]["semantic"], true);
+    assert_eq!(r["recall"]["rows"][0]["id"], 1);
+    assert_eq!(calls.lock().unwrap()[1], ["locomotive"]);
+    set_config_path(&s, "models.aliases.vecteur", json!("openrouter:demo")).unwrap();
+    assert!(references(&s, &sid, "locomotive").await.unwrap().is_none());
+    assert!(
+        references(&s, &sid, "ferroviaire")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("trajet ferroviaire")
+    );
+    assert_eq!(calls.lock().unwrap().len(), 2);
+}
+
+async fn exercise_private_commands(
+    s: &Services,
+    a: &str,
+    b: &str,
+    scope: &Scope,
+    src: &std::path::Path,
+    raw: &str,
+) -> String {
+    let project = scope.key().strip_prefix("p:").unwrap();
+    command(
+        s,
+        a,
+        &format!("décrire {project} 1 {}", json!({"repo":src})),
+    )
+    .await
+    .unwrap();
+    assert!(
+        command(s, a, "référencer demo ../auth.txt CONFIRMER")
+            .await
+            .is_err()
+    );
+    fs::write(src.join("policy.txt"), raw).unwrap();
+    let registered = command(s, a, "référencer demo policy.txt CONFIRMER")
+        .await
+        .unwrap();
+    assert!(registered["text"].as_str().unwrap().contains("#2"));
+    let ask = format!("transfert demander {a} 2");
+    let request = || async {
+        command(s, b, &ask).await.unwrap()["ticket"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let ticket = request().await;
+    assert!(
+        command(s, b, &format!("transfert utiliser {ticket}"))
+            .await
+            .is_err()
+    );
+    let ticket = request().await;
+    assert!(
+        command(s, b, &format!("transfert autoriser {ticket}"))
+            .await
+            .is_err()
+    );
+    command(s, b, &format!("transfert autoriser {ticket} CONFIRMER"))
+        .await
+        .unwrap();
+    command(s, b, &format!("transfert fermer {ticket}"))
+        .await
+        .unwrap();
+    assert!(
+        command(s, b, &format!("transfert utiliser {ticket}"))
+            .await
+            .is_err()
+    );
+    let ticket = request().await;
+    command(s, b, &format!("transfert autoriser {ticket} CONFIRMER"))
+        .await
+        .unwrap();
+    let ctx = references(s, b, "Quels contrôles retenir ?")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ctx.contains("émetteur") && ctx.contains("audience") && ctx.contains("#2"));
+    for forbidden in ["privé", "fictif", "policy.txt", "Fidelatoo", "client="] {
+        assert!(!ctx.contains(forbidden));
+    }
+    assert!(
+        !references(s, b, "Encore")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("émetteur")
+    );
+    assert!(
+        command(s, b, &format!("transfert utiliser {ticket}"))
+            .await
+            .is_err()
+    );
+    let ticket = request().await;
+    command(s, b, &format!("transfert autoriser {ticket} CONFIRMER"))
+        .await
+        .unwrap();
+    fs::write(src.join("policy.txt"), "verify expiration").unwrap();
+    assert!(
+        command(s, b, &format!("transfert utiliser {ticket}"))
+            .await
+            .is_err()
+    );
+    fs::write(src.join("policy.txt"), raw).unwrap();
+    let ticket = request().await;
+    command(s, b, &format!("transfert autoriser {ticket} CONFIRMER"))
+        .await
+        .unwrap();
+    let explicit = command(s, b, &format!("transfert utiliser {ticket}"))
+        .await
+        .unwrap();
+    assert!(explicit["text"].as_str().unwrap().contains("audience"));
+    let ticket = request().await;
+    command(s, b, &format!("transfert autoriser {ticket} CONFIRMER"))
+        .await
+        .unwrap();
+    ticket
 }
