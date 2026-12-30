@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ID = re.compile(r"[a-zA-Z0-9_-]{11}")
 ANON = 1087968824
-HELP = "Envoie /youtube suivi du lien dans Dose pour lire les sous-titres publics. Utilise un nouveau message, sans transfert."
+HELP = "Lien expiré. Renvoie le lien directement dans le sujet."
 METHOD = "readPublicCaptions"
 MAX = 4 * 1024 * 1024
 
@@ -184,11 +184,9 @@ class Grants:
         if not text:
             return
         words = text.split()
-        cmd = words[0].lower()
-        if cmd.startswith("/youtube@") and cmd != "/youtube@" + self.bot:
-            return
-        explicit = cmd in ("/youtube", "/youtube@" + self.bot)
-        if not explicit and not any(video(w) for w in words):
+        # Un lien partagé seul est une pièce jointe dans le sujet configuré.
+        # Une phrase reste une demande du propriétaire, jamais celle d’un tiers.
+        if text.startswith("/"):
             return
         user = m.get("from", {}).get("id")
         owner = user == self.scope["owner"] and "sender_chat" not in m
@@ -197,7 +195,6 @@ class Grants:
         )
         if not owner and not admin:
             return
-        update["_local_captions"] = "help"
         if any(
             k in m
             for k in (
@@ -224,7 +221,7 @@ class Grants:
             "transcription",
             "sous-titres",
         }
-        if not ((explicit and len(words) == 2) or natural):
+        if not (len(words) == 1 or natural):
             return
         vid = video(words[-1])
         if not vid:

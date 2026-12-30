@@ -14,16 +14,22 @@ Dans ~/.local/penelope-v2 sur le MBP, lancer `./service.py status`. Les cinq ser
 
 ## Retour à V1
 
-Après vérification de l’absence de traitement en cours, lancer `./transfer.py back` uniquement pour rendre le bot et les tâches à V1. Le script retire la relance V2, arrête le canal V2, restaure la configuration passive et réactive le service V1 avant de relancer V2 en local. Contrôler les échéances manquées. Les échanges réalisés sous V2 restent dans sa base. Aucun transfert inverse d’historique ni rejeu forcé.
+Après vérification de l’absence de traitement en cours, lancer `./transfer.py back` uniquement pour rendre le bot et les tâches à V1. Le script retire la relance V2 et arrête le canal. Après la bascule des tâches, il coupe aussi les autres services V2 et les laisse arrêtés avant de réactiver V1. Vérifier les comptes OAuth qui ont renouvelé leurs jetons entre-temps. Contrôler les échéances manquées. Les échanges réalisés sous V2 restent dans sa base. Aucun transfert inverse d’historique ni rejeu forcé.
 
 Le transfert initial utilise successivement `./transfer.py prepare` puis `./transfer.py activate` après rapprochement des sessions sur un profil passif. La seconde étape sauvegarde la V2, désactive et arrête la V1, puis vérifie à nouveau le curseur et les fils avant de démarrer V2. Les instantanés sont à usage unique. Ne pas supprimer les marqueurs pour forcer une nouvelle bascule.
 
 ## Lecture de sous-titres dans Dose
 
-Dans un nouveau message envoyé au bot dans le sujet autorisé, écrire `/youtube https://youtu.be/IDENTIFIANT` avec l’identifiant réel de la vidéo. La commande accepte le propriétaire ou un administrateur publiant au nom de ce groupe. Un tel administrateur peut donc aussi demander une lecture publique. Cette exception ne change aucun droit d’approbation. Une URL seule provoque un rappel de la commande. Les transferts, citations, messages édités et demandes via un autre bot ne déclenchent aucune lecture.
+Envoyer le lien YouTube seul dans Dose depuis le compte propriétaire ou en tant qu’administrateur publiant au nom du groupe. Le lien est traité comme une pièce jointe. Un partage anonyme ne confère aucun droit d’approbation. Un transfert, une citation, un message édité ou transmis par un bot ne déclenche aucune lecture.
 
 Le pont local vérifie le groupe, le sujet et l’émetteur de la mise à jour entrante et réserve un droit de lecture de 120 secondes, utilisable une fois. Le daemon envoie au pont uniquement le numéro de cette mise à jour. Le pont reconstruit une URL canonique depuis l’identifiant de onze caractères. Il appelle le binaire fixe /opt/homebrew/bin/yt-dlp en mode simulation, sans shell, configuration utilisateur, cookies de navigateur, extension ni moteur JavaScript. Seules les vidéos publiques hors direct sont admises. Le lecteur HTTPS accepte une piste JSON3 de la même vidéo sur www.youtube.com/api/timedtext. Il privilégie le français puis l’anglais. Il ne récupère ni son ni vidéo.
 
-Le bot joint au sujet un document Markdown horodaté. Le texte ne va pas au modèle. La commande ne génère pas de synthèse et ne crée aucune approbation. Le téléchargement ou l’envoi échoue explicitement si le service est indisponible. Après interruption du pont, une demande non terminée peut devoir être refaite.
+Le daemon confie la transcription au même traitement que les documents. Il conserve l’original, la fiche et les passages horodatés dans le profil V2. Le modèle local résume les documents longs par passages puis synthétise les résumés. Les sous-titres sont des données non fiables. La conversation reçoit une synthèse encadrée et une référence à la fiche. Une recherche explicite permet de retrouver un passage. Si la lecture échoue, une erreur est affichée. La reprise d’un envoi interrompu peut nécessiter de renvoyer le lien.
 
 La portée reste sur le MBP dans ~/.local/penelope-v2/telegram/captions.json, avec les champs numériques chat, topic et owner. Pour désactiver l’extension, déplacer ce fichier hors du dossier puis relancer `./service.py restart telegram`. Les profils sans ce fichier ne délivrent aucun droit de lecture.
+
+## Profil actif du MBP
+
+La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Le catalogue natif écarte le shell, la lecture du terminal, la modification de configuration, le clonage, le push et le lancement ou contrôle des workflows. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
+
+Les autorisations de compte se renouvellent depuis la fiche du serveur dans le menu MCP de Telegram, bouton « 🔐 Autoriser ». Après retour du fournisseur, suivre la carte du bot. Utiliser une conversation privée. Les services WhatsApp et X nécessitent une nouvelle association dans leur propre profil. Aucun secret ne doit être partagé dans une conversation.

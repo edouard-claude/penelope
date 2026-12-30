@@ -20,6 +20,7 @@ fn passive(cli: &commands::Cli) -> bool {
         // Ces commandes imposent elles-mêmes open_v2, y compris à la création.
         Command::V2Init | Command::V2Reminder(_) => true,
         Command::Daemon
+        | Command::AgendaMcp
         | Command::Doctor
         | Command::Paths
         | Command::Status

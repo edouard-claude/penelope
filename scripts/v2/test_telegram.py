@@ -65,7 +65,7 @@ def test_gateway():
                     "from": {"id": 42},
                     "chat": {"id": -10},
                     "message_thread_id": 6,
-                    "text": "/youtube https://youtu.be/abc_DEF-129",
+                    "text": "https://youtu.be/abc_DEF-129",
                 },
             }
             call.return_value = (

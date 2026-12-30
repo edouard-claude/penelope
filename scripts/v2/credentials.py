@@ -1,0 +1,101 @@
+"""Transfert GUI des seuls secrets référencés par les connecteurs du MBP."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def grant(raw):
+    data = json.loads(raw)
+    tokens = data["tokens"]
+    if tokens.get("expires_at_ms") != 2**63 - 1:
+        if not tokens.get("refresh_token"):
+            return None
+        tokens.update(access_token="", expires_at_ms=1)
+    return json.dumps(data)
+
+
+def required(source):
+    names = set(json.loads((source / "secret-names.json").read_text()))
+    for file in sorted((source / "mcp.d").glob("*.toml")):
+        if file.is_symlink():
+            raise ValueError("Définition redirigée")
+        refs = set(re.findall(r"\$\{SECRET:([\w.-]+)\}", file.read_text()))
+        key = "mcp." + file.stem + ".oauth"
+        if key in names:
+            refs.add(key)
+        if not refs <= names:
+            raise ValueError("Référence absente du trousseau")
+        yield from sorted(refs)
+
+
+def main():
+    base = Path.home() / ".local/penelope-v2"
+    sys.path.insert(0, str(base))
+    import service
+    import telegram
+
+    os.environ["PENELOPE_HOME"] = str(service.R)
+    from surface import rpc
+
+    service.guard()
+    if (
+        not telegram.exclusive()
+        or "fichier chiffré" not in rpc("secret.backend")["backend"]
+    ):
+        raise RuntimeError("Transfert non autorisé")
+    have = set(rpc("secret.list"))
+    stats = {}
+    for key in sorted(set(required(service.V))):
+        if key in have:
+            stats[key] = "présent"
+            continue
+        try:
+            result = subprocess.run(
+                [
+                    "/usr/bin/security",
+                    "find-generic-password",
+                    "-a",
+                    "penelope",
+                    "-s",
+                    "penelope." + key,
+                    "-w",
+                ],
+                capture_output=True,
+                timeout=15,
+                check=True,
+            )
+            value = result.stdout.decode().rstrip("\n")
+            if key.endswith(".oauth"):
+                value = grant(value)
+            if not value:
+                stats[key] = "réautoriser"
+            elif rpc("secret.set", name=key, value=value)["stored"]:
+                stats[key] = "chiffré"
+        except (
+            OSError,
+            KeyError,
+            ValueError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as error:
+            stats[key] = type(error).__name__
+    return stats
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        report = main()
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as error:
+        report = {"error": type(error).__name__}
+    Path(__file__).with_suffix(".result").write_text(json.dumps(report))

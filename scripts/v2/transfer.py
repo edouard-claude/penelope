@@ -272,6 +272,12 @@ def back():
         idle(db)
     lifecycle("disable-login")
     lifecycle("stop", "telegram", "daemon", "surface")
+    if (B / "activated.json").exists():
+        # Après transfert intégral, aucun redémarrage de V2 avec la V1 active.
+        lifecycle("stop", "mlx", "audio")
+        FLAG.rename(DIR / "retired")
+        resume_v1()
+        return
     FLAG.rename(DIR / "retired")
     config_from("passive.toml")
     resume_v1()

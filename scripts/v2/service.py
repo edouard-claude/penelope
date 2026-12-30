@@ -1,6 +1,8 @@
 #!/opt/homebrew/bin/python3.14
 """Services macOS du profil local. Relance optionnelle après transfert de Telegram."""
 
+import hashlib
+import json
 import os
 import plistlib
 import shutil
@@ -18,6 +20,8 @@ R = H / ".penelope-v2-local"
 V = H / "Library/Application Support/Penelope"
 BIN = B / "bin/penelope-v2"
 DOMAIN = f"gui/{os.getuid()}"
+manifest = B / "activated.json"
+active = manifest.is_file()
 bot = (B / "telegram/enabled").is_file()
 jobs = (
     ["mlx", "audio", "telegram", "daemon", "surface"]
@@ -45,6 +49,37 @@ ports = {
 }
 
 
+def denied():
+    return [
+        "~/.ssh",
+        "~/.aws",
+        "~/.gnupg",
+        "~/.config/gh",
+        "~/.netrc",
+        "~/.kube",
+        "~/.docker/config.json",
+        "{data}/penelope.db",
+        "{data}/secrets.enc",
+        "{data}/mcp.d",
+        "{data}/hooks.d",
+        "{config}",
+        "{state}",
+        str(V),
+        str(V) + "Sync",
+        str(B / "master"),
+        str(B / "backups"),
+        str(B / "telegram"),
+        str(B / "logs"),
+        str(H / ".ssh"),
+        str(H / ".aws"),
+        str(H / ".config/gh"),
+        str(H / ".gnupg"),
+        str(H / ".netrc"),
+        str(H / ".kube"),
+        str(H / ".docker/config.json"),
+    ]
+
+
 def guard():
     if (
         R.resolve() != R
@@ -65,6 +100,16 @@ def guard():
     if mcp.resolve() != mcp or mcp.is_symlink():
         raise RuntimeError("Répertoire MCP redirigé")
     mcp.mkdir(mode=0o700, exist_ok=True)
+    if active:
+        if not bot or manifest.is_symlink() or manifest.stat().st_mode & 0o077:
+            raise RuntimeError("Transfert incomplet")
+        if any(f.is_symlink() or not f.is_file() for f in mcp.iterdir()):
+            raise RuntimeError("Définition MCP redirigée")
+        actual = {
+            f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in mcp.iterdir()
+        }
+        if actual != json.loads(manifest.read_text()):
+            raise RuntimeError("Définitions MCP modifiées")
     cfg = tomllib.loads((R / "config/config.toml").read_text())
     if (
         cfg["models"]["routing"]["hybrid"]["mode"] != "local_only"
@@ -73,7 +118,15 @@ def guard():
         or cfg["providers"]["local"]["base_url"] != "http://127.0.0.1:18282/v1"
         or cfg["providers"]["extra"]["audio"]["base_url"] != "http://127.0.0.1:18283/v1"
         or cfg["mcp"]["callback_port"] != 18277
-        or any((R / "data/mcp.d").iterdir())
+        or (not active and any(mcp.iterdir()))
+        or (
+            active
+            and (
+                not set(denied()).issubset(cfg["sandbox"]["deny_read"])
+                or cfg["sandbox"]["allow_full_for"] != ["safaridriver"]
+                or cfg["sandbox"]["allow_keychain_for"] != ["mailbridge"]
+            )
+        )
     ):
         raise RuntimeError("Profil non passif")
     if bot:
@@ -198,6 +251,14 @@ def start(job):
         path = B / (job + ".sb")
         path.write_text(profile)
         values = env.copy()
+        if active and job == "mlx":
+            values["PENELOPE_MLX_TOOLS"] = "1"
+        if active and job == "daemon":
+            values["PATH"] += f":{H}/.local/bin:{H}/go/bin:{H}/.cargo/bin"
+            values["PENELOPE_DISABLED_TOOLS"] = (
+                "shell_exec,config_set,git_push,git_clone,workflow_start,workflow_control,read_terminal"
+            )
+            values["npm_config_offline"] = "true"
         if job == "telegram":
             # Le trousseau de la session GUI doit rester accessible au seul pont.
             values = {}
@@ -234,7 +295,8 @@ def start(job):
                         map(
                             str,
                             cmd
-                            if job == "telegram"
+                            # Seatbelt refuse le cumul avec les profils MCP natifs.
+                            if job == "telegram" or (active and job == "daemon")
                             else ["/usr/bin/sandbox-exec", "-f", path, *cmd],
                         )
                     ),
@@ -265,6 +327,15 @@ if __name__ == "__main__":
         from qwen import control
 
         guard()
+        if (
+            active
+            and targets == ["small"]
+            and tomllib.loads((R / "config/config.toml").read_text())["providers"][
+                "local"
+            ]["context_window"]
+            > 40960
+        ):
+            raise RuntimeError("Réduire le contexte à 40960 avant de changer de modèle")
         control(B, R, targets)
         sys.exit(0)
     if op == "login":

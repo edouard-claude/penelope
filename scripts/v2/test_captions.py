@@ -26,7 +26,7 @@ def update(text, **overrides):
 
 def test_grants():
     grants = c.Grants({"chat": CHAT, "topic": TOPIC, "owner": 42}, "TestBot")
-    command = "/youtube " + LINK
+    command = LINK
     admin = {"from": {"id": c.ANON}, "sender_chat": {"id": CHAT}}
     for u in [
         update(command, message_thread_id=3),
@@ -39,7 +39,7 @@ def test_grants():
         update(command, **{"from": {"id": c.ANON}, "sender_chat": {"id": -13}}),
         update("/youtube@OtherBot " + LINK),
         update("Ne lis pas " + LINK),
-        update(LINK),
+        update(LINK+" "+LINK),
         update(command + " --exec"),
         update("/youtube https://www.youtube.com@other.invalid/watch?v=" + VID),
         update("/youtube https://youtube.com/watch?v=" + VID + "&v=" + VID),
@@ -55,7 +55,7 @@ def test_grants():
         update(command),
         update(command, **admin),
         update("transcris " + LINK),
-        update("/youtube@TestBot https://www.youtube.com/watch?v=" + VID + "&si=abc"),
+        update("https://www.youtube.com/watch?v=" + VID + "&si=abc"),
     ]:
         grants.mark(u)
         assert u["_local_captions"] == "read"

@@ -74,6 +74,11 @@ pub fn all() -> Vec<ToolSpec> {
         agent::self_knowledge(),
     ]
     .concat();
+    // Le profil de lancement peut retirer des outils natifs, y compris
+    // de tool_search, tool_describe et de la résolution de tool_call.
+    if let Ok(excluded) = std::env::var("PENELOPE_DISABLED_TOOLS") {
+        v.retain(|spec| !excluded.split(',').any(|n| n.trim() == spec.name));
+    }
     v.sort_by_key(|s| s.name);
     v
 }

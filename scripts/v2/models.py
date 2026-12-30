@@ -1,5 +1,6 @@
 """Adaptateurs MLX sur boucle locale. Poids déjà présents, une génération à la fois."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -23,7 +24,8 @@ if sys.argv[1] == "mlx":
     chat = server.APIHandler.handle_chat_completions
 
     def passive(self):
-        self.body.pop("tools", None)
+        if os.environ.get("PENELOPE_MLX_TOOLS") != "1":
+            self.body.pop("tools", None)
         self.max_tokens = min(768, self.max_tokens)
         self.chat_template_kwargs = {"enable_thinking": False}
         if any(
