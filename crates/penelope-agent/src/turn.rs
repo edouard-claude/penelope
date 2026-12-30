@@ -148,11 +148,7 @@ impl AgentLoop {
             let previous = s.budget.previous_call(spec.session_id.as_str()).await?;
             let pinned = sticky_upstream(previous.as_ref(), &spec.model_id, s.clock.now_ms());
             let fingerprint = Fingerprint::of(&messages, &spec.tools);
-            let Called {
-                response,
-                hinted,
-                reservation,
-            } = match self
+            let called = match self
                 .call_model(spec, messages, sink, pinned, None, &attempts)
                 .await?
             {
@@ -168,24 +164,10 @@ impl AgentLoop {
                 }
             };
 
+            let response = self
+                .record_usage(spec, previous.as_ref(), &fingerprint, prefix, called)
+                .await?;
             cost += response.cost_usd;
-            // Le prompt système rendu devient une ligne, adressée par l'empreinte déjà
-            // calculée (issue #205). L'écriture suit l'appel : elle n'est pas dans la
-            // latence du premier jeton, et son échec ne coûte que le diagnostic.
-            if let Some(prefix) = prefix
-                && let Err(e) = s.snapshots.record(&fingerprint.system_hash, prefix).await
-            {
-                tracing::warn!(error = %e, "instantané du prompt non enregistré");
-            }
-            self.record_usage(
-                spec,
-                previous.as_ref(),
-                &fingerprint,
-                &response,
-                hinted,
-                reservation,
-            )
-            .await?;
 
             // Ce que l'appel dit de lui-même, pour le journal (T5).
             let prov = Provenance {
@@ -356,11 +338,23 @@ impl AgentLoop {
         spec: &TurnSpec,
         previous: Option<&penelope_kernel::budget::PreviousCall>,
         fingerprint: &Fingerprint,
-        response: &penelope_llm::types::ChatResponse,
-        hinted: bool,
-        reservation: Option<String>,
-    ) -> anyhow::Result<()> {
+        prefix: Option<&penelope_app::conversation::PromptPrefix>,
+        called: Called,
+    ) -> anyhow::Result<ChatResponse> {
+        let Called {
+            response,
+            hinted,
+            reservation,
+        } = called;
         let s = &self.services;
+        // Le prompt système rendu devient une ligne, adressée par l'empreinte déjà
+        // calculée (issue #205). L'écriture suit l'appel : elle n'est pas dans la
+        // latence du premier jeton, et son échec ne coûte que le diagnostic.
+        if let Some(prefix) = prefix
+            && let Err(e) = s.snapshots.record(&fingerprint.system_hash, prefix).await
+        {
+            tracing::warn!(error = %e, "instantané du prompt non enregistré");
+        }
         let miss = miss_cause(
             previous,
             &Observed {
@@ -414,7 +408,7 @@ impl AgentLoop {
                 reservation,
             )
             .await?;
-        Ok(())
+        Ok(response)
     }
 
     /// Trace d'une réponse sans texte ni appel d'outil : au journal du daemon et dans
