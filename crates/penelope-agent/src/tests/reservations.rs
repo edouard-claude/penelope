@@ -4,11 +4,13 @@ use std::time::Duration;
 
 async fn parent(s: &AgentServices, limit: f64) -> TurnSpec {
     let sid = session(s).await;
-    let raw = json!({"generation":"essai","session_id":sid,"goal":"test","started_ms":0,
-        "deadline_ms":s.clock.now_ms()+60_000,"budget_usd":limit,"origin":{},"state":"running",
-        "turns":0,"idle":0,"failures":0,"note":""});
-    let m: penelope_app::mission::Mission = serde_json::from_value(raw.clone()).unwrap();
-    let key = penelope_app::mission::key(&sid);
+    // Fixture du contrat public, indépendante du moteur de mission.
+    let generation = "essai";
+    let raw = json!({"generation":generation,"state":"running","budget_usd":limit,
+        "deadline_ms":s.clock.now_ms()+60_000});
+    let key = format!("mission.{sid}");
+    let identity = serde_json::to_vec(&(&sid, generation)).unwrap();
+    let run = format!("m_{}", penelope_kernel::canonical::sha256_hex(&identity));
     s.store
         .write(move |tx| penelope_store::kv_set(tx, &key, &raw.to_string()))
         .await
@@ -18,7 +20,7 @@ async fn parent(s: &AgentServices, limit: f64) -> TurnSpec {
     info.price_completion = 0.25;
     s.catalog.upsert(vec![info]);
     TurnSpec {
-        run_id: Some(m.public_id().unwrap().into()),
+        run_id: Some(run.into()),
         ..request(&sid)
     }
 }
