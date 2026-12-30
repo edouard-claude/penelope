@@ -436,6 +436,7 @@ impl EffectLedger {
         + 'static,
     ) -> Result<i64> {
         let ts = self.clock.now_rfc3339();
+        let now = self.clock.now_ms();
         let id_s = id.0.clone();
         let n = self
             .transition(id, move |tx| {
@@ -443,14 +444,14 @@ impl EffectLedger {
                     return Ok(None);
                 }
                 Ok(tx.query_row(
-                    "UPDATE effects SET state='dispatching', attempts = attempts + 1, updated_at=?2
+                    "UPDATE effects SET state='dispatching', attempts = attempts + 1, updated_at=?2, dispatched_ms=?3
                      WHERE id=?1 AND state='planned'
                        AND NOT (EXISTS(SELECT 1 FROM autonomy_stops) AND
                         (session_id IN stopped_background OR
                          ((run_id IS NOT NULL OR session_id IS NULL) AND EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*'))))
                        AND NOT EXISTS (SELECT 1 FROM effects u WHERE u.state='unknown' AND u.idempotent=0 AND u.tool IS effects.tool AND u.request=effects.request)
                      RETURNING attempts",
-                    params![id_s, ts], |r|r.get(0),
+                    params![id_s, ts, now], |r|r.get(0),
                 ).optional()?)
             })
             .await?;

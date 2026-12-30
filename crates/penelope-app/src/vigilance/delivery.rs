@@ -40,10 +40,7 @@ pub async fn deliver(s: &Services, channel: &dyn Messenger) -> anyhow::Result<()
     // pages sont bloquées, le prochain battement reprend après le dernier
     // candidat examiné. Une livraison ramène aux priorités les plus hautes.
     const CURSOR: &str = "vigilance.delivery.cursor";
-    let start = s
-        .store
-        .read(|c| penelope_store::kv_get(c, CURSOR))
-        .await?;
+    let start = s.store.read(|c| penelope_store::kv_get(c, CURSOR)).await?;
     let mut after = start
         .as_deref()
         .map(serde_json::from_str)
@@ -88,10 +85,11 @@ fn page(c: &Connection, t: &Moment, after: Cursor) -> Result<Page> {
  LEFT JOIN effects e ON e.tool='vigilance.notify' AND e.step_id='watch:'||v.batch
  WHERE v.batch IS NOT NULL AND v.seen IS NULL AND v.until_ms>?1 AND json_extract(w.spec,'$.notify_owner')
  AND (w.state IN ('active','done') OR (w.state='paused' AND v.decision='outage' AND w.result='panne persistante'))
+ AND (?4 OR e.state='unknown')
  AND (priority<?2 OR (priority=?2 AND v.batch>?3))
  AND (e.id IS NULL OR e.state IN ('planned','unknown'))
  ORDER BY priority DESC,v.batch LIMIT 33")?;
-    let mut rows = st.query(params![t.now, after.0, after.1])?;
+    let mut rows = st.query(params![t.now, after.0, after.1, attention::room(c, t.now)?])?;
     let mut out = vec![];
     let mut last = None;
     for _ in 0..32 {
@@ -148,7 +146,11 @@ async fn try_group(
         }
     }
     let watch = w.id;
-    if uncertain(s, watch).await? {
+    let now = s.clock.now_ms();
+    if s.store
+        .read(move |c| Ok(pending(c, watch)? || !attention::room(c, now)?))
+        .await?
+    {
         return Ok(false);
     }
     let cfg = s.config.config();
@@ -181,7 +183,8 @@ async fn try_group(
             let fresh = load(tx, watch)?;
             Ok(fresh.revision == w.revision
                 && eligible(tx, &fresh, batch, &t)?
-                && !pending(tx, watch)?)
+                && !pending(tx, watch)?
+                && attention::room(tx, t.now)?)
         })
         .await
     else {
@@ -211,7 +214,4 @@ async fn try_group(
 }
 fn pending(c: &Connection, watch: i64) -> Result<bool> {
     Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM effects WHERE tool=? AND state IN ('unknown','dispatching') AND json_extract(request,'$.watch')=?)", params![TOOL, watch], |r| r.get(0))?)
-}
-async fn uncertain(s: &Services, watch: i64) -> Result<bool> {
-    s.store.read(move |c| pending(c, watch)).await
 }

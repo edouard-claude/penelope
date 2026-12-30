@@ -1079,3 +1079,83 @@ async fn delivery_skips_thirty_two_paused_watches() {
         1
     );
 }
+
+#[tokio::test]
+async fn delivery_shares_a_rolling_budget_even_after_restart() {
+    let f = Fixture::new().await;
+    owner(&f);
+    for bad in [
+        "veille budget 1",
+        "veille budget -1 CONFIRMER",
+        "veille budget 1001 CONFIRMER",
+    ] {
+        assert!(command(&f.s, &f.sid, bad).await.is_err());
+    }
+    f.do_cmd("veille budget 1 CONFIRMER").await;
+    notifying(&f, "faible", 0, false).await;
+    notifying(&f, "important", 3, false).await;
+    notifying(&f, "urgent", 1, true).await;
+    f.step().await;
+    let channel = penelope_app::testing::RecordingMessenger::default();
+    let (a, b, c) = tokio::join!(
+        deliver(&f.s, &channel),
+        deliver(&f.s, &channel),
+        deliver(&f.s, &channel)
+    );
+    a.unwrap();
+    b.unwrap();
+    c.unwrap();
+    assert_eq!(channel.texts().len(), 1);
+    assert!(channel.texts()[0].contains("Veille #2 "));
+    let f = f.restart().await;
+    owner(&f);
+    f.observe("faible", 3, "orange").await;
+    f.step().await;
+    let view = f.board().await;
+    assert_eq!(view["attention"], json!({"used":1,"per_day":1}));
+    assert_eq!(view["inbox"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        f.count("SELECT count(DISTINCT batch) FROM vigilance").await,
+        3
+    );
+    f.zone("UTC", "22:00-07:00");
+    f.clock.advance_secs(86400 - 61);
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.texts().len(), 1);
+    f.clock.advance_secs(1);
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.texts().len(), 2);
+    assert!(channel.texts()[1].contains("Veille #3 "));
+    f.do_cmd("veille budget 2 CONFIRMER").await;
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.texts().len(), 2);
+    f.zone("UTC", "");
+    deliver(&f.s, &channel).await.unwrap();
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.texts().len(), 3);
+    assert!(channel.texts()[2].contains("Veille #1 "));
+}
+
+#[tokio::test]
+async fn delivery_lost_receipt_consumes_only_the_original_slot() {
+    let f = Fixture::new().await;
+    owner(&f);
+    f.do_cmd("veille budget 1 CONFIRMER").await;
+    notifying(&f, "un", 2, false).await;
+    notifying(&f, "deux", 1, false).await;
+    f.step().await;
+    let channel = Lost::default();
+    deliver(&f.s, &channel).await.unwrap();
+    f.clock.advance_hours(12);
+    channel.mode.store(2, Ordering::SeqCst);
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.sent.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        f.count("SELECT count(*) FROM effects WHERE state='completed'")
+            .await,
+        1
+    );
+    f.clock.advance_hours(12);
+    deliver(&f.s, &channel).await.unwrap();
+    assert_eq!(channel.sent.load(Ordering::SeqCst), 2);
+}

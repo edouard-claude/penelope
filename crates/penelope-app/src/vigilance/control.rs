@@ -190,6 +190,10 @@ fn control(
             change(tx, &load(tx, id)?, "suspendre", "", t)?;
             id
         }
+        "budget" => {
+            attention::set_limit(tx, number(confirmed(arg)?)?)?;
+            0
+        }
         "créer" => create(tx, scope, sid, arg, t)?,
         "stop" | "pause" | "pause-projet" | "reprise" | "reprise-projet" | "reprendre-tout" => {
             let key = match verb {
@@ -387,8 +391,10 @@ fn dashboard(c: &Connection, scope: &Scope, view: &str, t: &Moment) -> Result<Va
     if lines.is_empty() {
         lines.push("Aucune veille ou décision accessible.".into());
     }
+    let (used, limit) = attention::budget(c, t.now)?;
+    lines.push(format!("Avis du profil sur 24 h · {used}/{limit}"));
     Ok(
-        json!({"watches":watches,"destination":t.destination,"inbox":inbox,"methods":methods,"stops":stops,"scope":key,"text":lines.join("\n")}),
+        json!({"attention":{"used":used,"per_day":limit},"watches":watches,"destination":t.destination,"inbox":inbox,"methods":methods,"stops":stops,"scope":key,"text":lines.join("\n")}),
     )
 }
 

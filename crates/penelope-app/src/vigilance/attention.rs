@@ -1,5 +1,37 @@
 use super::*;
 
+const LIMIT: &str = "vigilance.notifications_per_day";
+
+pub(super) fn set_limit(tx: &Transaction, limit: i64) -> Result<()> {
+    require(
+        (0..=1000).contains(&limit),
+        "plafond attendu entre 0 et 1000",
+    )?;
+    penelope_store::kv_set(tx, LIMIT, &limit.to_string())
+}
+
+// Le registre des effets fait foi, y compris après oubli d'une preuve ou
+// perte du reçu. Une intention simplement planifiée ne coûte rien.
+pub(super) fn budget(c: &Connection, now: i64) -> Result<(i64, i64)> {
+    let limit = match penelope_store::kv_get(c, LIMIT)? {
+        None => 8,
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| StoreError::other("plafond illisible"))?,
+    };
+    let used = c.query_row(
+        "SELECT count(*) FROM effects WHERE tool='vigilance.notify' AND dispatched_ms>?",
+        [now - DAY],
+        |r| r.get(0),
+    )?;
+    Ok((used, limit))
+}
+
+pub(super) fn room(c: &Connection, now: i64) -> Result<bool> {
+    let (used, limit) = budget(c, now)?;
+    Ok(used < limit)
+}
+
 pub(super) struct Decision {
     pub kind: &'static str,
     pub reason: &'static str,
@@ -107,7 +139,20 @@ pub(super) fn publish(tx: &Transaction, w: &Watch, t: &Moment) -> Result<()> {
         "SELECT id,proof FROM vigilance WHERE watch=?1 AND visible<=?2 AND until_ms>?2
  AND seen IS NULL AND batch IS NULL AND decision<>'remember' ORDER BY id LIMIT 128",
     )?;
-    let mut batch = None;
+    // Pendant une attente de quota, regrouper les changements de la même
+    // veille tant que le groupe n'a jamais été émis.
+    let mut batch: Option<i64> = if w.spec.notify_owner {
+        tx.query_row(
+            "SELECT min(batch) FROM vigilance v WHERE watch=? AND seen IS NULL
+            AND until_ms>? AND batch IS NOT NULL AND NOT EXISTS
+            (SELECT 1 FROM effects WHERE tool='vigilance.notify' AND step_id='watch:'||v.batch
+             AND (state<>'planned' OR attempts>0))",
+            params![w.id, t.now],
+            |r| r.get(0),
+        )?
+    } else {
+        None
+    };
     for item in st.query_map(params![w.id, t.now], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
     })? {
