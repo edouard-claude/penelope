@@ -1305,3 +1305,26 @@ async fn turn_recovery_leaves_scheduled_missions_to_the_effect_ledger() {
     assert!(ports.queued.lock().unwrap().is_empty());
     assert!(ports.notified.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn stable_identity_and_stale_stop_after_concurrent_admission() {
+    let (_dir, s) = services().await;
+    let req = Request {
+        goal: "objectif".into(),
+        ..Default::default()
+    };
+    let (a, b) = tokio::join!(
+        start(&s, "s1", req.clone(), &Origin::Cli),
+        start(&s, "s1", req, &Origin::Cli)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    let first = a.or(b).unwrap().0;
+    let id = first.public_id().unwrap();
+    assert_eq!(id, load(&s, "s1").await.unwrap().public_id().unwrap());
+    assert!(stop_expected(&s, "s1", Some(&id)).await.unwrap().1);
+    assert!(!stop_expected(&s, "s1", Some(&id)).await.unwrap().1);
+    let next = started(&s, None).await;
+    assert_ne!(next.public_id(), Some(id.clone()));
+    assert!(stop_expected(&s, "s1", Some(&id)).await.is_err());
+    assert!(is_running(&s, "s1").await);
+}

@@ -193,6 +193,18 @@ impl Mission {
         self.state == State::Running || self.parked()
     }
 
+    /// Identité publique stable, indépendante de l'ordre des fils et du temps de lecture.
+    pub fn public_id(&self) -> Option<String> {
+        if self.generation.is_empty() {
+            return None;
+        }
+        let input = serde_json::to_vec(&(&self.session_id, &self.generation)).ok()?;
+        Some(format!(
+            "m_{}",
+            penelope_kernel::canonical::sha256_hex(&input)
+        ))
+    }
+
     pub fn origin(&self) -> Origin {
         Origin::from_payload(&serde_json::json!({ "origin": self.origin }))
     }
@@ -239,12 +251,12 @@ fn save_in(tx: &Transaction<'_>, m: &Mission) -> penelope_store::Result<()> {
 }
 
 pub async fn load(s: &Services, session_id: &str) -> Option<Mission> {
-    let sid = session_id.to_string();
-    s.store
-        .read(move |conn| current(conn, &sid))
-        .await
-        .ok()
-        .flatten()
+    read(s, session_id).await.ok().flatten()
+}
+
+pub async fn read(s: &Services, session_id: &str) -> penelope_store::Result<Option<Mission>> {
+    let sid = session_id.to_owned();
+    s.store.read(move |conn| current(conn, &sid)).await
 }
 
 pub async fn save(s: &Services, m: &Mission) -> anyhow::Result<()> {
@@ -311,7 +323,7 @@ pub async fn start(
 ) -> anyhow::Result<(Mission, String)> {
     let goal = req.goal.trim().to_string();
     anyhow::ensure!(!goal.is_empty(), "une mission demande un objectif");
-    if let Some(m) = load(s, session_id).await
+    if let Some(m) = read(s, session_id).await?
         && m.live()
     {
         anyhow::bail!("une mission est déjà en cours dans cette session : `mission stop` d'abord");
@@ -407,7 +419,19 @@ pub async fn start(
             now + (hours * 3_600_000.0) as i64,
         )
     };
-    save(s, &m).await?;
+    // Deux créations concurrentes peuvent avoir observé la même session libre.
+    let candidate = m.clone();
+    let admitted = s
+        .store
+        .write(move |tx| {
+            if current(tx, &candidate.session_id)?.is_some_and(|m| m.live()) {
+                return Ok(false);
+            }
+            save_in(tx, &candidate)?;
+            Ok(true)
+        })
+        .await?;
+    anyhow::ensure!(admitted, "une mission est déjà en cours dans cette session");
     if m.host.is_none()
         && let Some(d) = m.cwd.as_deref().and_then(|c| dir_of(s, c))
     {
@@ -478,23 +502,41 @@ pub fn parse_request(text: &str) -> Result<Request, String> {
 
 /// Arrête la mission d'une session ; rend son état final.
 pub async fn stop(s: &Services, session_id: &str) -> anyhow::Result<Mission> {
+    stop_expected(s, session_id, None)
+        .await
+        .map(|(mission, _)| mission)
+}
+
+// La confirmation d’une ancienne carte ne doit jamais interrompre le tour suivant.
+async fn stop_expected(
+    s: &Services,
+    session_id: &str,
+    id: Option<&str>,
+) -> anyhow::Result<(Mission, bool)> {
     let mut m = load(s, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("aucune mission dans cette session"))?;
+    anyhow::ensure!(
+        id.is_none() || m.public_id().as_deref() == id,
+        "mission remplacée, actualise le fil"
+    );
     if m.live() {
         m.state = State::Stopped;
         m.note = "arrêtée par le propriétaire".into();
         if !advance(s, &mut m).await? {
             // Finie entre-temps (verdict vert, budget) : c'est cet état-là qui est vrai.
-            return load(s, session_id)
+            let current = load(s, session_id)
                 .await
-                .ok_or_else(|| anyhow::anyhow!("mission illisible"));
+                .ok_or_else(|| anyhow::anyhow!("mission illisible"))?;
+            anyhow::ensure!(m.generation == current.generation, "mission remplacée");
+            return Ok((current, false));
         }
         // La vérification en cours meurt avec la mission : son verdict ne relance rien.
         check::interrupt(s, &m);
         finished(s, &m).await;
+        return Ok((m, true));
     }
-    Ok(m)
+    Ok((m, false))
 }
 
 /// Bloque la mission en cours d'une session (#384 : un hook demande l'avis du
@@ -732,6 +774,7 @@ pub async fn rpc(
         let mut public = json!(mission);
         if let Some(fields) = public.as_object_mut() {
             fields.remove("generation");
+            fields.insert("id".into(), json!(mission.public_id()));
         }
         json!({
             "session": sid, "mission": public, "spent_usd": spent,
@@ -757,13 +800,23 @@ pub async fn rpc(
                 .await?;
             Ok(view(&mission, s.budget.spent_session(sid).await?))
         }
-        m::MISSION_STATUS => match load(s, sid).await {
+        m::MISSION_STATUS => match read(s, sid).await? {
             Some(mission) => Ok(view(&mission, s.budget.spent_session(sid).await?)),
             None => Ok(json!({"session": sid, "mission": null,
                 "text": "Aucune mission dans cette session."})),
         },
         m::MISSION_STOP => {
-            let mission = stop(s, sid).await?;
+            let expected = p
+                .get("mission_id")
+                .map(|v| {
+                    v.as_str()
+                        .ok_or_else(|| anyhow::anyhow!("identifiant invalide"))
+                })
+                .transpose()?;
+            let (mission, changed) = stop_expected(s, sid, expected).await?;
+            if !changed {
+                return Ok(view(&mission, s.budget.spent_session(sid).await?));
+            }
             // Le tour en cours et la relance déjà en file s'arrêtent avec elle.
             bus.cancel_session(sid);
             s.turns
@@ -823,7 +876,7 @@ async fn event(s: &Services, m: &Mission, kind: &str) {
     let draft = penelope_kernel::event::EventDraft::new(
         kind,
         serde_json::json!({
-            "goal": m.goal, "state": m.state, "turns": m.turns, "note": m.note,
+            "mission_id":m.public_id(), "goal": m.goal, "state": m.state, "turns": m.turns, "note": m.note,
             "check": m.check, "budget_usd": m.budget_usd,
         }),
     )
