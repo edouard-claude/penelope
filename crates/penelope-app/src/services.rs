@@ -60,6 +60,10 @@ pub struct Services {
 }
 
 impl Services {
+    pub fn personal(&self) -> penelope_memory::personal::Personal {
+        penelope_memory::personal::Personal::new(self.events.clone(), self.clock.clone())
+    }
+
     /// Construit les services et branche les cartes du canal.
     pub async fn bootstrap(
         home: Option<PathBuf>,

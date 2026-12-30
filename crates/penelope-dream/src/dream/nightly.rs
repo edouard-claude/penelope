@@ -69,8 +69,47 @@ pub async fn system_crons(
 
 /// Passe nocturne : une nuit ratée ne passe jamais en silence (issue #127).
 pub async fn nightly(d: &Context, messenger: &Slot<dyn Messenger>) {
-    match run(d, messenger, false).await {
-        Ok(o) => tracing::info!(run = %o.run_id, "consolidation nocturne terminée"),
+    let s = &d.services;
+    if let Err(error) = penelope_app::personal::night(s).await {
+        tracing::warn!(%error,"consolidation des observations");
+    }
+    // L'ancien circuit a aussi des entrées hors mem_candidates (épisodes,
+    // procédures, notes). Le curseur n'avance qu'après une passe réussie.
+    let work = s
+        .store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT coalesce(max(id),0),
+            EXISTS(SELECT 1 FROM mem_candidates WHERE state IN ('new','grouped','deferred'))
+            OR EXISTS(SELECT 1 FROM dream_runs WHERE finished_at IS NULL)
+            FROM events WHERE kind IN ('turn.finished','conv.user','tool.result')",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            )?)
+        })
+        .await;
+    let key = "personal.legacy_cursor";
+    if let Ok((cursor, false)) = &work {
+        let done = s
+            .kv_get(key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if *cursor == done {
+            return;
+        }
+    }
+    match run_as(d, messenger, false, Trigger::Scheduled).await {
+        Ok(o) => {
+            if let Ok((cursor, _)) = work
+                && let Err(error) = s.kv_set(key, &cursor.to_string()).await
+            {
+                tracing::warn!(%error,"curseur de consolidation");
+            }
+            tracing::info!(run = %o.run_id, "consolidation nocturne terminée");
+        }
         Err(e) => {
             tracing::warn!(error = %e, "consolidation nocturne");
         }

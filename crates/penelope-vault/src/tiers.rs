@@ -91,6 +91,22 @@ pub async fn build_turn_prompt(
         b = b.machine(inv.prompt_line());
     }
 
+    // Un projet enregistré ne consulte pas les suggestions globales du coffre.
+    if let Some((sid, _)) = episode
+        && !s
+            .personal()
+            .scope(sid)
+            .await
+            .is_ok_and(|sc| !sc.key().starts_with("p:"))
+    {
+        b = b.volatile(volatile_header(
+            &local_now(s),
+            &cfg.owner.timezone,
+            run_state,
+        ));
+        return (b.build(), Vec::new());
+    }
+
     // T2 : instantanés mémoire, figés par épisode quand il y en a un.
     let [profile, core, project] = match episode {
         Some((session_id, n)) => frozen_snapshot(s, session_id, n, user_text).await,

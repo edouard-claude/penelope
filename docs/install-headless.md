@@ -2546,6 +2546,61 @@ l'image reste une donnée, encadrée comme telle.
 
 ### Mémoire qui apprend
 
+#### Projets et observations locales en V2
+
+Dans un fil ouvert, lance `/projet :liste`. En CLI, utilise
+`penelope session project ':liste' --session ID_DU_FIL`. Sur un appareil appairé,
+ouvre Projet dans les actions du fil. Les commandes ci-dessous remplacent `:liste`.
+
+Crée un projet avec `:créer Atlas`, puis utilise `:lier ID` avec l'identifiant
+retourné. Un autre fil ne rejoint Atlas que par ce même identifiant. Le rattachement
+change le contexte des prochains tours. Le journal antérieur reste consultable.
+Termine le tour et la mission avant de changer de projet. `:détacher` revient au
+périmètre personnel. Le nom du sujet Telegram n'ouvre aucun droit sur le registre.
+
+Utilise la révision N donnée par la liste, sans préfixe v, pour
+`:renommer ID N Nom`, `:décrire ID N {"description":"Prototype","documents":["doc1"]}`,
+`:archiver ID N CONFIRMER`, `:restaurer ID N` puis, sur un projet archivé seulement,
+`:supprimer ID N CONFIRMER`. L'archivage détache les fils. La restauration ne les
+rattache pas. Les références de documents et de missions ne donnent aucun droit.
+
+Une déclaration comme `:déclarer préférence rédaction Réponses courtes` est
+disponible immédiatement. Utilise `:profil`, `:chercher rédaction`, `:source 1`,
+`:entité rédaction` ou `:avant 1767225600000 rédaction` (millisecondes UTC).
+`:fil déclarer pratique outillage Je travaille en Rust` reste dans ce fil.
+Lis-la avec `:fil chercher Rust`. Une catégorie et une entité tiennent chacune
+en un mot. Choisis des identifiants distincts pour les homonymes.
+
+`:corriger 1 Nouveau texte` conserve l'historique. `:confirmer 2 1 Texte validé`
+confirme la preuve 2 et remplace la preuve 1. Utilise un tiret à la place de 1
+pour une confirmation simple. `:invalider 2 CONFIRMER` conserve la trace marquée.
+`:oublier 2 CONFIRMER` efface aussi les dérivés. Avec l'identifiant complet du
+projet actif à la place de 2, cette dernière commande vise toutes ses observations.
+`:exporter 3` produit une copie Markdown locale d'une déclaration autonome.
+Une édition manuelle suspend l'effacement de la copie en conflit. Rétablis la
+copie initiale ou retire-la explicitement avant de relancer la purge.
+
+L'enregistrement des observations externes est désactivé par défaut.
+`:autoriser OUTIL_QUALIFIÉ mcp 30 CONFIRMER` ouvre trente jours de conservation
+par observation dans le périmètre courant. L'accès à l'outil reste soumis à ses
+propres contrôles. Seul le tableau `structuredContent.observations` est pris en
+charge. Chaque entrée fournit conversation, reference, version et excerpt.
+event_ms est facultatif. Un outil doit représenter un seul compte. Ne l'active
+pas sur un agrégateur de comptes. Le connecteur doit fournir un extrait minimal.
+`:cesser OUTIL_QUALIFIÉ mcp CONFIRMER` arrête la collecte.
+`:révoquer OUTIL_QUALIFIÉ mcp CONFIRMER` suspend aussi la lecture des anciennes
+traces. L'oubli ne modifie ni l'original, ni les conversations et sauvegardes
+indépendantes. Évite de saisir du contenu sensible dans un canal journalisé.
+
+`:bilan` montre la dernière passe utile des observations. Pour réduire le travail
+de nuit, utilise
+`:nuit {"enabled":true,"budget_ms":1500,"priority":"low","inference":0,"propose":false} CONFIRMER`.
+L'horaire de la mémoire et le fuseau du propriétaire restent applicables. Le
+coffre Markdown existant conserve ses propres règles. Les outils globaux de ce
+coffre sont suspendus pendant un rattachement au registre.
+
+#### Wiki du coffre
+
 Le wiki personnel est le dossier Markdown du vault. Pour explorer ses notes et leurs
 liens, lance `penelope vault atlas` puis ouvre `http://127.0.0.1:8082/` sur le Mac.
 Recharge la page après une modification. Pour contrôler les liens, utilise

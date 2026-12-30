@@ -52,6 +52,22 @@ pub fn plan(key: &str, arg: &str) -> Intent {
         {
             Need("Indique un objectif puis --check suivi de la commande de vérification.")
         }
+        "projet"
+            if matches!(
+                arg.split_whitespace().next(),
+                Some(
+                    ":liste"
+                        | ":source"
+                        | ":profil"
+                        | ":bilan"
+                        | ":chercher"
+                        | ":entité"
+                        | ":avant"
+                )
+            ) =>
+        {
+            Direct
+        }
         "quiet" | "mode" | "projet" if !arg.is_empty() => Confirm,
         "mission" if !matches!(arg, "" | "status") => Confirm,
         "budget"

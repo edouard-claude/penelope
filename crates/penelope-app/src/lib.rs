@@ -39,6 +39,8 @@ pub mod model_route;
 pub mod model_watch;
 pub mod notices;
 pub mod outcome;
+pub mod personal;
+pub mod personal_transfer;
 pub mod plugin_install;
 pub mod plugin_market;
 pub mod plugin_report;

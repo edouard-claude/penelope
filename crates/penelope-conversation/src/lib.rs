@@ -112,9 +112,20 @@ impl Conversation for SessionConversation {
         let s = &self.services;
         let params = self.params();
         let entries = self.projected_entries().await?;
+        // Le rappel est ajouté après la fixation du préfixe et du message.
+        // Les identifiants sont volatils, les extraits restent sur le Mac.
+        let mut tiers = self.tiers.clone();
+        if s.config.config().loopback_model(&self.model_id)
+            && let Some(last) = entries.iter().rev().find(|e| e.message.role == Role::User)
+            && let Some(block) =
+                penelope_app::personal::references(s, &self.session_id, &last.message.text())
+                    .await?
+        {
+            tiers.volatile.push_str(&block);
+        }
         let ctx = s.context.build_from_entries(
             &entries,
-            &self.tiers,
+            &tiers,
             &params,
             &self.model_id,
             self.anthropic_cache(),

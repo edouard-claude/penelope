@@ -148,6 +148,7 @@ impl Rpc {
                 penelope_dream::dream::restore(s, id).await
             }
             method::MEM_REINDEX => {
+                s.personal().rebuild().await?;
                 let vault = penelope_app::helpers::vault_dir(s);
                 penelope_vault::vault_ops::migrate_wiki(s, &vault)
                     .await

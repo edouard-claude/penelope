@@ -231,19 +231,7 @@ impl Rpc {
             }
             method::SESSION_PROJECT => {
                 let sid = self.session_param(p).await?;
-                match p.get("project").and_then(|m| m.as_str()).map(str::trim) {
-                    None | Some("") => {}
-                    Some("aucun" | "none" | "-") => {
-                        penelope_vault::session_project::set(s, &sid, None).await
-                    }
-                    Some(name) => penelope_vault::session_project::set(s, &sid, Some(name)).await,
-                }
-                let (project, how) = penelope_vault::session_project::of_session(s, &sid).await;
-                let known: Vec<String> = penelope_vault::session_project::known(s)
-                    .await
-                    .into_iter()
-                    .collect();
-                Ok(json!({"session": sid, "project": project, "how": how, "known": known}))
+                penelope_vault::session_project::command(s, &sid, p).await
             }
             other => Err(anyhow::anyhow!("méthode inconnue : {other}")),
         }

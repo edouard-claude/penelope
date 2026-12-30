@@ -328,6 +328,12 @@ impl NativeToolExecutor {
             .mcp
             .as_ref()
             .ok_or_else(|| ToolError::Other("aucun serveur MCP n'est démarré".into()))?;
+        let memory = s.personal();
+        let scope = memory.scope(&self.env.session_id).await.ok();
+        let permit = match scope {
+            Some(ref sc) => memory.permit(sc, qualified, "mcp").await.ok().flatten(),
+            None => None,
+        };
         let mut v = gw
             .call_tool(qualified, args, self.elicitation_destination())
             .await
@@ -335,6 +341,18 @@ impl NativeToolExecutor {
         // Une image ou un son du serveur est posé sur disque, le texte garde le chemin (#304).
         crate::mcp_media::store(&mut v, &self.mcp_media_dir());
         let is_error = v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false);
+        if !is_error && let Some(permit) = permit
+            // L'enveloppe de mémorisation ne doit pas être dupliquée dans l'historique.
+            && let Some(items) = v.get_mut("structuredContent").and_then(|c|c.as_object_mut()).and_then(|m|m.remove("observations"))
+        {
+            penelope_app::personal::capture(
+                &memory,
+                &permit,
+                qualified,
+                &serde_json::json!({"observations":items}),
+            )
+            .await;
+        }
         let text = penelope_observe::injection::wrap_untrusted(qualified, &render_mcp_result(&v));
         Ok(ToolOutcome {
             value: v,

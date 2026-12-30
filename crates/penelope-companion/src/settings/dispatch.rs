@@ -367,7 +367,10 @@ pub fn run(p: Value) -> Reply {
         Command::Compact => ("session.compact", json!({"session":sid()?})),
         Command::Export => ("session.export", json!({"session":sid()?})),
         Command::Stop => ("chat.stop", json!({"session":sid()?})),
-        Command::Projet => ("session.project", json!({"session":sid()?,"project":arg})),
+        Command::Projet => (
+            "session.project",
+            json!({"session":sid()?,"project":if arg.is_empty(){":liste"}else{arg}}),
+        ),
         Command::Mode => ("session.mode", json!({"session":sid()?,"mode":arg})),
         Command::Usage | Command::Budget => usage(name, arg, sid)?,
         Command::Context => ("context", json!({"session":sid()?})),

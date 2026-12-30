@@ -117,6 +117,12 @@ impl Daemon {
                 None
             };
             if self.services.config.config().memory.review_max_candidates > 0
+                && self
+                    .services
+                    .personal()
+                    .scope(&turn.session_id)
+                    .await
+                    .is_ok_and(|scope| !scope.key().starts_with("p:"))
                 && let Some(matter) = review::review_matter(said, previous.as_deref())
             {
                 review::spawn(

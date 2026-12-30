@@ -724,6 +724,7 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
 }
 
 pub async fn retention_tick(s: &Services) -> anyhow::Result<()> {
+    s.personal().purge().await?;
     // Même avec une rétention quotidienne déjà passée, reprendre une purge interrompue.
     if !recent_attempt(s, "purge.retry", RETRY_MS).await? {
         let pending = s

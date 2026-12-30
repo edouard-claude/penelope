@@ -485,6 +485,11 @@ pub async fn companion(s: &Services, sid: &str, prompt: &str) -> Result<Option<V
     let Some(input) = penelope_observe::injection::composed_request(prompt) else {
         return Ok(None);
     };
+    if crate::personal::question(input).is_some() {
+        return Ok(Some(
+            json!({"text":"Ouvrir /projet pour consulter les traces via le contrôle du Mac."}),
+        ));
+    }
     if matches!(parse(input), Some(Command::Approve(_) | Command::Reject(_))) {
         return Ok(Some(
             json!({"text":"Ouvrir le sélecteur du Mac ou de l’appareil appairé pour décider."}),
@@ -501,6 +506,9 @@ pub async fn companion(s: &Services, sid: &str, prompt: &str) -> Result<Option<V
 
 /// L'appelant a authentifié un message direct, sans citation, transfert ni pièce jointe.
 pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>> {
+    if let Some(command) = crate::personal::question(text) {
+        return crate::personal::command(s, sid, &command).await.map(Some);
+    }
     let command = parse(text);
     if command == Some(Command::Refresh) {
         let v = catalog_refresh::manual(s).await?;
