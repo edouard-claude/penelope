@@ -150,7 +150,7 @@ pub struct Mission {
 }
 
 impl Mission {
-    fn running(
+    pub(crate) fn running(
         session_id: &str,
         generation: String,
         goal: String,
@@ -243,13 +243,13 @@ pub fn key(session_id: &str) -> String {
     format!("mission.{session_id}")
 }
 
-fn current(conn: &Connection, sid: &str) -> penelope_store::Result<Option<Mission>> {
+pub(crate) fn current(conn: &Connection, sid: &str) -> penelope_store::Result<Option<Mission>> {
     Ok(kv_get(conn, &key(sid))?
         .map(|raw| serde_json::from_str(&raw))
         .transpose()?)
 }
 
-fn save_in(tx: &Transaction<'_>, m: &Mission) -> penelope_store::Result<()> {
+pub(crate) fn save_in(tx: &Transaction<'_>, m: &Mission) -> penelope_store::Result<()> {
     kv_set(tx, &key(&m.session_id), &serde_json::to_string(m)?)
 }
 

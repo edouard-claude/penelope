@@ -75,6 +75,9 @@ async fn pump(
 ) -> anyhow::Result<()> {
     let s = &d.services;
     let mut report = TickReport::default();
+    if penelope_app::vigilance::stopped(s).await {
+        return Ok(());
+    }
     let from = event_cursor(d).await?;
     let to = last_event_id(d).await?;
     let held = s.kv_get(quiet::PUSHED_FROM).await?.is_some();

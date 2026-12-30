@@ -70,6 +70,10 @@ pub async fn scheduler_loop(d: Context, ports: Ports) {
     let mut watch = WakeWatch::new(d.services.clock.now_ms());
     let mut live = d.services.events.subscribe();
     while !d.handle.is_shutting_down() {
+        if penelope_app::vigilance::stopped(&d.services).await {
+            tokio::time::sleep(TICK).await;
+            continue;
+        }
         // Au réveil, connexions vérifiées avant que rien ne parte (#228).
         wake_check(&d, &ports, &mut watch).await;
         if !inbox_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -115,6 +119,24 @@ pub async fn tick_after(
     wake: Option<Wake>,
 ) -> anyhow::Result<TickReport> {
     let s = &d.services;
+    if penelope_app::vigilance::stopped(s).await {
+        return Ok(TickReport::default());
+    }
+    let mcp = ports.mcp.get();
+    if let Err(e) = penelope_app::vigilance::tick_with(
+        s,
+        mcp.as_deref()
+            .map(|g| g as &dyn penelope_app::ports::McpGateway),
+    )
+    .await
+    {
+        tracing::warn!(error=%e,"veille différée");
+    }
+    if let Some(channel) = ports.messenger.get()
+        && let Err(e) = penelope_app::vigilance::deliver(s, channel.as_ref()).await
+    {
+        tracing::warn!(error=%e,"avis de veille suspendu");
+    }
     let mut report = TickReport {
         intents_expired: s.intents.expire_due().await?,
         ..Default::default()

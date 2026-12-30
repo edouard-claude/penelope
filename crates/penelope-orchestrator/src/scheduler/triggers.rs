@@ -67,6 +67,10 @@ pub(super) async fn fetch(
 ) -> anyhow::Result<Vec<PolledItem>> {
     let s = &d.services;
     let spec = &sched.spec;
+    anyhow::ensure!(
+        !penelope_app::vigilance::stopped(s).await,
+        "autonomie suspendue"
+    );
     let server = spec["server"].as_str().unwrap_or_default();
     let tool = spec["tool"].as_str().unwrap_or_default();
     let qualified = penelope_mcp::qualified_name(server, tool);

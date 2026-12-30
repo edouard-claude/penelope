@@ -232,3 +232,15 @@ async fn a_trace_edit_is_tried_once_on_its_own_bucket() {
         .await;
     assert!(b.edit_trace(chat, 7, "x").await.is_err());
 }
+
+#[tokio::test]
+async fn watch_never_retries_a_lost_response() {
+    let m = MockTransport::new();
+    let b = bot(m.clone());
+    m.fail_transport(1, "réponse perdue").await;
+    assert!(b.send_once(42, "avis").await.is_err());
+    assert!(m.calls().await.is_empty());
+    m.fail_once(503, "interruption", None).await;
+    assert!(b.send_once(42, "avis").await.is_err());
+    assert_eq!(m.calls().await.len(), 1);
+}

@@ -352,6 +352,9 @@ impl TurnQueue {
                             "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
                              FROM turn_queue q
                              WHERE q.state = 'pending'
+                               AND NOT (EXISTS(SELECT 1 FROM autonomy_stops) AND
+                                 (q.session_id IN stopped_background OR (q.kind IN ('trigger','nudge') AND
+                                  (q.session_id IN stopped_sessions OR EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*')))))
                                AND NOT EXISTS (SELECT 1 FROM kv WHERE k='turn.followup.' || q.session_id)
                                AND NOT EXISTS (SELECT 1 FROM leases l
                                                WHERE l.resource = 'session:' || q.session_id)

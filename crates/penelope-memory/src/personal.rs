@@ -45,7 +45,7 @@ impl Scope {
             ..self.clone()
         }
     }
-    fn validate(&self, c: &Connection) -> Result<()> {
+    pub fn validate(&self, c: &Connection) -> Result<()> {
         let scope = active(c, &self.session)?;
         ensure(
             self.binding == scope.binding

@@ -323,6 +323,30 @@ impl TelegramGateway {
 
 #[async_trait::async_trait]
 impl Messenger for TelegramGateway {
+    async fn send_with_receipt(
+        &self,
+        origin: &Origin,
+        key: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        let Some((chat_id, None)) = origin.telegram_chat() else {
+            return Err("destination absente".into());
+        };
+        if !key.starts_with("watch:") || chat_id != self.owner_id {
+            return Err("destination non autorisée".into());
+        }
+        let result = self
+            .bot
+            .send_once(chat_id, text)
+            .await
+            .map_err(|e| e.to_string())?;
+        result["message_id"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .map(|n| n.to_string())
+            .ok_or_else(|| "reçu absent".into())
+    }
+
     async fn send_text(&self, origin: &Origin, markdown: &str) -> Result<(), String> {
         let (chat_id, topic_id) = origin.telegram_chat().unwrap_or_else(|| self.home_chat());
         // Un avis interne (digest, rapport de veille) qui déborde part en document

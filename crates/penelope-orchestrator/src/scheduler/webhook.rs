@@ -408,6 +408,9 @@ impl Server {
     /// un HMAC ne coûte rien.
     async fn handle(&self, req: &Request, rec: &mut Reception) -> Result<Outcome, Refusal> {
         let s = &self.d.services;
+        if penelope_app::vigilance::stopped(s).await {
+            return Err(Refusal::new(503, "autonomie suspendue"));
+        }
         if req.method != "POST" {
             return Err(Refusal::new(405, "seule la méthode POST déclenche"));
         }

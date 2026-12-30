@@ -258,7 +258,7 @@ impl Reminders {
     }
 }
 
-fn valid(proof: &DeliveryReceipt, expected: &DeliveryAttempt) -> bool {
+pub(crate) fn valid(proof: &DeliveryReceipt, expected: &DeliveryAttempt) -> bool {
     proof.attempt == *expected && !proof.receipt.trim().is_empty()
 }
 

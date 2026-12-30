@@ -40,6 +40,15 @@ pub fn question(text: &str) -> Option<String> {
         .to_lowercase()
         .replace('’', "'");
     match normalized.as_str() {
+        "que surveilles-tu" => Some("veille liste".into()),
+        "qu'as-tu fait pendant mon absence" | "pourquoi m'as-tu prévenu" => {
+            Some("veille inbox".into())
+        }
+        "qu'est-ce qui attend ma décision" => Some("veille décisions".into()),
+        "montre-moi ton bilan de la journée" => Some("veille jour".into()),
+        "arrête toutes les actions autonomes" => Some("veille stop".into()),
+        "suspends les veilles" => Some("veille pause".into()),
+        "reprends les veilles" => Some("veille reprise CONFIRMER".into()),
         "que sais-tu de moi" | "que sais tu de moi" => Some("profil".into()),
         "qu'as-tu appris cette nuit" => Some("bilan".into()),
         _ => normalized
@@ -142,6 +151,9 @@ pub async fn command(s: &Services, sid: &str, input: &str) -> Result<Value> {
     let (verb, arg) = pair(input);
     let mut status = String::new();
     match verb {
+        "veille" if scope == m.scope(sid).await? => {
+            return crate::vigilance::command(s, scope, sid, arg).await;
+        }
         "chercher" | "source" | "candidats" | "profil" | "entité" | "avant" => {
             return search(s, &m, &scope, verb, arg).await;
         }
@@ -212,6 +224,9 @@ pub async fn command(s: &Services, sid: &str, input: &str) -> Result<Value> {
             let (entity, text) = pair(rest);
             ensure!(!entity.is_empty(), "entité obligatoire");
             let id = m.declare(&scope, category, entity, text, vec![]).await?;
+            if category == "procédure" {
+                crate::vigilance::discover(s, &scope).await?;
+            }
             status = format!("Déclaration #{id}");
         }
         "confirmer" => {
@@ -346,6 +361,11 @@ pub async fn references(s: &Services, sid: &str, text: &str) -> Result<Option<St
     }
     if budget >= 128
         && let Some(method) = crate::personal_transfer::for_mission(s, sid).await
+    {
+        block.push_str(&format!("\n{method}"));
+    }
+    if let Some(method) = crate::vigilance::method(s, &scope, text).await?
+        && fits(&format!("{block}\n{method}"))
     {
         block.push_str(&format!("\n{method}"));
     }

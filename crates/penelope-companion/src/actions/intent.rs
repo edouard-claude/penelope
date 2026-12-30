@@ -54,6 +54,19 @@ pub fn plan(key: &str, arg: &str) -> Intent {
         }
         "projet"
             if matches!(
+                arg,
+                ":veille liste"
+                    | ":veille inbox"
+                    | ":veille jour"
+                    | ":veille décisions"
+                    | ":veille stop"
+                    | ":veille pause"
+            ) =>
+        {
+            Direct
+        }
+        "projet"
+            if matches!(
                 arg.split_whitespace().next(),
                 Some(
                     ":liste"

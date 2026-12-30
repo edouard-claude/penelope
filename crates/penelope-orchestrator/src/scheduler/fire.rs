@@ -16,6 +16,10 @@ pub(super) async fn fire(
 ) -> anyhow::Result<()> {
     let s = &d.services;
     anyhow::ensure!(
+        !penelope_app::vigilance::stopped(s).await,
+        "autonomie suspendue"
+    );
+    anyhow::ensure!(
         sched.target_kind().is_some(),
         "cible de calendrier non prise en charge"
     );

@@ -1,7 +1,8 @@
 use super::*;
 use penelope_store::{cosine_similarity, decode_embedding, encode_embedding};
 
-pub(super) const LIVE: &str = "o.state<>'invalid' AND (o.expires IS NULL OR o.expires>?2) AND NOT EXISTS(
+/// Alias o de readable_observations, portée ?1 et horloge ?2.
+pub const LIVE: &str = "o.state<>'invalid' AND (o.expires IS NULL OR o.expires>?2) AND NOT EXISTS(
  WITH RECURSIVE parents(id,kind) AS (SELECT parent,kind FROM observation_links WHERE child=o.id AND kind IN ('evidence','lineage')
  UNION SELECT l.parent,l.kind FROM observation_links l JOIN parents p ON p.id=l.child WHERE l.kind IN ('evidence','lineage'))
  SELECT 1 FROM parents p LEFT JOIN readable_observations a ON a.id=p.id

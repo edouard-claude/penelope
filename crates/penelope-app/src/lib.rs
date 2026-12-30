@@ -53,4 +53,5 @@ pub mod steering;
 pub mod tasks;
 pub mod testing;
 pub mod tool_executor;
+pub mod vigilance;
 pub mod vision;
