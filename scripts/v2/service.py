@@ -226,6 +226,20 @@ def stop(job):
 
 def start(job):
     guard()
+    if job == "daemon" and active:
+        private = R / "data/mcp.d/whatsapp.toml"
+        if private.exists():
+            connector = tomllib.loads(private.read_text())
+            if connector.get("enabled", True):
+                from volume import MOUNT, ROOT, attach
+
+                cfg = tomllib.loads((R / "config/config.toml").read_text())
+                if (
+                    connector["env"]["WA_DATA_DIR"] != str(MOUNT)
+                    or str(ROOT) not in cfg["sandbox"]["deny_read"]
+                ):
+                    raise RuntimeError("Stockage WhatsApp non isolé")
+                attach()
     if live(job) and running(job):
         return
     if running(job):

@@ -63,14 +63,24 @@ def snapshot(path):
 
 
 def files(root):
-    for p in sorted(root.rglob("*")):
-        if p.is_symlink():
-            raise ValueError("Lien refusé")
-        if p.is_dir():
-            continue
-        if not p.is_file() or p.stat().st_nlink != 1:
-            raise ValueError("Fichier spécial ou partagé")
-        yield p.relative_to(root)
+    # Ne jamais extraire les bases d’un volume chiffré dans une sauvegarde
+    # du profil, ni suivre un point de montage externe.
+    def fail(error):
+        raise error
+
+    for directory, dirs, names in os.walk(root, onerror=fail):
+        parent = Path(directory)
+        for item in dirs.copy():
+            child = parent / item
+            if child.is_symlink():
+                raise ValueError("Lien refusé")
+            if child.is_mount():
+                dirs.remove(item)
+        for item in sorted(names):
+            p = parent / item
+            if p.is_symlink() or not p.is_file() or p.stat().st_nlink != 1:
+                raise ValueError("Fichier spécial ou partagé")
+            yield p.relative_to(root)
 
 
 def surface_running(root):

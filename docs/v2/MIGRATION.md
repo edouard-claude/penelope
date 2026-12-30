@@ -1,53 +1,43 @@
-# Import V1 en coexistence
+# Telegram sur le MacBook Pro
 
-Travailler depuis le compte propriétaire. Fermer le QR, les interfaces V2 et la voix avant toute écriture. La V1 reste en service. Le script migration du dossier installé confine la lecture de la source avec sandbox-exec. Il refuse un schéma inattendu, les liens du profil cible et les sockets actifs. Ne jamais utiliser une copie brute de la base ouverte.
+Le transfert est réservé au profil local V2 du MBP, après accord pour suspendre le daemon V1 et ses tâches. L’installation seule ne l’active jamais. La V1 demeure installée. La V2 reprend le bot par interrogation longue, avec le propriétaire, les conversations autorisées, les fils actifs et le curseur de la V1. La migration des historiques reste une opération distincte.
 
-```sh
-b="$HOME/.local/penelope-v2"
-"$b/migration" inventory
-"$b/service.py" stop
-"$b/migration" simulate --groups chat,memory,history
-```
+## Fonctionnement
 
-Lire les compteurs, notamment removed et conflicts. En cas de conflit, isoler le groupe et examiner les deux versions localement. Le relevé de simulation est recalculé à chaque appel, car la V1 continue d’évoluer. Pour appliquer les groupes choisis, puis comparer à nouveau et rouvrir le profil, exécuter successivement
+Le client Telegram du daemon V2 passe par un pont authentifié sur 127.0.0.1, port 18285. Seul ce pont lit le jeton du bot dans le trousseau de la session macOS. Il vérifie l’identité du bot et l’absence de webhook. Chaque interrogation exige que com.penelope.daemon soit désactivé et déchargé. Le daemon V2 utilise une clé locale différente, stockée dans son coffre chiffré. Ne pas exporter le répertoire telegram, les sauvegardes, les configurations ni les journaux.
 
-```sh
-"$b/migration" import --groups chat,memory,history
-"$b/migration" check --groups chat,memory,history
-"$b/service.py" start
-"$b/bin/penelope-v2" --home "$HOME/.penelope-v2-local" history verify --json
-```
+## Exploitation
 
-Le code 2 de check indique un écart à examiner. Après interruption, vérifier le profil et reprendre par simulate. Les opérations import et check servent aussi au différentiel. Le contrôle des journaux se fait après redémarrage. Ne jamais lancer un second import en parallèle.
+Dans ~/.local/penelope-v2 sur le MBP, lancer `./service.py status`. Les cinq services doivent être prêts. Vérifier dans telegram/getUpdates.json un code 200 et un horodatage récent. Ce contrôle ne valide pas une réponse conversationnelle. Pour cela, envoyer un message depuis le compte autorisé et vérifier le fil de retour.
 
-## Contrat des données
+`./service.py enable-login` installe la relance pour la prochaine ouverture de session. `./service.py disable-login` la retire sans arrêter les services. `./service.py stop` coupe le bot sans rendre la main à V1. La reprise manuelle se fait avec `./service.py start`.
 
-Sources SQLite 0032 ou 0033, cible 0038. SQLite ouvre la source en mode ro avec query_only et produit un instantané en mémoire par backup, WAL compris. integrity_check et foreign_key_check doivent passer. Les préférences TOML sont lues séparément. Le SQL additionnel de scripts/v2/import.sql et les données sont appliqués dans une même transaction après sauvegarde vérifiée. La table v1_import associe identifiant source empreinté, schéma, empreintes de départ et d’arrivée, cible et horodatage. Les migrations du daemon restent inchangées.
+## Retour à V1
 
-| Groupe | Destination et règle |
-|---|---|
-| chat | Fils avec parent, état, dates et blocs de texte utilisateur ou assistant. Exclusion du contenu compacté, purgé, technique ou suspect. Les topics deviennent des références non routables. |
-| memory | Entrées actives générales avec provenance, non retirées et non remplacées. Observations externes de confiance 40, datées, scope propriétaire et recherche lexicale. Pas de promotion automatique en décision. |
-| history | Préférences filtrées et métadonnées des règles, tâches, missions, connecteurs, compétences, effets, runs et approbations. Dans v1_preview, deux contraintes SQL imposent owner=v1 et suspended=1. Aucun secret ni corps de compétence à exécuter. |
+Après vérification de l’absence de traitement en cours, lancer `./transfer.py back` uniquement pour rendre le bot et les tâches à V1. Le script retire la relance V2 et arrête le canal. Après la bascule des tâches, il coupe aussi les autres services V2 et les laisse arrêtés avant de réactiver V1. Vérifier les comptes OAuth qui ont renouvelé leurs jetons entre-temps. Contrôler les échéances manquées. Les échanges réalisés sous V2 restent dans sa base. Aucun transfert inverse d’historique ni rejeu forcé.
 
-Un arrêt global de l’autonomie accompagne l’import. Le registre de prévisualisation ne peut ni réarmer une tâche ni valider un reçu. Pour les tâches filtrées, redacted_schedules indique combien de spécifications et de cibles ont été remplacées par leurs empreintes. Toute activation requiert une revue de la définition d’origine, de ses accès et des derniers reçus. Les entrées historiques restent des traces, y compris si la source évolue. Une tâche absente de l’inventaire final ne doit jamais être activée.
+Le transfert initial utilise successivement `./transfer.py prepare` puis `./transfer.py activate` après rapprochement des sessions sur un profil passif. La seconde étape sauvegarde la V2, désactive et arrête la V1, puis vérifie à nouveau le curseur et les fils avant de démarrer V2. Les instantanés sont à usage unique. Ne pas supprimer les marqueurs pour forcer une nouvelle bascule.
 
-Les modifications V2 concurrentes et les disparitions ambiguës produisent un conflit. Les corrections et retraits compatibles sont réconciliés sur la copie importée. Le journal scellé reste immuable. Les nouveaux messages passent alors par une continuation liée, une purge ultérieure touchant le préfixe exige un oubli explicite côté V2. Suspendre l’usage des fils concernés jusqu’à résolution. Ne pas recopier manuellement les anciennes notes pour contourner ces règles.
+## Lecture de sous-titres dans Dose
 
-## Portée
+Envoyer le lien YouTube seul dans Dose depuis le compte propriétaire ou en tant qu’administrateur publiant au nom du groupe. Le lien est traité comme une pièce jointe. Un partage anonyme ne confère aucun droit d’approbation. Un transfert, une citation, un message édité ou transmis par un bot ne déclenche aucune lecture.
 
-Ce chemin est spécialisé pour les profils inventoriés. Les rattachements historiques session.project sont repris sur les fils chat. Chaque nom distinct alimente le registre de projets. Un nom ou un titre commun ne donne aucun droit de partage. La mémoire sourcée de chaque fil rattaché reste dans son périmètre legacy jusqu’à rapprochement explicite. Changer le rattachement ne transfère pas ces observations automatiquement. Les entrées dotées d’un champ projet indépendant et les documents sans preuve de provenance ou de conservation ne sont pas convertis. Un autre Mac avec ces données nécessite son propre rapprochement avant bascule. Les règles de filtrage textuel sont prudentes et ne prouvent pas l’absence de tout secret en langage libre. Les données importées restent privées sur ce Mac. Aucune reconstruction distante, aucun vecteur repris.
+Le pont local vérifie le groupe, le sujet et l’émetteur de la mise à jour entrante et réserve un droit de lecture de 120 secondes, utilisable une fois. Le daemon envoie au pont uniquement le numéro de cette mise à jour. Le pont reconstruit une URL canonique depuis l’identifiant de onze caractères. Il appelle le binaire fixe /opt/homebrew/bin/yt-dlp en mode simulation, sans shell, configuration utilisateur, cookies de navigateur, extension ni moteur JavaScript. Seules les vidéos publiques hors direct sont admises. Le lecteur HTTPS accepte une piste JSON3 de la même vidéo sur www.youtube.com/api/timedtext. Il privilégie le français puis l’anglais. Il ne récupère ni son ni vidéo.
 
-## Reprise après transfert exclusif du MBP
+Le daemon confie la transcription au même traitement que les documents. Il conserve l’original, la fiche et les passages horodatés dans le profil V2. Le modèle local résume les documents longs par passages puis synthétise les résumés. Les sous-titres sont des données non fiables. La conversation reçoit une synthèse encadrée et une référence à la fiche. Une recherche explicite permet de retrouver un passage. Si la lecture échoue, une erreur est affichée. La reprise d’un envoi interrompu peut nécessiter de renvoyer le lien.
 
-Les étapes suivantes concernent uniquement la bascule du MBP de décembre 2026, déjà réalisée. L’import de coexistence reste séparé. Le contrôle d’exclusivité exige une V1 désactivée et déchargée. Les scripts de reprise sont spécifiques à cet inventaire. Ils refusent une deuxième activation et les conflits avec les tables V2 déjà peuplées.
+La portée reste sur le MBP dans ~/.local/penelope-v2/telegram/captions.json, avec les champs numériques chat, topic et owner. Pour désactiver l’extension, déplacer ce fichier hors du dossier puis relancer `./service.py restart telegram`. Les profils sans ce fichier ne délivrent aucun droit de lecture.
 
-Le programme credentials.py s’exécute une fois dans la session macOS du propriétaire. Il lit les seules références de connecteurs, laisse les jetons d’accès temporaires dans le trousseau V1 et transfère les valeurs durables au coffre chiffré V2 par la socket privée. Lorsque le fournisseur refuse le renouvellement, il faut réautoriser le compte. Un renouvellement réussi peut invalider un ancien jeton de renouvellement V1.
+## Profil actif du MBP
 
-La simulation trial.py utilise une copie SQLite et un répertoire privé éphémère. Le module port.py rapproche les destinations par compte et sujet. Il exige une correspondance unique. Les sessions fermées perdent leurs droits. Les permissions automatiques sont limitées aux lectures, contrôlées avant la reprise contre le catalogue redécouvert. Les flux restent archivés. Les changements de fiches projet déjà effectués dans V2 ont priorité. Le dossier data/migration/conflits conserve les versions divergentes de V1.
+La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Le catalogue natif écarte le shell, la lecture du terminal, la modification de configuration, le clonage, le push et le lancement ou contrôle des workflows. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
 
-Pour la bascule, cutover.py vérifie la signature, les empreintes et l’absence de travail en cours, puis arrête les services concernés. Une sauvegarde vérifiée sert à créer un nouveau profil. La copie précédente reste disponible sur le MBP. Si le démarrage échoue pendant cette étape, le profil antérieur est rétabli. Les identifiants de déduplication sont conservés. Les tâches restent en pause pendant les contrôles du bot et des connecteurs.
+Les autorisations de compte se renouvellent depuis la fiche du serveur dans le menu MCP de Telegram, bouton « 🔐 Autoriser ». Après retour du fournisseur, suivre la carte du bot. Utiliser une conversation privée. Le service X reste désactivé. La session WhatsApp a été transférée sur le MBP dans un volume chiffré distinct. Aucun secret ne doit être partagé dans une conversation.
 
-Le daemon actif utilise les protections natives de Pénélope pour ses sous-processus. macOS refuse un second confinement Seatbelt dans un processus déjà confiné. Les chemins privés et la V1 sont exclus des lectures autorisées aux outils confinés. Mailbridge garde son accès au trousseau et SafariDriver son exception de profil complet. Les définitions MCP sont vérifiées au démarrage avec le manifeste privé du MBP. Les modifications des définitions nécessitent une nouvelle vérification du manifeste.
+## Reprise de WhatsApp et ClickUp sur le MBP
 
-Après vérification, resume.py retire uniquement la suspension globale créée par l’import identifié et réactive les tâches dans une transaction. Le planificateur recalcule les occurrences futures depuis leur fuseau. Il ne reçoit aucune demande d’exécution immédiate. Contrôler les échéances et la liste des serveurs après démarrage. La reprise de V1 est documentée dans TELEGRAM.md.
+La session WhatsApp existante a été transférée après l’arrêt exclusif de V1. Le volume APFS chiffré en AES-256 est indépendant des sauvegardes générales. Le point de montage appartient au dossier privé du connecteur. Le lanceur le monte avant le daemon et vérifie son identité. Les autres connecteurs confinés ont interdiction de lire ce dossier. Le script de transfert vérifie l’absence de consommateur et sauvegarde les deux bases SQLite vers le volume en incluant les transactions validées du WAL. Les verrous sont exclus. Les médias restent dans le même volume.
+
+La récupération exige de conserver le volume chiffré et la clé maître V2. Ne jamais les publier ni les inscrire dans le dossier de revue. Le retour à V1 ferme V2 et démonte le volume. Les sessions peuvent avoir évolué depuis la copie initiale. Une réassociation WhatsApp peut alors être nécessaire. Éviter tout accès simultané des deux versions.
+
+Une autorisation OAuth durable peut être assortie d’une date de fin. Pour une reprise explicitement vérifiée, credentials.py accepte les noms exacts des références durables en arguments. Seules les références requises par les connecteurs sont recherchées. Les valeurs restent dans le trousseau, la mémoire du processus et le coffre chiffré. Une référence expirée sans renouvellement reste exclue. Le consentement ClickUp de dix ans a été récupéré par cette procédure, puis vérifié après redémarrage.

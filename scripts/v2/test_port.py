@@ -10,11 +10,19 @@ from unittest.mock import patch
 
 import port
 from credentials import grant
+from migrate import files
 
 
 def tokens():
     temp = {"tokens": {"access_token": "court", "expires_at_ms": 42}}
     assert grant(json.dumps(temp)) is None
+    assert grant(json.dumps(temp), durable=True) is None
+    with patch("credentials.time.time", return_value=1):
+        long = json.dumps(
+            {"tokens": {"access_token": "exemple", "expires_at_ms": 315360000000}}
+        )
+        assert grant(long) is None
+        assert grant(long, durable=True) == long
     temp["tokens"]["refresh_token"] = "durable"
     imported = json.loads(grant(json.dumps(temp)))["tokens"]
     assert imported == {
@@ -34,6 +42,11 @@ create table seen_items(schedule_id,item_id);
 create table policies(tool,window,window_ref,arg_match,revoked_at);
 create table mcp_tools(qualified,server,risk);
 """)
+    (root / "private").mkdir()
+    (root / "private" / "session.db").touch()
+    (root / "public.txt").touch()
+    with patch.object(Path, "is_mount", lambda p: p.name == "private"):
+        assert list(files(root)) == [Path("public.txt")]
     src.executescript("""
 insert into mcp_tools values ('lire','ok','read'),('modifier','ok','write');
 insert into policies values ('lire','always',null,null,null),('modifier','always',null,null,null),

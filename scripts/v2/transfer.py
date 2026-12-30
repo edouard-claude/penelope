@@ -275,6 +275,10 @@ def back():
     if (B / "activated.json").exists():
         # Après transfert intégral, aucun redémarrage de V2 avec la V1 active.
         lifecycle("stop", "mlx", "audio")
+        if (B / "whatsapp.sparsebundle").exists():
+            from volume import detach
+
+            detach()
         FLAG.rename(DIR / "retired")
         resume_v1()
         return

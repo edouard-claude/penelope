@@ -5,14 +5,23 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
-def grant(raw):
+def grant(raw, *, durable=False):
     data = json.loads(raw)
     tokens = data["tokens"]
     if tokens.get("expires_at_ms") != 2**63 - 1:
         if not tokens.get("refresh_token"):
+            # Une date de fin ne suffit pas à distinguer un accès temporaire
+            # d’un consentement durable explicitement vérifié au transfert.
+            if (
+                durable
+                and tokens.get("access_token")
+                and tokens.get("expires_at_ms", 0) > time.time() * 1000
+            ):
+                return raw
             return None
         tokens.update(access_token="", expires_at_ms=1)
     return json.dumps(data)
@@ -48,6 +57,7 @@ def main():
     ):
         raise RuntimeError("Transfert non autorisé")
     have = set(rpc("secret.list"))
+    durable = set(sys.argv[1:])
     stats = {}
     for key in sorted(set(required(service.V))):
         if key in have:
@@ -70,7 +80,7 @@ def main():
             )
             value = result.stdout.decode().rstrip("\n")
             if key.endswith(".oauth"):
-                value = grant(value)
+                value = grant(value, durable=key in durable)
             if not value:
                 stats[key] = "réautoriser"
             elif rpc("secret.set", name=key, value=value)["stored"]:
