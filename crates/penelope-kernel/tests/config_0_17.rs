@@ -165,3 +165,42 @@ fn the_fixture_carries_every_key_of_the_reference() {
         reference.len()
     );
 }
+
+/// Les six anciennes options restent sur disque, sans exposer de réglage actif.
+#[test]
+fn the_retired_graph_section_survives_an_unrelated_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let section = "[workflows]
+workspace_retention_days = 7
+max_depth = 3
+default_max_iterations = 40
+step_max_calls = 60
+step_max_turns = 2
+resume_on_quota = true";
+    let raw = format!(
+        "{}\n{section}\n",
+        std::fs::read_to_string(fixture()).unwrap()
+    );
+    std::fs::write(&path, &raw).unwrap();
+    let store =
+        ConfigStore::load_or_create(&path, None, Arc::new(TestClock::default()), OWNER_ID).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+    assert_eq!(store.ignored_keys().retired, ["workflows"]);
+    assert!(store.unknown_keys().is_empty());
+    assert!(
+        serde_json::to_value(&*store.config())
+            .unwrap()
+            .get("workflows")
+            .is_none()
+    );
+    store
+        .mutate("cli", |c| {
+            c.budget.daily_usd = 30.0;
+            Ok(vec!["budget.daily_usd".into()])
+        })
+        .unwrap();
+    let updated = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(updated, raw.replace("daily_usd = 20.0", "daily_usd = 30.0"));
+    assert!(updated.contains(section));
+}

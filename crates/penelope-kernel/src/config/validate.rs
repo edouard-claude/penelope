@@ -6,6 +6,10 @@ use super::*;
 /// encore, il se lit sans erreur. Une section retirée en entier est nommée seule.
 pub const RETIRED_KEYS: &[(&str, &str)] = &[
     (
+        "workflows",
+        "La section [workflows] est retirée en V2. Les anciens graphes ne sont plus exécutés.",
+    ),
+    (
         "history",
         "`history.source` est retirée en 1.0 (épopée #208, T16) : la conversation se relit \
          toujours depuis le journal d'événements ; la ligne peut être effacée",
