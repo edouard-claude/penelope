@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/python3.14
-"""Services locaux éphémères du profil passif macOS. Aucun LaunchAgent à la connexion."""
+"""Services macOS du profil local. Relance optionnelle après transfert de Telegram."""
 
 import os
 import plistlib
@@ -18,7 +18,12 @@ R = H / ".penelope-v2-local"
 V = H / "Library/Application Support/Penelope"
 BIN = B / "bin/penelope-v2"
 DOMAIN = f"gui/{os.getuid()}"
-jobs = ["daemon", "surface", "mlx", "audio"]
+bot = (B / "telegram/enabled").is_file()
+jobs = (
+    ["mlx", "audio", "telegram", "daemon", "surface"]
+    if bot
+    else ["daemon", "surface", "mlx", "audio"]
+)
 env = {
     "HOME": str(B / "home"),
     "TMPDIR": str(B / "tmp"),
@@ -31,7 +36,13 @@ env = {
     "PENELOPE_SECRETS": "file",
     "PENELOPE_MASTER_KEY_FILE": str(B / "master"),
 }
-ports = {"mlx": 18282, "audio": 18283, "surface": 18284, "daemon": 18277}
+ports = {
+    "telegram": 18285,
+    "mlx": 18282,
+    "audio": 18283,
+    "surface": 18284,
+    "daemon": 18277,
+}
 
 
 def guard():
@@ -49,6 +60,11 @@ def guard():
     for d in [R, B]:
         if d.stat().st_uid != os.getuid() or d.stat().st_mode & 0o077:
             raise RuntimeError("Dossier non privé")
+    # Les dossiers vides ne figurent pas dans les sauvegardes par fichier.
+    mcp = R / "data/mcp.d"
+    if mcp.resolve() != mcp or mcp.is_symlink():
+        raise RuntimeError("Répertoire MCP redirigé")
+    mcp.mkdir(mode=0o700, exist_ok=True)
     cfg = tomllib.loads((R / "config/config.toml").read_text())
     if (
         cfg["models"]["routing"]["hybrid"]["mode"] != "local_only"
@@ -60,6 +76,16 @@ def guard():
         or any((R / "data/mcp.d").iterdir())
     ):
         raise RuntimeError("Profil non passif")
+    if bot:
+        import telegram
+
+        if not telegram.exclusive() or (
+            cfg["telegram"].get("token") != "${SECRET:telegram_local_v2}"
+            or cfg["telegram"].get("api_base") != "http://127.0.0.1:18285"
+        ):
+            raise RuntimeError("Transfert Telegram non vérifié")
+    elif cfg["telegram"].get("token"):
+        raise RuntimeError("Canal sans transfert explicite")
     if shutil.disk_usage(R).free < 41 * 2**30:
         raise RuntimeError("Réserve disque")
 
@@ -98,16 +124,51 @@ def running(job):
         )
 
 
+LOGIN = "local.penelope.v2.login"
+AGENT = H / "Library/LaunchAgents" / (LOGIN + ".plist")
+
+
+def login_agent(enable):
+    if AGENT.is_symlink() or AGENT.parent.resolve() != AGENT.parent:
+        raise RuntimeError("LaunchAgent redirigé")
+    spec = {
+        "Label": LOGIN,
+        "ProgramArguments": [str(B / "service.py"), "login"],
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ThrottleInterval": 60,
+        "Umask": 63,
+    }
+    if AGENT.exists() and plistlib.loads(AGENT.read_bytes()) != spec:
+        raise RuntimeError("LaunchAgent inconnu")
+    if not enable:
+        if AGENT.exists():
+            AGENT.unlink()
+            sp.run(
+                ["launchctl", "bootout", DOMAIN + "/" + LOGIN],
+                check=False,
+                capture_output=True,
+            )
+        return
+    if not bot:
+        raise RuntimeError("Transfert Telegram requis")
+    guard()
+    if not AGENT.exists():
+        with AGENT.open("xb") as f:
+            plistlib.dump(spec, f)
+
+
 def stop(job):
     sp.run(
         ["launchctl", "bootout", DOMAIN + "/" + label(job)],
         check=False,
         capture_output=True,
     )
-    for _ in range(100):
+    for _ in range(300):
         if not live(job) and not running(job):
             return
         time.sleep(0.1)
+    raise RuntimeError(f"Arrêt non confirmé ({job})")
 
 
 def start(job):
@@ -130,12 +191,18 @@ def start(job):
         if job in ["daemon", "surface"]:
             profile += f'(deny file-read* (subpath "{V}") (subpath "{V}Sync"))'
             profile += '(allow network-outbound (remote ip "localhost:18282") (remote ip "localhost:18283"))'
+        if job == "daemon" and bot:
+            profile += '(allow network-outbound (remote ip "localhost:18285"))'
         if job == "surface":
             profile += f'(allow file-write* (literal "{R.with_suffix(".surface")}"))'
         path = B / (job + ".sb")
         path.write_text(profile)
         values = env.copy()
-        if job == "daemon":
+        if job == "telegram":
+            # Le trousseau de la session GUI doit rester accessible au seul pont.
+            values = {}
+            cmd = [sys.executable, "-IB", B / "telegram.py"]
+        elif job == "daemon":
             values["PENELOPE_HOME"] = str(R)
             cmd = [BIN, "--home", R, "daemon"]
         elif job == "surface":
@@ -164,7 +231,12 @@ def start(job):
                     "Label": label(job),
                     "EnvironmentVariables": values,
                     "ProgramArguments": list(
-                        map(str, ["/usr/bin/sandbox-exec", "-f", path, *cmd])
+                        map(
+                            str,
+                            cmd
+                            if job == "telegram"
+                            else ["/usr/bin/sandbox-exec", "-f", path, *cmd],
+                        )
                     ),
                     "WorkingDirectory": str(
                         B / "models" if job in ("mlx", "audio") else B / "home"
@@ -172,6 +244,7 @@ def start(job):
                     "StandardOutPath": log,
                     "StandardErrorPath": log,
                     "RunAtLoad": True,
+                    "KeepAlive": bot,
                     "Umask": 63,
                 }
             )
@@ -188,9 +261,17 @@ def start(job):
 
 if __name__ == "__main__":
     op, *targets = sys.argv[1:] or ["status"]
+    if op == "login":
+        if not bot or not AGENT.is_file():
+            sys.exit(0)
+        op = "start"
+    if op in ("enable-login", "disable-login", "disable"):
+        login_agent(op == "enable-login")
+        if op != "disable":
+            sys.exit(0)
     targets = targets or jobs
     if not set(targets) <= set(jobs):
-        raise SystemExit("daemon surface mlx audio")
+        raise SystemExit(" ".join(jobs))
     if op in ("stop", "restart", "disable"):
         for j in reversed(targets):
             stop(j)
@@ -207,7 +288,9 @@ if __name__ == "__main__":
             "tail", ["tail", "-F", *[str(B / "logs" / (j + ".log")) for j in targets]]
         )
     elif op not in ("status", "stop", "disable"):
-        raise SystemExit("start stop status logs doctor restart disable")
+        raise SystemExit(
+            "start stop status logs doctor restart disable enable-login disable-login"
+        )
     print(R)
     for j in targets:
         print(j, live(j), "prêt" if running(j) else "arrêté")
