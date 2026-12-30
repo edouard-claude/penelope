@@ -9,3 +9,4 @@ CREATE TABLE IF NOT EXISTS v1_preview (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
  owner TEXT NOT NULL DEFAULT 'v1' CHECK(owner='v1'), suspended INTEGER NOT NULL DEFAULT 1 CHECK(suspended=1)
 );
+CREATE INDEX IF NOT EXISTS v1_source ON v1_import(source_id);

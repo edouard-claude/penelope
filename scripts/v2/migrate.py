@@ -23,7 +23,7 @@ SOURCE = HOME / "Library/Application Support/Penelope"
 DB = Path("data/penelope.db")
 GROUPS = {"chat", "memory", "history"}
 SECRET = re.compile(
-    r"(?i)(?:bearer\s+\S+|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{12,}|\d{7,}:\S{25,}|-----BEGIN .*PRIVATE|(?:token|password|secret|api.?key|passphrase|mot de passe|clé api)\W{0,12}[\w./+=-]{6,}|://\S+:\S+@|[\w+/=-]{46,})"
+    r"(?i)(?:-----BEGIN|(?:authorization|cookie|jeton|passwd|clef|identifiants?|credential|client_secret|x-api-key)\s*[:=]|(?:ssh-rsa|ssh-ed25519)\s|bearer\s+\S+|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{12,}|\d{7,}:\S{25,}|-----BEGIN .*PRIVATE|(?:token|password|secret|api.?key|passphrase|mot de passe|clé api)\W{0,12}[\w./+=-]{6,}|://\S+:\S+@|[\w+/=-]{46,})"
 )
 
 
@@ -172,8 +172,35 @@ def thread(sid):
     return "ui-" + str(uuid.uuid5(uuid.NAMESPACE_URL, "penelope:local:v1:" + sid))
 
 
+def legacy_projects(src):
+    # Les noms de sujets V1 ne prouvent pas un droit de partage entre fils.
+    projects = {}
+    for sid, raw in src.execute("""
+        select id,v from sessions join kv on k='session.project.'||id
+        where kind='chat' and json_valid(v) and json_type(v,'$.project')='text'
+    """):
+        value = json.loads(raw)
+        name = value["project"]
+        if not clean(name) or len(name) > 120 or not name.isprintable():
+            name = "Archive " + digest(sid)[:12]
+        how = value.get("how")
+        projects[sid] = {
+            "project": name,
+            "how": how
+            if how in ("sujet", "titre", "message", "explicite")
+            else "archive",
+        }
+    return projects
+
+
 def rows(src, groups, counts, preferences=None):
+    projects = legacy_projects(src) if groups & {"chat", "memory"} else {}
     if "chat" in groups:
+        # Créer le registre sans transformer une inférence de titre en autorisation
+        # d'accès aux autres conversations portant ce titre.
+        for name in sorted({item["project"] for item in projects.values()}):
+            pid = "0" + digest(["legacy-project", name])[:25]
+            yield "projects", name, {"id": pid, "name": name}
         for r in src.execute(
             "select * from sessions where kind='chat' order by created_at"
         ):
@@ -195,6 +222,15 @@ def rows(src, groups, counts, preferences=None):
                     "closed_at": r["closed_at"],
                 },
             )
+            if sid in projects:
+                yield (
+                    "bindings",
+                    sid,
+                    {
+                        "k": "session.project." + sid,
+                        "v": dump(projects[sid]),
+                    },
+                )
             if r["tg_topic_id"] is not None:
                 yield (
                     "topics",
@@ -242,7 +278,9 @@ def rows(src, groups, counts, preferences=None):
                 "observations",
                 r["uid"],
                 {
-                    "scope": "owner",
+                    "scope": "legacy:" + r["session_id"]
+                    if r["session_id"] in projects
+                    else "owner",
                     "source": "v1",
                     "account": "local",
                     "conversation": digest(r["session_id"]),
@@ -305,6 +343,13 @@ def rows(src, groups, counts, preferences=None):
                             "turns",
                         )
                     }
+                if kind == "schedules" and SECRET.search(dump(item)):
+                    # Conserver l’état et les dates sans importer le corps ou la cible.
+                    for field in ("target", "spec"):
+                        item[field] = {"fingerprint": digest(item[field])}
+                    counts["redacted_schedules"] += 1
+                    yield kind, key, item
+                    continue
                 if SECRET.search(dump(item)) and kind != "skills":
                     counts["sensitive_history"] += 1
                     continue
@@ -312,7 +357,7 @@ def rows(src, groups, counts, preferences=None):
 
 
 def lookup(db, table, key):
-    col = "fingerprint" if table == "observations" else "id"
+    col = {"observations": "fingerprint", "kv": "k"}.get(table, "id")
     row = db.execute(f"select * from {table} where {col}=?", (key,)).fetchone()
     return dict(row) if row else None
 
@@ -376,14 +421,33 @@ def reconcile(src, db, groups, simulate=False, interrupt=None, preferences=None)
                 if kind in ("sessions", "messages", "observations")
                 else "v1_preview"
             )
+            if kind == "projects":
+                table = "personal_projects"
+                if db.execute(
+                    "select 1 from personal_projects where name=? and id<>?",
+                    (value["name"], value["id"]),
+                ).fetchone():
+                    counts["conflicts"] += 1
+                    continue
+            if kind == "bindings":
+                if source in blocked:
+                    counts["conflicts"] += 1
+                    continue
+                table = "kv"
             if table == "v1_preview":
                 value = {"id": key, "kind": kind, "payload": dump(value)}
             original = digest(value)
             prev = db.execute(
                 "select * from v1_import where source_id=?", (key,)
             ).fetchone()
-            target = prev["target"] if prev else value.get("id", key)
+            target = prev["target"] if prev else value.get("id", value.get("k", key))
             if kind == "observations":
+                if value["scope"].startswith("legacy:"):
+                    db.execute(
+                        "insert or ignore into personal_sources values(?,'v1','local',365,1,1)",
+                        (value["scope"],),
+                    )
+                    counts["scoped"] += 1
                 if db.execute(
                     "select 1 from personal_tombstones where fingerprint=?", (key,)
                 ).fetchone():
@@ -408,6 +472,14 @@ def reconcile(src, db, groups, simulate=False, interrupt=None, preferences=None)
                 counts["conflicts"] += 1
                 if kind == "sessions" and (not prev or not current):
                     blocked.add(source)
+                continue
+            if prev and kind in ("bindings", "projects"):
+                # Un rattachement modifié doit être revu avant tout changement de périmètre.
+                counts["conflicts"] += 1
+                continue
+            if prev and kind == "observations" and current["scope"] != value["scope"]:
+                # Changer de périmètre pourrait rendre un souvenir privé accessible.
+                counts["conflicts"] += 1
                 continue
             if kind == "messages" and current and current["sealed"]:
                 counts["conflicts"] += 1
@@ -485,7 +557,10 @@ def reconcile(src, db, groups, simulate=False, interrupt=None, preferences=None)
                     (current["id"], value["excerpt"], value["entity"]),
                 )
             if kind == "messages":
-                db.execute("delete from messages_fts where msg_id=?", (int(target),))
+                if prev:
+                    db.execute(
+                        "delete from messages_fts where msg_id=?", (int(target),)
+                    )
                 db.execute(
                     "insert into messages_fts(content,session_id,msg_id) values(?,?,?)",
                     (
@@ -511,7 +586,7 @@ def reconcile(src, db, groups, simulate=False, interrupt=None, preferences=None)
         # Une disparition ne doit pas faire revivre un souvenir ou un ancien message.
         for prev in list(
             db.execute(
-                "select * from v1_import where kind in ('observations','messages')"
+                "select * from v1_import where kind in ('observations','messages','projects','bindings')"
             )
         ):
             table, key, target = prev["kind"], prev["source_id"], prev["target"]
@@ -519,6 +594,9 @@ def reconcile(src, db, groups, simulate=False, interrupt=None, preferences=None)
                 key in seen
                 or ("memory" if table == "observations" else "chat") not in groups
             ):
+                continue
+            if table in ("projects", "bindings"):
+                counts["conflicts"] += 1
                 continue
             cur = lookup(db, table, target)
             if not cur or cur.get("pending"):

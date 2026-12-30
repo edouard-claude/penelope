@@ -143,6 +143,11 @@ def start(job):
             cmd = [sys.executable, "-B", B / "surface.py"]
         else:
             py = Path(str(V) + "Sync") / job / "bin/python"
+            if not py.is_file():
+                package = {"mlx": "mlx-lm", "audio": "mlx-audio"}[job]
+                py = H / ".local/share/uv/tools" / package / "bin/python"
+            if not py.is_file():
+                raise RuntimeError(f"Environnement absent pour {job}")
             cmd = [py, "-B", B / "models.py", job]
         logfile = B / "logs" / (job + ".log")
         if logfile.is_symlink():

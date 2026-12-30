@@ -34,10 +34,15 @@ if sys.argv[1] == "mlx":
         return chat(self)
 
     server.APIHandler.handle_chat_completions = passive
+    model = Path.cwd() / "Qwen3.5-9B-4bit"
+    if not model.is_dir():
+        model = Path.cwd() / "Qwen3-1.7B-4bit"
+    if not model.is_dir():
+        raise RuntimeError("Poids locaux absents")
     sys.argv = [
         "mlx_lm.server",
         "--model",
-        str(Path.cwd() / "Qwen3.5-9B-4bit"),
+        str(model),
         "--host",
         "127.0.0.1",
         "--port",
@@ -66,9 +71,25 @@ else:
     base_load = server.model_provider.load_model
 
     def fixed(name):
-        if name not in ("whisper-small-mlx", "Voxtral-4B-TTS-2603-mlx-4bit"):
+        if (
+            name
+            not in (
+                "whisper-small-mlx",
+                "parakeet-tdt-0.6b-v3",
+                "Voxtral-4B-TTS-2603-mlx-4bit",
+            )
+            or not (Path.cwd() / name).is_dir()
+        ):
             raise ValueError("Modèle vocal absent")
-        return base_load(str(Path.cwd() / name))
+        engine = base_load(str(Path.cwd() / name))
+        # Certains paquets MLX ne contiennent que les poids et la configuration.
+        if name == "whisper-small-mlx" and getattr(engine, "_processor", None) is None:
+            from transformers import WhisperProcessor
+
+            engine._processor = WhisperProcessor.from_pretrained(
+                "openai/whisper-tiny", local_files_only=True
+            )
+        return engine
 
     server.model_provider.load_model = fixed
 

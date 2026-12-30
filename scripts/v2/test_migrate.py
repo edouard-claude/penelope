@@ -115,6 +115,34 @@ def test(root):
         )
         assert run()["continuations"] == 1
         assert run()["added"] == 0
+        sid = src.execute("select id from sessions").fetchone()[0]
+        src.execute(
+            "insert into kv values(?,?)",
+            ("session.project." + sid, '{"how":"sujet","project":"Atelier"}'),
+        )
+        src.execute(
+            "insert into mem_entries values('project','active',null,null,'privé','périmètre')"
+        )
+        src.execute(
+            "insert into mem_provenance values('project','2026-01-01',?,'agent',null)",
+            (sid,),
+        )
+        result = run()
+        assert (
+            db.execute("select name from personal_projects").fetchone()[0] == "Atelier"
+        )
+        assert result["projects"] == result["bindings"] == result["scoped"] == 1
+        assert (
+            db.execute("select scope from readable_observations").fetchone()[0]
+            == "legacy:" + sid
+        )
+        assert not db.execute(
+            "select 1 from readable_observations where scope='owner'"
+        ).fetchone()
+        assert run()["added"] == 0
+        db.execute("update kv set v='{}' where k=?", ("session.project." + sid,))
+        db.commit()
+        assert run()["conflicts"] == result["conflicts"] + 1
         db.close()
         restored = restore(before, base)
         assert (
@@ -125,7 +153,7 @@ def test(root):
         old = rollback(temp, before, base)
         assert (
             snapshot(old / DB).execute("select count(*) from v1_import").fetchone()[0]
-            == 10
+            == 13
         )
         assert (
             not snapshot(temp / DB)
