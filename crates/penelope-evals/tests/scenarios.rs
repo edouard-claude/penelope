@@ -82,6 +82,7 @@ scenario_cases! {
     rpc_coffre_et_accueil => "rpc-coffre-et-accueil",
     rpc_controle_du_vault => "rpc-controle-du-vault",
     rpc_conversation => "rpc-conversation",
+    rpc_voix => "rpc-voix",
     rpc_mcp_et_import => "rpc-mcp-et-import",
     rpc_skills => "rpc-skills",
     rpc_exploitation => "rpc-exploitation",

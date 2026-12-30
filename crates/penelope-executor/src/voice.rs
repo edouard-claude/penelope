@@ -52,7 +52,7 @@ pub fn speech_text(markdown: &str) -> String {
     let mut in_code = false;
     for line in markdown.lines() {
         let t = line.trim();
-        if t.starts_with("```") {
+        if t.starts_with("```") || t.starts_with("~~~") {
             in_code = !in_code;
             continue;
         }
@@ -548,6 +548,55 @@ pub async fn tool(
     }
 }
 
+/// Limites du lecteur temps réel et de l'encodeur de notes.
+impl Wav {
+    pub fn playable(&self) -> bool {
+        matches!((self.format, self.bits), (1, 16 | 24 | 32) | (3, 32))
+            && (1..=2).contains(&self.channels)
+            && (8000..=96000).contains(&self.rate)
+            && !self.data.is_empty()
+            && self.data.len() <= 4 * 1024 * 1024
+            && self
+                .data
+                .len()
+                .is_multiple_of(usize::from(self.channels * self.bits / 8))
+            && self.seconds() <= 60.
+    }
+}
+
+/// Filtrage conservateur avant synthèse. Une ligne sensible reste dans le fil.
+pub fn oral(markdown: &str, limit: usize) -> String {
+    static PRIVATE: OnceLock<Regex> = OnceLock::new();
+    let private=PRIVATE.get_or_init(||Regex::new(r"(?i)(password|mot de passe|clé (api|privée)|secret|token|bearer|api[_-]?key|sk-|[a-z0-9_-]{24,}|\b[0-9a-f]{8}-|traceback|panicked at|^\s*at |<tool|\|)").unwrap());
+    let filtered = markdown
+        .lines()
+        .filter(|l| {
+            l.trim_start().starts_with("```")
+                || l.trim_start().starts_with("~~~")
+                || !private.is_match(l)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let clean = speech_text(&filtered);
+    if clean.chars().count() <= limit {
+        return clean;
+    }
+    let tail = " Détail dans le fil.";
+    let prefix: String = clean
+        .chars()
+        .take(limit.saturating_sub(tail.chars().count()))
+        .collect();
+    let end = prefix
+        .rfind(['.', '!', '?'])
+        .map(|i| i + 1)
+        .or_else(|| prefix.rfind(' '))
+        .unwrap_or(prefix.len());
+    format!("{}{tail}", &prefix[..end])
+        .chars()
+        .take(limit)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,5 +655,14 @@ mod tests {
             .insert("voix".into(), "openai_compat:kokoro".into());
         cfg.models.roles.insert("tts".into(), "voix".into());
         assert_eq!(tts_model(&cfg), "openai_compat:kokoro");
+    }
+
+    #[test]
+    fn oral_leaves_traces_credentials_and_code_in_the_thread() {
+        let spoken = oral(
+            "Bonjour.\n~~~\nma fonction\n~~~\nclé API abc\n|tableau|\nhttps://local.invalid\nVoilà.",
+            200,
+        );
+        assert_eq!(spoken, "Bonjour. Voilà.");
     }
 }

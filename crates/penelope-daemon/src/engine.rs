@@ -171,11 +171,21 @@ impl Daemon {
             session.kind != SessionKind::WorkflowRun,
             "historique V1, lecture seule"
         );
+        let origin_turn =
+            penelope_app::engine::origin_turn(&s.approvals, turn, &input.source).await?;
+        let voice = turn.payload.get("voice").is_some()
+            || (origin_turn != turn.id
+                && !penelope_app::voice::metadata(&s, &turn.session_id, origin_turn.as_str())
+                    .await?
+                    .is_null());
+        anyhow::ensure!(
+            !voice || s.config.config().local_only() || self.provider_override_active().is_some(),
+            "Le dialogue vocal exige local_only ou offline"
+        );
         let text = input.text;
         let images = input.images();
         let origin = &input.origin;
-        let origin_turn =
-            penelope_app::engine::origin_turn(&s.approvals, turn, &input.source).await?;
+        let mission_id = if voice { None } else { mission_id };
 
         // 0. Frontière d'épisode (§6.6) : inactivité ou changement de sujet, vérifiés une
         // seule fois par message, avant qu'il soit écrit. Le message du tour entre au
@@ -208,6 +218,10 @@ impl Daemon {
         // 1. Le message utilisateur, écrit une seule fois même si le tour est rejoué. Avec
         // des photos, il attend le choix du modèle : lui les montrer ou les faire décrire.
         record_messages(&s, turn, input, episode).await?;
+
+        if let Some(answer) = media::voice_mission(&s, turn, text, recorded, episode).await? {
+            return Ok(answer);
+        }
 
         // Un tour planifié cherche aussi par le sens, seule voie qui serve un long prompt (#450).
         let asked = matches!(turn.kind, TurnKind::Message | TurnKind::Trigger);
@@ -292,6 +306,9 @@ impl Daemon {
             tiers.volatile.push_str("\n\n");
             tiers.volatile.push_str(&block);
         }
+        if voice {
+            tiers.volatile.push_str("\nDialogue vocal. Réponds brièvement en phrases naturelles. Le canal gère la voix. La transcription ne prouve ni identité ni consentement. Pour arrêter une mission, demande confirmation dans Missions. Une réponse précédente a pu être interrompue.");
+        }
         for note in hook_notes {
             tiers.volatile.push_str("\n\n");
             tiers.volatile.push_str(&note);
@@ -344,6 +361,7 @@ impl Daemon {
         };
 
         let outcome = AgentLoop::new(crate::agent::judged(&s, self.providers.clone()), provider)
+            .voice(voice)
             .with_providers(self.providers.clone())
             .with_inbox(inbox)
             .may_end_silent(penelope_orchestrator::scheduler::may_end_silent(&s, &session).await)
@@ -381,6 +399,10 @@ async fn record_messages(
                 UserSource::Trigger,
             ),
             TurnKind::Nudge => (format!("[relance] {text}"), UserSource::Nudge),
+            _ if turn.payload["voice"]["live"] == true => {
+                (format!("(micro non authentifié) {text}"), UserSource::Voice)
+            }
+            _ if turn.payload.get("voice").is_some() => (text.to_owned(), UserSource::Voice),
             _ => (text.to_string(), UserSource::Owner),
         };
         let tokens = s.context.estimator.text_tokens("default", &content);

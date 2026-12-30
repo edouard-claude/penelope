@@ -911,7 +911,13 @@ pub struct VoiceArgs {
     /// Client natif : PCM mono s16le 16 kHz sur stdin, événements et WAV sur stdout.
     #[arg(long, conflicts_with = "input")]
     pub stdio: bool,
-    #[arg(long)]
+    /// Trames de contrôle et transcriptions du client natif.
+    #[arg(long, requires = "stdio")]
+    pub duplex: bool,
+    /// Origine HTTP du client Web local autorisé pour une connexion.
+    #[arg(long, conflicts_with_all=["stdio","input"])]
+    pub web: Option<String>,
+    #[arg(long, conflicts_with_all=["web","duplex"])]
     pub session: Option<String>,
     /// Index du microphone AVFoundation.
     #[arg(long, default_value = "0")]

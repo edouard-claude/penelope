@@ -8,7 +8,7 @@ use crate::{PlatformError, Result};
 use std::path::{Path, PathBuf};
 
 mod v2;
-pub use v2::open_v2;
+pub use v2::{connect_v2, open_v2};
 
 /// L'identité de synchronisation reste privée, même avec une ancienne liste explicite.
 pub const SYNC_PRIVATE: [&str; 2] = [

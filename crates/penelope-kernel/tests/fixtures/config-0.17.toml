@@ -348,6 +348,12 @@ narrator = ""
 tts_voice = "fr_female"
 max_chars = 1500
 reply_in_kind = false
+endpoint_ms = 500
+partial_ms = 800
+response = "match_input"
+speed_percent = 100
+retain_input = false
+conversations.s_exemple = "text"
 
 [voice.postprocess]
 enabled = false

@@ -60,8 +60,10 @@ penelope-orchestrator.workspace = true
 penelope-vault.workspace = true
 penelope-mcp-host.workspace = true
 
-[dev-dependencies]
+# Fichiers privés éphémères de l’encodeur OGG, supprimés à la sortie.
 tempfile.workspace = true
+
+[dev-dependencies]
 # Motif des champs JSON relus par `no_bubble_ever_shows_null`.
 regex.workspace = true
 # Transport en boucle locale des serveurs MCP simulés.

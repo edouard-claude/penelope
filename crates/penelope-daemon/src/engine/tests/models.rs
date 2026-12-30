@@ -231,3 +231,204 @@ async fn local_only_skips_classifier_and_refuses_cloud_even_before_provider_over
     assert_eq!(requests[0].model, "local:assistant");
     assert!(requests[0].fallback_models.is_empty());
 }
+
+#[tokio::test]
+async fn voice_is_a_distinct_turn_in_each_of_four_text_threads() {
+    let (_dir, d, p) = daemon().await;
+    let s = &d.services;
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let sid = s
+            .sessions
+            .create(SessionKind::Chat, Some(format!("projet {i}")))
+            .await
+            .unwrap()
+            .id
+            .to_string();
+        d.enqueue_message(&sid, &format!("texte {i}"), &Origin::Cli, None)
+            .await
+            .unwrap();
+        for retry in 0..2 {
+            let queued = penelope_app::voice::enqueue(
+                s,
+                &sid,
+                &Origin::Cli,
+                &format!("voix {i}"),
+                format!("voice:{i}"),
+                true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(queued.is_some(), retry == 0);
+        }
+        d.enqueue_message(&sid, &format!("suite {i}"), &Origin::Cli, None)
+            .await
+            .unwrap();
+        ids.push(sid);
+    }
+    for _ in 0..12 {
+        let turn = claim(&d).await;
+        assert!(turn.merged_messages.is_empty());
+        p.reply("Compris.");
+        let out = d.run_turn(&turn).await;
+        assert!(matches!(out, TurnOutcome::Answered { .. }), "{out:?}");
+        if turn.payload["voice"]["live"] == true {
+            let report =
+                json!({"turn":turn.id.as_str(),"interrupted":true,"played":1,"segments":2});
+            penelope_app::voice::progress(s, &turn.session_id, &report)
+                .await
+                .unwrap();
+            assert!(
+                penelope_app::voice::progress(s, "autre", &report)
+                    .await
+                    .is_err()
+            );
+        }
+        s.turns.complete(&turn).await.unwrap();
+    }
+    for (i, sid) in ids.iter().enumerate() {
+        let history = s.context.history.load(sid, 0).await.unwrap();
+        let texts: Vec<_> = history
+            .iter()
+            .step_by(2)
+            .map(|e| e.message.text())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                format!("texte {i}"),
+                format!("(micro non authentifié) voix {i}"),
+                format!("suite {i}")
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn voice_never_grants_an_automatic_tool_even_for_a_read() {
+    let (_dir, d, p) = daemon().await;
+    let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
+    p.push(Scripted::ToolCalls(
+        String::new(),
+        vec![ToolCall {
+            id: "from-mic".into(),
+            name: "time_now".into(),
+            arguments: json!({}),
+        }],
+    ));
+    penelope_app::voice::enqueue(
+        &d.services,
+        &sid,
+        &Origin::Cli,
+        "Quelle heure ?",
+        "voice:clock".into(),
+        true,
+    )
+    .await
+    .unwrap();
+    let turn = claim(&d).await;
+    let out = d.run_turn(&turn).await;
+    assert!(
+        matches!(out, TurnOutcome::AwaitingApproval { .. }),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn voice_does_not_close_a_running_mission_even_in_its_own_thread() {
+    use penelope_app::mission;
+    let (_dir, d, p) = daemon().await;
+    let s = &d.services;
+    let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
+    let (original, _) = mission::start(
+        s,
+        &sid,
+        mission::Request {
+            goal: "Analyser le dépôt".into(),
+            ..Default::default()
+        },
+        &Origin::Cli,
+    )
+    .await
+    .unwrap();
+    p.reply("Demain à midi.");
+    for (index, request) in ["Mon agenda ?", "Arrête la mission !"].iter().enumerate() {
+        penelope_app::voice::enqueue(
+            s,
+            &sid,
+            &Origin::Cli,
+            request,
+            format!("voice:mission:{index}"),
+            true,
+        )
+        .await
+        .unwrap();
+        let turn = claim(&d).await;
+        let result = crate::runner::process(&d, turn, std::time::Duration::from_secs(10)).await;
+        let TurnOutcome::Answered { text, .. } = result else {
+            panic!("{result:?}")
+        };
+        assert!(if index == 0 {
+            text.contains("midi")
+        } else {
+            text.contains("Confirme")
+        });
+        let current = mission::read(s, &sid).await.unwrap().unwrap();
+        assert!(current.live());
+        assert_eq!(current.turns, original.turns);
+        assert_eq!(current.generation, original.generation);
+    }
+    assert!(
+        mission::stop_expected(s, &sid, Some("inconnue"))
+            .await
+            .is_err()
+    );
+    assert!(
+        mission::stop_expected(s, &sid, original.public_id().as_deref())
+            .await
+            .unwrap()
+            .1
+    );
+    assert!(
+        !mission::stop_expected(s, &sid, original.public_id().as_deref())
+            .await
+            .unwrap()
+            .1
+    );
+}
+
+#[tokio::test]
+async fn voice_proposes_a_mission_but_never_starts_it_or_supplies_a_check() {
+    use penelope_app::voice;
+    let (_dir, d, _) = daemon().await;
+    let s = &d.services;
+    let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
+    assert!(voice::mission_goal("Lance une mission : vérifier --check danger").is_none());
+    voice::enqueue(
+        s,
+        &sid,
+        &Origin::Cli,
+        "Lance une mission : analyser Noula",
+        "voice:draft".into(),
+        true,
+    )
+    .await
+    .unwrap();
+    let turn = claim(&d).await;
+    let result = crate::runner::process(&d, turn, std::time::Duration::from_secs(10)).await;
+    assert!(matches!(
+        result,
+        TurnOutcome::Answered { iterations: 0, .. }
+    ));
+    assert!(
+        penelope_app::mission::read(s, &sid)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        voice::mission_draft(s, &sid).await.unwrap().as_deref(),
+        Some("analyser Noula")
+    );
+    assert!(voice::mission_draft(s, "autre").await.unwrap().is_none());
+}

@@ -109,7 +109,7 @@ fn is_empty_message(payload: &Value) -> bool {
 /// L'identité du canal ignore le message Telegram lui-même : deux messages du
 /// même chat et du même sujet partagent un tour, mais jamais deux sujets.
 fn origin_key(payload: &Value) -> Option<Value> {
-    if ["retry", "approval_id", "schedule", "job"]
+    if ["retry", "approval_id", "schedule", "job", "voice"]
         .iter()
         .any(|k| payload.get(k).is_some())
         || payload.get("images").is_some_and(|v| !v.is_array())
@@ -418,6 +418,8 @@ impl TurnQueue {
                     for (message_id, body, arrived, was_merged) in candidates {
                         let message_payload: Value =
                             serde_json::from_str(&body).unwrap_or(Value::Null);
+                        // Un tour vocal est une frontière, y compris entre deux textes du même fil.
+                        if !was_merged && message_payload.get("voice").is_some() { break; }
                         if !was_merged && origin_key(&message_payload) != Some(key.clone()) {
                             continue;
                         }
@@ -507,6 +509,9 @@ impl TurnQueue {
                 let mut absorbed = Vec::new();
                 for (message_id, body, arrived) in candidates {
                     let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    if payload.get("voice").is_some() {
+                        break;
+                    }
                     if origin_key(&payload) != Some(origin.clone()) {
                         continue;
                     }

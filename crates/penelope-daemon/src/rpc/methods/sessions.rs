@@ -10,6 +10,15 @@ impl Rpc {
     pub(super) async fn chat(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
         let s = self.services();
         match method {
+            method::CHAT_VOICE => {
+                let sid = self.session_param(p).await?;
+                if p.get("turn").is_some() {
+                    penelope_app::voice::progress(s, &sid, p).await?;
+                }
+                Ok(
+                    json!({"session":sid,"quiet":penelope_app::quiet::is_quiet(s),"local":s.config.config().local_only()}),
+                )
+            }
             method::CHAT_SEND => {
                 let text = required_str(p, "text")?;
                 let sid = self.session_param(p).await?;
@@ -243,6 +252,11 @@ impl Rpc {
         let core = self.daemon.clone();
         let mut v =
             penelope_app::mission::rpc(self.services(), &*core, &core.bus, method, p, &sid).await?;
+        if method == method::MISSION_STATUS
+            && let Some(goal) = penelope_app::voice::mission_draft(self.services(), &sid).await?
+        {
+            v["voice_draft"] = json!(goal);
+        }
         // Le plan que le modèle tient dans ses notes de session (#366), avec l'état.
         if method == method::MISSION_STATUS
             && let Ok(Some(notes)) =

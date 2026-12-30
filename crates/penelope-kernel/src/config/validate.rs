@@ -408,6 +408,12 @@ impl Config {
     /// Post-traitement vocal (#299) : moteur et périphérique connus, délai lisible et non
     /// nul. Vérifié même éteint : une clé fausse se voit avant d'allumer.
     fn validate_voice_postprocess(&self) -> Result<()> {
+        if !(300..=3000).contains(&self.voice.endpoint_ms)
+            || !(50..=200).contains(&self.voice.speed_percent)
+            || !matches!(self.voice.partial_ms, 0 | 200..=10000)
+        {
+            return Err(KernelError::config("temporisation ou débit vocal invalide"));
+        }
         let p = &self.voice.postprocess;
         if !VOICE_ENGINES.contains(&p.engine.trim()) {
             return Err(KernelError::config(format!(

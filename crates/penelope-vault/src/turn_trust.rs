@@ -59,6 +59,12 @@ struct Sorted {
 /// Trie un message ligne à ligne. Un marqueur ailleurs qu'en tête de ligne, un cadre sans
 /// fin sûre ou une fin sans cadre laisse un doute : toute la suite est écartée.
 fn sort(text: &str) -> Sorted {
+    if text.starts_with("(micro non authentifié) ") {
+        return Sorted {
+            words: String::new(),
+            third_party: true,
+        };
+    }
     if let Some(request) = penelope_observe::injection::composed_request(text) {
         return Sorted {
             words: request.trim().to_string(),

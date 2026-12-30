@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[path = "fixtures/voice.rs"]
+mod voice;
 use penelope_app::{
     mission,
     personal::{command, night},

@@ -294,16 +294,22 @@ impl TelegramGateway {
         };
         let session = self.daemon.chat_session_for(&origin).await?;
         let filename = audio_filename(&path, file_name, mime_type);
-        // L'original reste à côté du transcript (issue #308) ; s'il ne s'écrit pas, la
-        // transcription part quand même, sans chemin.
-        let kept = penelope_app::media::save_voice(
-            &self.daemon.services,
-            &format!("tg_{chat_id}_{message_id}"),
-            &filename,
-            &audio,
-        )
-        .inspect_err(|e| tracing::warn!(error = %e, "vocal reçu non conservé"))
-        .ok();
+        // Conservation de l’original uniquement sur demande explicite.
+        let cfg = self.daemon.services.config.config();
+        let kept = cfg
+            .voice
+            .retain_input
+            .then(|| {
+                penelope_app::media::save_voice(
+                    &self.daemon.services,
+                    &format!("tg_{chat_id}_{message_id}"),
+                    &filename,
+                    &audio,
+                )
+                .inspect_err(|e| tracing::warn!(error = %e, "vocal reçu non conservé"))
+                .ok()
+            })
+            .flatten();
         let text = match self.daemon.transcribe(audio, &filename, &session).await {
             Ok(t) => t,
             Err(e) => {
@@ -323,9 +329,16 @@ impl TelegramGateway {
                     "(message vocal, transcription échouée : {e}){}",
                     penelope_app::media::voice_note(path)
                 );
-                self.daemon
-                    .enqueue_message(&session, &message, &origin, Some(format!("tg:{update_id}")))
-                    .await?;
+                penelope_app::voice::enqueue(
+                    &self.daemon.services,
+                    &session,
+                    &origin,
+                    &message,
+                    format!("tg:{update_id}"),
+                    false,
+                )
+                .await?;
+                self.daemon.bus.notify_enqueued();
                 return Ok(());
             }
         };
@@ -348,8 +361,6 @@ impl TelegramGateway {
             .map(|l| format!("> {l}"))
             .collect::<Vec<_>>()
             .join("\n");
-        self.reply(chat_id, topic_id, reply_to, &format!("🎙️\n{quoted}"))
-            .await?;
         // La dictée du propriétaire est sa parole ; un fichier audio ou un vocal transféré,
         // celle d'un autre.
         let text = if dictated {
@@ -358,20 +369,24 @@ impl TelegramGateway {
             let framed = penelope_observe::injection::wrap_untrusted("audio reçu", &text);
             format!("\n{framed}")
         };
-        let mut message = if self.daemon.services.config.config().voice.reply_in_kind {
-            format!(
-                "(message vocal transcrit ; réponds en vocal avec `send_voice` si la \
-                 réponse s'y prête) {text}"
-            )
-        } else {
-            format!("(message vocal transcrit) {text}")
-        };
+        let mut message = format!("(message vocal transcrit) {text}");
         if let Some(path) = &kept {
             message.push_str(&penelope_app::media::voice_note(path));
         }
-        self.daemon
-            .enqueue_message(&session, &message, &origin, Some(format!("tg:{update_id}")))
-            .await?;
+        let created = penelope_app::voice::enqueue(
+            &self.daemon.services,
+            &session,
+            &origin,
+            &message,
+            format!("tg:{update_id}"),
+            false,
+        )
+        .await?;
+        if created.is_some() {
+            self.daemon.bus.notify_enqueued();
+            self.reply(chat_id, topic_id, reply_to, &format!("🎙️\n{quoted}"))
+                .await?;
+        }
         Ok(())
     }
 }
@@ -486,4 +501,132 @@ pub(super) fn audio_filename(
         _ => "ogg".into(),
     };
     format!("audio.{ext}")
+}
+
+impl TelegramGateway {
+    /// Le canal est l'unique propriétaire de la réponse. Après dispatch, même un
+    /// délai expiré interdit de renvoyer le son ou le texte à l'aveugle.
+    pub(super) async fn voice_answer(
+        &self,
+        turn: &str,
+        sid: &str,
+        origin: &Origin,
+        text: &str,
+    ) -> anyhow::Result<bool> {
+        use penelope_executor::voice;
+        use penelope_kernel::effects::{EffectKind, EffectSpec, Planned};
+        let s = &self.daemon.services;
+        let Origin::Telegram {
+            chat_id,
+            topic_id,
+            message_id,
+        } = *origin
+        else {
+            return Ok(false);
+        };
+        let cfg = s.config.config();
+        let metadata = penelope_app::voice::metadata(s, sid, turn).await?;
+        if metadata["live"] != false
+            || metadata["aloud"] != true
+            || penelope_app::quiet::is_quiet(s)
+        {
+            return Ok(false);
+        }
+        let prepare = async {
+            if self.daemon.provider_override_active().is_none()
+                && (!cfg.local_only() || !cfg.loopback_model(&voice::tts_model(&cfg)))
+            {
+                return None;
+            }
+            let body = voice::oral(text, cfg.voice.max_chars.min(800));
+            if body.is_empty() {
+                return None;
+            }
+            let wav = voice::synthesize(
+                s,
+                self.daemon.providers.as_ref(),
+                &body,
+                &cfg.voice.tts_voice,
+            )
+            .await
+            .ok()?;
+            if !wav.playable() {
+                return None;
+            }
+            let tmp = tempfile::tempdir().ok()?;
+            let path = tmp.path().join("reply.ogg");
+            let mut encoder = tokio::process::Command::new(penelope_platform::audio::ffmpeg()?)
+                .args([
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "wav",
+                    "-i",
+                    "pipe:0",
+                    "-c:a",
+                    "libopus",
+                    "-b:a",
+                    "32k",
+                ])
+                .arg(&path)
+                .stdin(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .ok()?;
+            tokio::io::AsyncWriteExt::write_all(&mut encoder.stdin.take()?, &wav.to_bytes())
+                .await
+                .ok()?;
+            encoder
+                .wait()
+                .await
+                .ok()?
+                .success()
+                .then_some((tmp, path, wav.seconds().ceil() as u32))
+        };
+        let spec = EffectSpec::new(
+            EffectKind::Telegram,
+            "voice.reply",
+            serde_json::json!({"turn":turn}),
+        )
+        .session(sid)
+        .step(turn);
+        if s.effects.find(&spec).await?.is_some() {
+            return Ok(true);
+        }
+        let Ok(Some((_dir, path, seconds))) =
+            tokio::time::timeout(std::time::Duration::from_secs(45), prepare).await
+        else {
+            self.reply(
+                chat_id,
+                topic_id,
+                message_id,
+                &format!("Voix indisponible.\n{text}"),
+            )
+            .await?;
+            return Ok(true);
+        };
+        let Planned::Fresh(id) = s.effects.plan(spec).await? else {
+            return Ok(true);
+        };
+        let receipt = s.effects.prepare(&id).dispatch().await?;
+        match self
+            .bot
+            .send_voice(chat_id, topic_id, &path, seconds, None, message_id)
+            .await
+        {
+            Ok(v) => {
+                receipt
+                    .complete(serde_json::json!({"message_id":v["message_id"]}))
+                    .await?
+            }
+            Err(_) => {
+                receipt
+                    .uncertain("livraison vocale non confirmée".into())
+                    .await?;
+            }
+        }
+        Ok(true)
+    }
 }

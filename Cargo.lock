@@ -1511,6 +1511,7 @@ dependencies = [
  "async-trait",
  "clap",
  "futures",
+ "getrandom 0.2.17",
  "penelope-agenda-mcp",
  "penelope-agent",
  "penelope-app",
@@ -1536,6 +1537,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 

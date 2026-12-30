@@ -370,7 +370,7 @@ async fn world() -> World {
 fn params_of(m: &str) -> Value {
     match m {
         method::CHAT_SEND => json!({"text": "bonjour, fais le point"}),
-        method::CHAT_STOP => json!({"session": "$session"}),
+        method::CHAT_STOP | method::CHAT_VOICE => json!({"session": "$session"}),
         method::SESSION_NEW => json!({"title": "Contrat doré"}),
         method::SESSION_SWITCH => json!({"session": "$session"}),
         method::SESSION_CLOSE => json!({"session": "$session_close"}),

@@ -73,6 +73,20 @@ pub trait Provider: Send + Sync {
 pub const SPEECH_MAX_CHARS: usize = 4_000;
 
 /// Synthèse sur un endpoint `/audio/speech` OpenAI-compatible (mlx-audio, Kokoro-FastAPI…).
+async fn read_audio_response(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest_error)? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(LlmError::new(
+                LlmErrorKind::Other,
+                "réponse audio trop longue",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 async fn speak_openai(
     request: reqwest::RequestBuilder,
     model: &str,
@@ -105,11 +119,11 @@ async fn speak_openai(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("json"));
-    let bytes = resp.bytes().await.map_err(map_reqwest_error)?.to_vec();
+    let bytes = read_audio_response(resp, 16 * 1024 * 1024).await?;
     if status >= 400 || is_json {
         return Err(LlmError::from_status(
             status.max(500),
-            &String::from_utf8_lossy(&bytes),
+            "synthèse indisponible",
         ));
     }
     if bytes.is_empty() {
@@ -158,21 +172,17 @@ async fn transcribe_multipart(
         .await
         .map_err(map_reqwest_error)?;
     let status = resp.status().as_u16();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_audio_response(resp, 256 * 1024).await?;
     if status >= 400 {
-        return Err(LlmError::from_status(status, &body));
+        return Err(LlmError::from_status(status, "transcription indisponible"));
     }
-    let v: Value = serde_json::from_str(&body).map_err(|_| {
-        LlmError::new(
-            LlmErrorKind::Other,
-            format!(
-                "réponse de transcription illisible : {}",
-                body.chars().take(200).collect::<String>()
-            ),
-        )
-    })?;
+    let v: Value = serde_json::from_slice(&body)
+        .map_err(|_| LlmError::new(LlmErrorKind::Other, "transcription illisible"))?;
     if v.get("error").is_some() {
-        return Err(LlmError::from_status(status.max(500), &body));
+        return Err(LlmError::from_status(
+            status.max(500),
+            "transcription refusée",
+        ));
     }
     let usage = v.get("usage");
     Ok(Transcription {

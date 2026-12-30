@@ -112,6 +112,7 @@ pub mod method {
     pub const RESTART: &str = "restart";
     pub const PATHS: &str = "paths";
 
+    pub const CHAT_VOICE: &str = "chat.voice";
     pub const CHAT_SEND: &str = "chat.send";
     pub const CHAT_STREAM: &str = "chat.stream";
     pub const CHAT_STOP: &str = "chat.stop";
@@ -273,6 +274,7 @@ pub mod method {
         SHUTDOWN,
         RESTART,
         PATHS,
+        CHAT_VOICE,
         CHAT_SEND,
         CHAT_STREAM,
         CHAT_STOP,

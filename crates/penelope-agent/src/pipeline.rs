@@ -386,7 +386,7 @@ impl AgentLoop {
         } = described;
 
         let scope = CallScope::from(spec);
-        let (call, info, effective_args, verdict, note) =
+        let (call, info, effective_args, mut verdict, note) =
             match scope.authorize(s, execute, call, info).await? {
                 Gated::Go {
                     call,
@@ -400,6 +400,15 @@ impl AgentLoop {
                 }
                 Gated::Refused(call, text) => return Ok(Decided::Step(Step::Record(call, text))),
             };
+        if self.voice {
+            if info.effective_name == "send_voice" {
+                verdict.decision = PolicyDecision::Deny;
+                verdict.reason = "La livraison vocale appartient au canal".into();
+            } else if verdict.decision == PolicyDecision::Auto {
+                verdict.decision = PolicyDecision::Ask;
+                verdict.reason = "Confirmer sur l’interface la demande issue du micro".into();
+            }
+        }
         if matches!(
             verdict.decision,
             PolicyDecision::Ask | PolicyDecision::AskTwice

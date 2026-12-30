@@ -80,12 +80,35 @@ impl Rpc {
                         RpcResponse::ok(req.id.clone(), penelope_app::inference::answered(&sid, v));
                     return write_line(out, &serde_json::to_value(resp)?).await;
                 }
-                let id = self
-                    .daemon
-                    .enqueue_message(&sid, &text, &Origin::Cli, None)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("tour non créé"))?;
+                let id = if params["voice"] == true {
+                    anyhow::ensure!(
+                        self.daemon.services.config.config().local_only(),
+                        "voix locale indisponible"
+                    );
+                    let key = required_str(&params, "generation")?;
+                    anyhow::ensure!(key.len() <= 64 && !key.is_empty(), "génération invalide");
+                    let id = penelope_app::voice::enqueue(
+                        &self.daemon.services,
+                        &sid,
+                        &Origin::Cli,
+                        &text,
+                        format!("voice:{key}"),
+                        true,
+                    )
+                    .await?;
+                    self.daemon.bus.notify_enqueued();
+                    id
+                } else {
+                    self.daemon
+                        .enqueue_message(&sid, &text, &Origin::Cli, None)
+                        .await?
+                }
+                .ok_or_else(|| anyhow::anyhow!("tour non créé"))?;
                 let mut done = self.daemon.bus.wait_for(id.as_str());
+                if params["voice"] == true && write_line(out,&json!({"jsonrpc":JSONRPC,"method":"event","params":{"type":"voice","turn":id.as_str(),"session_id":sid}})).await.is_err(){
+                    self.abandon(&sid,id.as_str()).await;
+                    return Ok(())
+                }
                 loop {
                     tokio::select! {
                         outcome = &mut done => {

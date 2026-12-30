@@ -42,13 +42,19 @@ fn overlaps(root: &Path, legacy: &Path) -> bool {
 
 // Vérifier aussi les fichiers SQLite auxiliaires et les sous-répertoires avant
 // ensure_all : même une création sans rapport ne doit précéder un refus.
-fn check_tree(path: &Path) -> io::Result<()> {
+fn check_tree(path: &Path, socket: Option<&Path>) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
-            check_tree(&path)?;
+            check_tree(&path, socket)?;
         } else {
+            #[cfg(unix)]
+            if socket == Some(path.as_path())
+                && std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
+            {
+                continue;
+            }
             if !meta.is_file() {
                 return Err(refuse(&path));
             }
@@ -68,6 +74,18 @@ fn check_tree(path: &Path) -> io::Result<()> {
 /// Le profil et ses parents doivent rester sous le contrôle de l'appelant :
 /// la vérification ne protège pas d'un remplacement concurrent des chemins.
 pub fn open_v2(root: &Path) -> crate::Result<RootedDirs> {
+    validated(root, false)
+}
+
+/// Le seul fichier spécial accepté du profil déjà démarré est la socket RPC.
+pub fn connect_v2(root: &Path) -> crate::Result<RootedDirs> {
+    if !root.join(MARKER).is_file() {
+        return Err(refuse(root).into());
+    }
+    validated(root, true)
+}
+
+fn validated(root: &Path, live: bool) -> crate::Result<RootedDirs> {
     if !root.is_absolute() || root.is_symlink() {
         return Err(refuse(root).into());
     }
@@ -117,7 +135,8 @@ pub fn open_v2(root: &Path) -> crate::Result<RootedDirs> {
         if fs::symlink_metadata(&marker).is_err() {
             return Err(refuse(&root).into());
         }
-        check_tree(&root)?;
+        let socket = RootedDirs::new(root.clone()).socket_path();
+        check_tree(&root, live.then_some(&socket))?;
         if fs::read(&marker)? != b"2\n" {
             return Err(refuse(&root).into());
         }

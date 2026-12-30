@@ -189,7 +189,13 @@ async fn run_and_deliver(
     };
 
     let beat = AbortOnDrop(beat);
-    let binding = penelope_app::mission::read(&daemon.services, &turn.session_id).await;
+    // Une question au micro et sa reprise ne sont pas des étapes de la mission.
+    // Une coupure du flux ne doit ni la conclure ni la bloquer.
+    let binding = if penelope_app::voice::independent(&daemon.services, turn, input).await {
+        Ok(None)
+    } else {
+        penelope_app::mission::read(&daemon.services, &turn.session_id).await
+    };
     let generation = binding
         .as_ref()
         .ok()
@@ -288,8 +294,8 @@ async fn run_and_deliver(
             .await;
     }
     // Un tour de mission arrêté par son plafond ne se livre pas : la mission relance (#364).
-    let absorbed =
-        penelope_app::mission::absorbs(&daemon.services, &turn.session_id, &outcome).await;
+    let absorbed = mission
+        && penelope_app::mission::absorbs(&daemon.services, &turn.session_id, &outcome).await;
     // Une exécution planifiée qui n'a rien à dire ne livre rien (#467).
     let silent = matches!(&outcome, TurnOutcome::Answered { text, .. } if text.trim().is_empty());
     if !repeated && !burst_card_sent && !absorbed && !silent {

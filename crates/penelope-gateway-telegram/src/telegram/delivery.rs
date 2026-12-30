@@ -187,7 +187,9 @@ impl ChannelDelivery for TelegramGateway {
         let result: anyhow::Result<()> = async {
             match outcome {
                 TurnOutcome::Answered { text, .. } => {
-                    self.reply(chat_id, topic_id, message_id, text).await?;
+                    if !self.voice_answer(turn_id, session_id, origin, text).await? {
+                        self.reply(chat_id, topic_id, message_id, text).await?;
+                    }
                     if let Some(mid) = message_id {
                         self.react(chat_id, mid, reaction::DONE);
                     }

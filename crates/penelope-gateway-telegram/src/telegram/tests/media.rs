@@ -356,6 +356,13 @@ async fn a_dictation_is_trusted_and_a_forwarded_voice_is_not() {
 #[tokio::test]
 async fn a_voice_note_is_transcribed_quoted_then_answered() {
     let (_d, g, t, p) = gateway().await;
+    g.daemon
+        .services
+        .publish_config("test", |cfg| {
+            cfg.voice.retain_input = true;
+            Ok(vec!["voice.retain_input".into()])
+        })
+        .unwrap();
     t.set_file("v1", b"OggS\x00fake-opus").await;
     p.set_transcript(Some("Rappelle-moi d'appeler Paul demain"));
     p.reply("C'est noté.");
@@ -425,6 +432,13 @@ async fn a_voice_note_is_transcribed_quoted_then_answered() {
 #[tokio::test]
 async fn a_voice_note_that_cannot_be_kept_is_still_transcribed() {
     let (_d, g, t, p) = gateway().await;
+    g.daemon
+        .services
+        .publish_config("test", |cfg| {
+            cfg.voice.retain_input = true;
+            Ok(vec!["voice.retain_input".into()])
+        })
+        .unwrap();
     let media = g.daemon.services.platform.dirs.data().join("media");
     std::fs::create_dir_all(&media).unwrap();
     // Un fichier à la place du répertoire : l'écriture échoue.
@@ -455,6 +469,13 @@ async fn a_voice_note_that_cannot_be_kept_is_still_transcribed() {
 #[tokio::test]
 async fn a_voice_note_without_local_stt_explains_what_to_configure() {
     let (_d, g, t, _p) = gateway().await;
+    g.daemon
+        .services
+        .publish_config("test", |cfg| {
+            cfg.voice.retain_input = true;
+            Ok(vec!["voice.retain_input".into()])
+        })
+        .unwrap();
     // Sans provider imposé : la configuration par défaut vise un serveur local éteint.
     let g = TelegramGateway::with_transport(
         Daemon::from_services(g.daemon.services.clone()).core,
@@ -623,5 +644,49 @@ async fn a_failed_synthesis_falls_back_to_text() {
             .any(|m| m.contains("Trois tickets à traiter ce matin.")
                 && m.contains("vocal indisponible : serveur mlx-audio arrêté")),
         "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn voice_reply_without_tool_is_delivered_once_and_original_is_private() {
+    if penelope_platform::audio::ffmpeg().is_none() {
+        return;
+    }
+    let (_d, g, t, p) = gateway().await;
+    g.daemon
+        .services
+        .publish_config("test", |cfg| {
+            cfg.telegram.quiet_hours.clear();
+            cfg.voice.reply_in_kind = true;
+            Ok(vec!["voice.reply_in_kind".into()])
+        })
+        .unwrap();
+    t.set_file("v1", b"OggS\x00fake-opus").await;
+    p.set_transcript(Some("Bonjour"));
+    p.reply("Bonjour aussi.");
+    for _ in 0..2 {
+        g.process_update(&updates::voice(60, OWNER, OWNER))
+            .await
+            .unwrap();
+        settle(&g).await;
+        drain(&g).await;
+    }
+    assert_eq!(t.calls_to(tg::SEND_VOICE).await.len(), 1);
+    assert_eq!(p.spoken.lock().unwrap().len(), 1);
+    assert_eq!(
+        texts(&t.calls_to(tg::SEND_MESSAGE).await)
+            .iter()
+            .filter(|t| t.contains("blockquote"))
+            .count(),
+        1
+    );
+    assert!(
+        !g.daemon
+            .services
+            .platform
+            .dirs
+            .data()
+            .join(format!("media/voice/tg_{OWNER}_600.ogg"))
+            .exists()
     );
 }

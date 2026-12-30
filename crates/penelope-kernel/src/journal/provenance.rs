@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum UserSource {
     Owner,
+    Voice,
     Merged,
     Trigger,
     Nudge,

@@ -13,6 +13,9 @@ name = "penelope"
 path = "src/main.rs"
 
 [dependencies]
+# Connexion vocale unique du navigateur local et capacité éphémère.
+tokio-tungstenite.workspace = true
+getrandom.workspace = true
 # Routage explicite des sessions sync: via JetStream.
 penelope-sync.workspace = true
 serde.workspace = true

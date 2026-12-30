@@ -52,6 +52,7 @@ pub struct AgentLoop {
     /// Le tour peut finir sans réponse (#467) : voir [`AgentLoop::may_end_silent`].
     pub(crate) silent_end: bool,
     pub(crate) delegated: bool,
+    pub(crate) voice: bool,
 }
 
 /// Appels au modèle par tour : au-delà, le tour s'arrête ; « Continuer » en redonne
@@ -71,7 +72,14 @@ impl AgentLoop {
             providers: None,
             silent_end: false,
             delegated: false,
+            voice: false,
         }
+    }
+
+    /// Le micro ne confère aucune autorité au locuteur.
+    pub fn voice(mut self, voice: bool) -> Self {
+        self.voice = voice;
+        self
     }
 
     /// Les enfants hors mission partagent aussi la session du parent.

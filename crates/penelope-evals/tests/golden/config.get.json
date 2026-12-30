@@ -305,6 +305,12 @@
         "tts_voice": "string",
         "max_chars": "integer",
         "reply_in_kind": "bool",
+        "endpoint_ms": "integer",
+        "partial_ms": "integer",
+        "speed_percent": "integer",
+        "response": "string",
+        "conversations": {},
+        "retain_input": "bool",
         "postprocess": {
           "enabled": "bool",
           "engine": "string",

@@ -633,6 +633,12 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `voice.tts_voice` | `"fr_female"` | Voix préréglée du modèle de synthèse (rôle `tts`). |
 | `voice.max_chars` | `1500` | Longueur maximale d'un texte lu en vocal, en caractères : au-delà, un résumé vocal. |
 | `voice.reply_in_kind` | `false` | Répondre en vocal quand le propriétaire vient d'envoyer un vocal. |
+| `voice.endpoint_ms` | `500` | Silence avant validation de la prise, de 300 à 3 000 ms. |
+| `voice.partial_ms` | `800` | Intervalle des hypothèses locales sur préfixe, 0 pour la finale seule. |
+| `voice.speed_percent` | `100` | Vitesse du lecteur, en pourcentage (50 à 200). |
+| `voice.response` | `"match_input"` | Réponse par défaut du dialogue continu. |
+| `voice.conversations.<nom>` | – | Préférences par identifiant de conversation. |
+| `voice.retain_input` | `false` | Conserver les originaux reçus, soumis à la purge des médias. |
 | `voice.postprocess.enabled` | `false` | Appliquer le post-traitement à chaque `send_voice`. Éteint : comportement d'origine. |
 | `voice.postprocess.engine` | `"resemble_enhance"` | Moteur de restauration : `resemble_enhance` (Resemble Enhance, local), ou `none` (filtres FFmpeg seuls). |
 | `voice.postprocess.timeout` | `"180s"` | Délai maximal du post-traitement complet (moteur puis filtres) ; au-delà, le vocal brut part. |
@@ -1545,56 +1551,33 @@ active, combien d'échantillons sont gardés, depuis quand, et la répartition d
 
 ### Messages vocaux
 
-Un vocal (ou un fichier audio) envoyé sur Telegram est téléchargé, transcrit par le modèle
-du rôle `stt`, montré en citation, puis traité comme un message tapé. Le coût de la
-transcription est compté avec le rôle `stt`. L'original est conservé tel quel sous
-`{data}/media/voice` (`tg_<chat>_<message>.ogg` pour un vocal) et son chemin suit le
-transcript, comme celui d'une photo : l'agent peut le transmettre à un outil (un
-échantillon de voix, par exemple). Il part avec la purge de sa session ; si l'écriture
-échoue, la transcription part quand même, sans chemin. Si c'est la transcription qui
-échoue, l'original reste et part au tour avec la mention « transcription échouée ». Deux façons de transcrire.
+En V2, activer le routage hybride en mode `local_only` ou `offline` et désigner des
+modèles `local:` ou `openai_compat:` servis sur une adresse IP de boucle locale avec
+port. Le modèle de dialogue doit lui aussi être local. Les rôles `stt` et `tts`
+peuvent utiliser un autre serveur via `providers.extra` et sa liste `models`.
 
-Par OpenRouter, sans rien installer :
+Avec le daemon de ce même profil déjà lancé, utiliser
+`penelope --home "$PENELOPE_V2_HOME" voice --session "$SESSION"` pour le terminal
+macOS (ffmpeg, ffplay, casque). Pour le navigateur, utiliser
+`penelope --home "$PENELOPE_V2_HOME" voice --web http://localhost:8080` en adaptant
+le port du site. Saisir le code unique dans le fil. Le profil exige le marqueur V2,
+un chemin absolu distinct du profil historique et sa propre socket. Ne pas exporter
+`PENELOPE_HOME` pour cette commande. Les réglages du client sont relus à l’ouverture.
+Consulter `penelope-ui/docs/voix.md` pour les transports et les contrôles Apple.
 
-```bash
-penelope model set stt openrouter:openai/whisper-large-v3
-```
+Sur Telegram, le daemon utilise ffmpeg pour ramener le son à 16 kHz mono, dans la
+limite de 20 Mio et 10 minutes. Il cite la transcription, impute le rôle `stt` et
+applique les approbations au tour. Un transfert ou fichier reste une source tierce.
+Par défaut, le son reste en mémoire. Avec `voice.retain_input = true`, le fichier
+rejoint `{data}/media/voice` et suit la purge de la session. Le chemin peut alors
+figurer dans le contexte de l’agent, y compris en cas d’échec de transcription.
 
-En local, avec whisper.cpp (accéléré par Metal sur Apple Silicon ; `ffmpeg` convertit
-les vocaux Opus de Telegram) :
-
-```bash
-brew install whisper-cpp ffmpeg
-```
-
-```bash
-mkdir -p ~/models && curl -L -o ~/models/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
-```
-
-```bash
-whisper-server -m ~/models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8080 --inference-path /v1/audio/transcriptions --convert -l fr
-```
-
-Le serveur doit tourner en permanence (un LaunchAgent comme celui de Pénélope, ou une
-session `tmux`). Puis activer le provider local, qui vise `http://127.0.0.1:8080/v1` par
-défaut ; l'alias `stt` livré (`openai_compat:whisper-default`) le désigne déjà :
-
-```bash
-penelope config set providers.local.enabled true
-```
-
-Sans provider local actif, un vocal reçoit une réponse qui dit quoi configurer, au lieu
-d'être envoyé ailleurs.
-
-**Répondre en vocal.** Pénélope peut aussi envoyer des vocaux, avec une voix féminine
-française générée en local : sur demande (« réponds-moi en vocal », « lis-moi la
-veille »), ou en réponse à un vocal si `voice.reply_in_kind` vaut `true`. Jamais pour du
-code, un tableau ou une longue réponse : elle envoie alors un résumé vocal et garde le
-détail en texte. L'outil `send_voice` retire le Markdown, les liens, les blocs de code et
-les emojis (« 8,5 % » devient « 8,5 pour cent »), découpe le texte en phrases, le fait
-lire par le modèle du rôle `tts`, convertit l'audio en OGG/Opus avec `ffmpeg` et l'envoie
-en message vocal dans la même conversation. Si la synthèse échoue (serveur arrêté, modèle
-absent), la réponse part en texte avec « vocal indisponible : <raison> ».
+`voice.response = "match_input"` active la lecture en dialogue. Pour répondre aux
+notes dictées en Ogg/Opus, ajouter `voice.reply_in_kind = true`. La préférence
+`text` ou `voice` peut être définie par fil dans `voice.conversations`. La demande
+explicite de texte et les heures de silence priment. L’encodage et l’envoi
+automatiques passent par le canal et son reçu. Une panne de synthèse laisse une
+réponse écrite. Un envoi incertain reste à rapprocher.
 
 Le modèle livré est Voxtral TTS de Mistral (`mlx-community/Voxtral-4B-TTS-2603-mlx-4bit`,
 2,5 Go, voix `fr_female`), servi par mlx-audio sur le même serveur local que la

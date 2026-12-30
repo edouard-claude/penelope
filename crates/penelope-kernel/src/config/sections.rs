@@ -685,8 +685,53 @@ pub struct Voice {
     pub max_chars: usize,
     /// Répondre en vocal quand le propriétaire vient d'envoyer un vocal.
     pub reply_in_kind: bool,
+    /// Silence avant validation de la prise, de 300 à 3 000 ms.
+    pub endpoint_ms: u32,
+    /// Intervalle des hypothèses locales sur préfixe, 0 pour la finale seule.
+    pub partial_ms: u32,
+    /// Vitesse du lecteur, en pourcentage (50 à 200).
+    pub speed_percent: u16,
+    /// Réponse par défaut du dialogue continu.
+    pub response: VoiceResponse,
+    /// Préférences par identifiant de conversation.
+    pub conversations: BTreeMap<String, VoiceResponse>,
+    /// Conserver les originaux reçus, soumis à la purge des médias.
+    pub retain_input: bool,
     /// Post-traitement local du vocal avant l'encodage OGG/Opus (#299) ; éteint par défaut.
     pub postprocess: VoicePostprocess,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceResponse {
+    Text,
+    MatchInput,
+    Voice,
+}
+
+impl Voice {
+    pub fn aloud(&self, sid: &str, live: bool, quiet: bool, text: &str) -> bool {
+        let request = text.to_lowercase();
+        if quiet
+            || [
+                "par écrit",
+                "en texte",
+                "en silence",
+                "sans parler",
+                "ne parle pas",
+                "text only",
+            ]
+            .iter()
+            .any(|s| request.contains(s))
+        {
+            return false;
+        }
+        match self.conversations.get(sid).unwrap_or(&self.response) {
+            VoiceResponse::Text => false,
+            VoiceResponse::Voice => true,
+            VoiceResponse::MatchInput => live || self.reply_in_kind || request.contains("en vocal"),
+        }
+    }
 }
 
 impl Default for Voice {
@@ -698,6 +743,12 @@ impl Default for Voice {
             tts_voice: "fr_female".into(),
             max_chars: 1_500,
             reply_in_kind: false,
+            endpoint_ms: 500,
+            partial_ms: 800,
+            speed_percent: 100,
+            response: VoiceResponse::MatchInput,
+            conversations: BTreeMap::new(),
+            retain_input: false,
             postprocess: VoicePostprocess::default(),
         }
     }
