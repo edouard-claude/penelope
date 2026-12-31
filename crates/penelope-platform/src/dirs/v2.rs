@@ -47,6 +47,20 @@ fn check_tree(path: &Path, socket: Option<&Path>) -> io::Result<()> {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
+            // Only macOS owns this directory at the root of a mounted volume.
+            // A live voice client never reads its journal. Check every other entry.
+            #[cfg(target_os = "macos")]
+            if socket.is_some() && path.file_name().is_some_and(|n| n == ".fseventsd") {
+                use std::os::unix::fs::MetadataExt;
+                if meta.uid() == 0
+                    && let Some(mount) = path.parent()
+                    && let Some(parent) = mount.parent()
+                    && meta.dev() == mount.metadata()?.dev()
+                    && meta.dev() != parent.metadata()?.dev()
+                {
+                    continue;
+                }
+            }
             check_tree(&path, socket)?;
         } else {
             #[cfg(unix)]
@@ -148,4 +162,15 @@ fn validated(root: &Path, live: bool) -> crate::Result<RootedDirs> {
     let dirs = RootedDirs::new(root);
     dirs.ensure_all()?;
     Ok(dirs)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_named_journal_cannot_hide_a_link_in_a_live_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(".fseventsd");
+    fs::create_dir(&journal).unwrap();
+    std::os::unix::fs::symlink(dir.path(), journal.join("redirect")).unwrap();
+    assert!(check_tree(dir.path(), Some(&dir.path().join("rpc.sock"))).is_err());
+    assert!(check_tree(dir.path(), None).is_err());
 }

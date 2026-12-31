@@ -16,6 +16,10 @@ use penelope_kernel::api::exit_code;
 fn passive(cli: &commands::Cli) -> bool {
     use commands::Command;
     let Some(root) = &cli.home else { return false };
+    if matches!(&cli.command, Command::Model(commands::ModelCmd::Auth { provider, .. }) if provider != "chatgpt")
+    {
+        return false;
+    }
     match &cli.command {
         // Ces commandes imposent elles-mêmes open_v2, y compris à la création.
         Command::V2Init | Command::V2Reminder(_) => true,
@@ -24,6 +28,19 @@ fn passive(cli: &commands::Cli) -> bool {
         | Command::Doctor
         | Command::Paths
         | Command::Status
+        | Command::Model(commands::ModelCmd::Auth { .. })
+        | Command::Session(
+            commands::SessionCmd::Model { .. }
+            | commands::SessionCmd::Project { .. }
+            | commands::SessionCmd::New { .. }
+            | commands::SessionCmd::Budget { .. },
+        )
+        | Command::Config(commands::ConfigCmd::Reload | commands::ConfigCmd::Status)
+        | Command::Secret(
+            commands::SecretCmd::List
+            | commands::SecretCmd::Backend
+            | commands::SecretCmd::Set { .. },
+        )
         | Command::Chat { .. }
         | Command::History(commands::HistoryCmd::Verify { .. })
         | Command::Voice(_) => {
@@ -61,4 +78,29 @@ async fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[test]
+fn installed_selector_requires_v2_and_excludes_legacy_auth() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let allowed = |words: &str| {
+        passive(&commands::Cli::parse_from(
+            ["penelope-v2", "--home", root.to_str().unwrap()]
+                .into_iter()
+                .chain(words.split_whitespace()),
+        ))
+    };
+    assert!(!allowed("model auth chatgpt --status"));
+    std::fs::write(root.join(".penelope-v2"), "2\n").unwrap();
+    for cmd in [
+        "model auth chatgpt --status",
+        "session model dialogue --session abc",
+        "config reload",
+        "secret list",
+    ] {
+        assert!(allowed(cmd));
+    }
+    assert!(!allowed("model auth codex"));
+    assert!(!allowed("install"));
 }
