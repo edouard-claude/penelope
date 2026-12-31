@@ -2063,12 +2063,16 @@ dependencies = [
  "penelope-llm",
  "penelope-observe",
  "penelope-vault",
+ "regex",
  "ring",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "url",
 ]
 
 [[package]]

@@ -220,9 +220,7 @@ fn no_tool_arguments_or_reasoning_in_presence() {
 // plus long, plus la publication du résultat, avant de le tuer.
 #[test]
 fn launchd_leaves_the_longest_turn_time_to_finish() {
-    let script = include_str!("../../../deploy/sync/agent.py");
-    let (_, rest) = script.split_once("\"ExitTimeOut\": ").unwrap();
-    let delay: u64 = rest.split_once('}').unwrap().0.parse().unwrap();
+    let delay = crate::WORKER_EXIT_TIMEOUT;
     assert!(delay >= LIMIT.as_secs() + 30, "{delay} s");
 }
 

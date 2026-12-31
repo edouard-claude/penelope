@@ -68,11 +68,11 @@ Uniquement pour un journal neuf, ajouter temporairement `"$JS.API.STREAM.CREATE.
 
 Les feuilles durent 180 jours. Le Mac renouvelle à 60 jours de l’échéance à partir des CSR conservés dans `~/.penelope-sync-ca`. Les clés existantes restent sur chaque machine. Les autorités doivent rester accessibles sur le Mac, en mode 600 dans un répertoire 700. Leur remplacement reste manuel avec alerte à 210 jours. Le Mac doit avoir une session ouverte et joindre le VPS au moins une fois pendant la fenêtre de 60 jours.
 
-* Mac Apple Silicon avec Python 3.11+ et OpenSSL 3 Homebrew. Copier `renew.py` et `pki.sh` dans le répertoire privé PenelopeSync. Configurer les fichiers privés `renew.host` sur les deux hôtes. Générer une clé SSH Ed25519 dédiée `renew_ed25519` dans ce répertoire. Vérifier la clé d’hôte SSH dans known_hosts. Lancer `python3 deploy/sync/agent.py renew` après installation du VPS. launchd contrôle à la connexion, toutes les 12 heures et à 10 h 15.
-* VPS sous Linux. Installer `renew.py` en 700 dans `/opt/penelope-sync` et `renew.cron` en 644 dans `/etc/cron.d/penelope-mtls`, propriétaire root. Dans authorized_keys de root, préfixer la clé publique dédiée par `restrict,command="/usr/bin/python3 -I /opt/penelope-sync/renew.py serve"` suivi d’une espace. Cette clé autorise uniquement le contrôle et le dépôt des trois certificats publics. Le trafic applicatif reste en mTLS direct.
+* Mac Apple Silicon avec OpenSSL 3 Homebrew. Copier `penelope-sync` et `pki.sh` dans le répertoire privé PenelopeSync. Configurer les fichiers privés `renew.host` sur les deux hôtes. Générer une clé SSH Ed25519 dédiée `renew_ed25519` dans ce répertoire. Vérifier la clé d’hôte SSH dans known_hosts. Lancer `penelope-sync agent renew` après installation du VPS. launchd contrôle à la connexion, toutes les 12 heures et à 10 h 15.
+* VPS sous Linux. Installer `penelope-sync` en 700 dans `/opt/penelope-sync` et `renew.cron` en 644 dans `/etc/cron.d/penelope-mtls`, propriétaire root. Dans authorized_keys de root, préfixer la clé publique dédiée par `restrict,command="/opt/penelope-sync/penelope-sync renew serve"` suivi d’une espace. Cette clé autorise uniquement le contrôle et le dépôt des trois certificats publics. Le trafic applicatif reste en mTLS direct.
 * Les fichiers sont remplacés par renommage atomique. NATS reçoit SIGHUP après validation de la configuration. Les connexions existantes restent ouvertes. Les nouveaux clients lisent les nouvelles feuilles. Chaque lot local est restauré si sa sonde échoue. Les lots Mac et VPS sont indépendants.
-* Vérifier `renew.ok` ou `renew.failed` dans chaque répertoire privé. Sur le Mac, l’échec déclenche une notification macOS via osascript, soumise aux réglages de notifications. Consulter aussi `renew.log`. Sur le VPS, le contrôle indépendant toutes les 12 heures signale les échecs et les échéances sous 45 jours dans `journalctl -t penelope-mtls`. Relancer avec `launchctl kickstart gui/$(id -u)/app.penelope.sync.renew`. Pour une rotation immédiate, lancer `/opt/homebrew/bin/python3 -I "$HOME/Library/Application Support/PenelopeSync/renew.py" force`.
-* Tests isolés avec `python3 -B deploy/sync/test_renew.py` sous Python 3.11 ou supérieur.
+* Vérifier `renew.ok` ou `renew.failed` dans chaque répertoire privé. Sur le Mac, l’échec déclenche une notification macOS via osascript, soumise aux réglages de notifications. Consulter aussi `renew.log`. Sur le VPS, le contrôle indépendant toutes les 12 heures signale les échecs et les échéances sous 45 jours dans `journalctl -t penelope-mtls`. Relancer avec `launchctl kickstart gui/$(id -u)/app.penelope.sync.renew`. Pour une rotation immédiate, lancer `penelope-sync renew force`.
+* Tests isolés avec `cargo test --locked -p penelope-sync --bin penelope-sync`.
 
 Pour chaque nouvel appareil créer un identifiant inédit, son certificat, une ligne utilisateur et un préfixe de réponses distinct. Pour révoquer, retirer la ligne, recréer le serveur et le relais pour couper les sessions, puis vérifier le refus. Ne jamais réutiliser un identifiant compromis. Une compromission de la clé du journal nécessite aussi une rotation applicative et une migration des données.
 
@@ -94,7 +94,7 @@ PENELOPE_LOCAL_URL=http://127.0.0.1:18182/v1
 PENELOPE_SYNC_MODEL=default_model
 ```
 
-Pour un modèle MLX déjà téléchargé, installer mlx-lm dans l’environnement virtuel `mlx` du répertoire privé, puis lancer `python3 deploy/sync/agent.py mlx /chemin/absolu/du/snapshot`. On peut aussi réutiliser un serveur local compatible OpenAI en adaptant le modèle et son URL. Lancer ensuite `python3 deploy/sync/agent.py worker` et placer un lien vers `mac.sh` dans le PATH sous le nom `penelope-sync`. Les agents launchd du compte se nomment `app.penelope.sync.mlx` et `app.penelope.sync.worker`. Ils démarrent à l’ouverture de session.
+Pour un modèle MLX déjà téléchargé, installer mlx-lm dans l’environnement virtuel `mlx` du répertoire privé, puis lancer `penelope-sync agent mlx /chemin/absolu/du/snapshot`. On peut aussi réutiliser un serveur local compatible OpenAI en adaptant le modèle et son URL. Lancer ensuite `penelope-sync agent worker` et placer un lien vers `mac.sh` dans le PATH sous le nom `penelope-sync`. Les agents launchd du compte se nomment `app.penelope.sync.mlx` et `app.penelope.sync.worker`. Ils démarrent à l’ouverture de session.
 
 ### Cache local MLX
 
@@ -108,17 +108,17 @@ Pour mesurer la réutilisation, comparer les compteurs de tokens en entrée et e
 
 `cargo test -p penelope-sync --test failover -- --ignored --nocapture` lance un serveur NATS local temporaire et deux workers avec des doublures HTTP. Prévoir OpenSSL 3 et `nats-server` dans le PATH. Le test isole les bases, force une coupure après envoi et redémarre le serveur avant de reconstruire une nouvelle réplique.
 
-Avec les variables PENELOPE_NATS_* exportées, `python3 deploy/sync/check_access.py` vérifie le refus de TLS 1.2, des clients sans certificat, des abonnements hors périmètre et des publications interdites.
+Avec les variables PENELOPE_NATS_* exportées, `penelope-sync check-access` vérifie le refus de TLS 1.2, des clients sans certificat, des abonnements hors périmètre et des publications interdites.
 
 ## Compagnon connecté
 
 Les applications partagent les fils ui-*. Le processus Mac utilise le binaire penelope dans le répertoire privé PenelopeSync quand PENELOPE_COMPANION pointe sur ce répertoire. Chaque fil possède son fichier local contenant l’identifiant de session du daemon. Le CLI surface accepte sur stdin des objets JSON poll, ask ou note. Les identifiants restent stables pendant les réessais. Le VPS peut traiter les messages du chat mais ne pilote pas les outils du Mac.
 
-Le projecteur `runtime.py` publie uniquement l’instantané local des exécutions et des planifications. La surface distante refuse le fil réservé `ui-runtime-v1`. Aucune note du journal ne déclenche de commande. Pour les modifications, utiliser les actions du compagnon authentifié sur le Mac. Installer le projecteur dans le dossier privé et le lancer avec `deploy/sync/agent.py runtime`.
+Le projecteur `penelope-sync runtime` publie uniquement l’instantané local des exécutions et des planifications. La surface distante refuse le fil réservé `ui-runtime-v1`. Aucune note du journal ne déclenche de commande. Pour les modifications, utiliser les actions du compagnon authentifié sur le Mac. Installer le projecteur dans le dossier privé et le lancer avec `penelope-sync agent runtime`.
 
 ### Nom DNS pour le renouvellement
 
-Avant d’activer les tâches de renouvellement, écrire le nom DNS figurant sur le certificat serveur, seul et sans port, dans le fichier privé `renew.host` des deux machines. Le lanceur le lit dans `~/Library/Application Support/PenelopeSync/` sur le Mac et dans `/opt/penelope-sync/` sur le VPS. Pour mettre à jour une installation existante, créer ces fichiers **avant** de remplacer `renew.py`.
+Avant d’activer les tâches de renouvellement, écrire le nom DNS figurant sur le certificat serveur, seul et sans port, dans le fichier privé `renew.host` des deux machines. Le lanceur le lit dans `~/Library/Application Support/PenelopeSync/` sur le Mac et dans `/opt/penelope-sync/` sur le VPS. Pour mettre à jour une installation existante, créer ces fichiers **avant** de remplacer `penelope-sync`.
 
 ## Révisions des widgets
 

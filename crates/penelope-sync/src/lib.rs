@@ -1,6 +1,7 @@
 //! Conversations et notes partagées uniquement sur demande.
 #![forbid(unsafe_code)]
 mod activity;
+pub const WORKER_EXIT_TIMEOUT: u64 = activity::LIMIT.as_secs() + 30;
 mod auth;
 mod desktop;
 mod device;
