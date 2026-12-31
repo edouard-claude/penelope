@@ -497,6 +497,8 @@ pub struct InferenceGrant {
     pub mission: Option<String>,
     #[serde(default)]
     pub history: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_history: bool,
     #[serde(default)]
     pub transcripts: bool,
     #[serde(default)]

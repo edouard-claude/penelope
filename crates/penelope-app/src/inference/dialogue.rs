@@ -1,5 +1,6 @@
 //! Un fournisseur lié au tour. Le registre de fond reste exclusivement local.
 //! La préférence désigne la cible, le droit limite chaque rendu et chaque POST.
+pub(super) mod shared;
 use super::*;
 use crate::{
     model_route::{self, Route},
@@ -208,15 +209,11 @@ impl Dialogue {
         )
     }
     fn history_key(&self) -> String {
-        if let Some(registration) = self.quote.body.get("registration") {
-            return format!(
-                "inference.history.{}",
-                canonical_hash(&json!([self.sid, self.grant, self.run, registration]))
-            );
-        }
-        format!(
-            "inference.history.{}",
-            canonical_hash(&json!([self.sid, self.grant, self.run]))
+        shared::history_key(
+            &self.sid,
+            &self.grant,
+            self.run.as_deref(),
+            self.quote.body["registration"].as_str(),
         )
     }
     fn supports(&self, key: &str) -> bool {
@@ -296,7 +293,16 @@ impl Dialogue {
                     continue;
                 }
                 let raw = m.text();
-                let text = penelope_observe::injection::composed_request(&raw).unwrap_or(&raw);
+                // Frozen local context precedes the original user text. Only the
+                // exact, previously authorized digest can admit the remaining text.
+                let raw = if m.role == Role::User {
+                    raw.strip_prefix("<contexte>\n")
+                        .and_then(|v| v.split_once("</contexte>\n\n"))
+                        .map_or(raw.as_str(), |(_, body)| body)
+                } else {
+                    raw.as_str()
+                };
+                let text = penelope_observe::injection::composed_request(raw).unwrap_or(raw);
                 if safe(text) && known.contains(&canonical_hash(&json!([m.role, text]))) {
                     messages.push(ChatMessage::simple(m.role, text));
                 }
@@ -487,6 +493,25 @@ impl Provider for Dialogue {
                         .await;
                 }
             }
+        }
+        if self.grant.shared_history
+            && self.grant.history
+            && self.grant.session.as_deref() == Some(&self.sid)
+            && self.run.is_none()
+            && self.purpose == Purpose::Chat
+            && self.grant.results.is_empty()
+            && r.finish == penelope_llm::FinishReason::Stop
+            && r.message.tool_calls.is_empty()
+            && self.current().await.is_ok()
+        {
+            shared::remember(
+                &self.s,
+                &self.sid,
+                Role::Assistant,
+                &r.message.text(),
+                Some(&self.grant),
+            )
+            .await;
         }
         let mut calls = self.calls.lock().await;
         *calls = r

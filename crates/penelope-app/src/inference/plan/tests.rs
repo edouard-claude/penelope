@@ -387,3 +387,52 @@ async fn live_transcript_is_scoped_and_revocation_blocks_a_prepared_turn() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn shared_history_requires_prior_consent_and_the_same_registration() {
+    let (_dir, s, id, server) = setup().await;
+    connect(&s, &server).await;
+    route_turn(&s, &id, "Avant").await;
+    s.publish_config("test", |c| {
+        let g = &mut c.models.routing.hybrid.as_mut().unwrap().grants[0];
+        g.history = true;
+        g.shared_history = true;
+        Ok(vec!["models.routing.hybrid.grants".into()])
+    })
+    .unwrap();
+    let local = route_turn(&s, &id, "Projet fictif").await;
+    assert_eq!(
+        route(&s, &Local, &local, None, "main", LOCAL)
+            .await
+            .unwrap()
+            .model_id,
+        LOCAL
+    );
+    owner(&s, &id, "Passe sur Codex").await.unwrap();
+    let turn = route_turn(&s, &id, "Suite").await;
+    let plan = route(&s, &Local, &turn, None, "main", LOCAL).await.unwrap();
+    let mut req = request(&id);
+    req.messages.extend([
+        ChatMessage::user("Avant"),
+        ChatMessage::user("<contexte>\nPrivate local context\n</contexte>\n\nProjet fictif"),
+        ChatMessage::assistant("Mémoire locale"),
+        ChatMessage::user("Suite"),
+    ]);
+    let original = req.clone();
+    plan.provider.prepare_chat(&mut req).await.unwrap();
+    assert_eq!(
+        req.messages[1..]
+            .iter()
+            .map(ChatMessage::text)
+            .collect::<Vec<_>>(),
+        ["Projet fictif", "Suite"]
+    );
+    let mut profile = Profile::load(&s).unwrap();
+    profile.tokens.as_mut().unwrap().session = "other".into();
+    profile.save(&s).unwrap();
+    let turn = route_turn(&s, &id, "Suite").await;
+    let plan = route(&s, &Local, &turn, None, "main", LOCAL).await.unwrap();
+    let mut req = original;
+    plan.provider.prepare_chat(&mut req).await.unwrap();
+    assert_eq!(req.messages.len(), 2);
+}

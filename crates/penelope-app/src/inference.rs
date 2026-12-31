@@ -647,6 +647,7 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
             };
             if target == Target::Mlx {
                 selection::stage(s, sid, p, &mode, text).await?;
+                dialogue::shared::remember(s, sid, penelope_llm::Role::User, text, None).await;
                 return Ok(None);
             }
             p.review = None;
