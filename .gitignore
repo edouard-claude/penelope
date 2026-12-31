@@ -21,3 +21,6 @@ spec
 
 # Profils LLVM produits par les tests de couverture
 *.profraw
+
+# Simulation privée ponctuelle du transfert, jamais installée
+/scripts/v2/trial.py

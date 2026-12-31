@@ -10,6 +10,9 @@ for path in "$base" "$root" "$HOME/Applications/Pénélope V2.app"; do
   if test -e "$path" || test -L "$path"; then echo "Destination déjà utilisée : $path"; exit 1; fi
 done
 for repo in . "$ui";do test "$(git -C "$repo" branch --show-current)" = v2;done
+# Refuser une archive absente ou altérée avant de créer le profil et sa clé.
+test -s "$ui/target/rtc/rtc.zip"
+"$ui/tools/rtc.sh"
 test -x /opt/homebrew/bin/python3.14
 test -x "$HOME/.cargo/bin/dx"
 for engine in mlx audio; do
@@ -50,8 +53,6 @@ swiftc scripts/v2/pair.swift -o "$base/bin/pair-v2"
 sed "s/whisper-small-mlx/$stt/g" scripts/v2/configuration-exemple.toml > "$root/config/config.toml"
 cd "$ui"
 export CARGO_TARGET_DIR="$base/ui-build"
-test -s target/rtc/rtc.zip
-tools/rtc.sh
 tools/native.sh mac
 "$HOME/.cargo/bin/dx" build --platform web --no-default-features --features web --locked
 ditto "$CARGO_TARGET_DIR/dx/penelope-ui/debug/web/public" "$base/web"

@@ -9,6 +9,14 @@ import monitor
 
 
 class Observation(unittest.TestCase):
+    def test_morning_uses_machine_time(self):
+        import datetime as dt
+
+        for hour, minute, expected in [(6, 19, False), (6, 20, True), (8, 29, True), (8, 30, False)]:
+            stamp = dt.datetime(2026, 7, 1, hour, minute).timestamp()
+            self.assertEqual(monitor.morning(stamp), expected)
+            self.assertEqual(monitor.local_time(stamp), f"01/07 {hour:02} h {minute:02}")
+
     def test_install_private(self):
         with (
             tempfile.TemporaryDirectory() as td,
@@ -78,7 +86,12 @@ class Observation(unittest.TestCase):
 class Windows(unittest.TestCase):
     def setUp(self):
         import sqlite3
+        import datetime as dt
 
+        # Ces horodatages de référence sont exprimés à UTC+4.
+        zone = patch.object(monitor, "TZ", dt.timezone(dt.timedelta(hours=4)))
+        zone.start()
+        self.addCleanup(zone.stop)
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.executescript("""

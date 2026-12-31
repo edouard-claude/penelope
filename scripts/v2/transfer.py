@@ -106,6 +106,14 @@ def read_only():
         return {"offset": offset, "bindings": bindings}
 
 
+def with_owner(original, owner):
+    # En l’absence de fuseau déclaré, laisser le même défaut au noyau.
+    block = "telegram_user_id = " + str(owner["telegram_user_id"])
+    if "timezone" in owner:
+        block += "\ntimezone = " + json.dumps(owner["timezone"], ensure_ascii=False)
+    return original.replace("telegram_user_id = 12345", block)
+
+
 def prepare():
     require(DIR.resolve() == DIR, "Répertoire redirigé")
     DIR.mkdir(mode=0o700, exist_ok=True)
@@ -139,13 +147,7 @@ def prepare():
     def fmt(v):
         return json.dumps(v, ensure_ascii=False)
 
-    local = original.replace(
-        "telegram_user_id = 12345",
-        "telegram_user_id = "
-        + str(owner["telegram_user_id"])
-        + "\ntimezone = "
-        + fmt(owner.get("timezone", "Indian/Reunion")),
-    )
+    local = with_owner(original, owner)
     args = {
         "token": "${SECRET:telegram_local_v2}",
         "mode": "polling",

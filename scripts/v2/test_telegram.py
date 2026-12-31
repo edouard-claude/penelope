@@ -99,6 +99,19 @@ def test_gateway():
             server.shutdown()
 
 
+def test_owner():
+    import tomllib
+    from transfer import with_owner
+
+    template = '[owner]\ntelegram_user_id = 12345\n'
+    for zone in (None, "Europe/Paris", "UTC"):
+        owner = {"telegram_user_id": 42}
+        if zone:
+            owner["timezone"] = zone
+        assert tomllib.loads(with_owner(template, owner))["owner"] == owner
+
+
 if __name__ == "__main__":
+    test_owner()
     test_gateway()
     print("Contrôle d’accès, exclusivité et curseur OK")

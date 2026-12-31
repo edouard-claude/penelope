@@ -17,7 +17,6 @@ import time
 import tomllib
 from contextlib import closing
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 os.umask(0o077)
 HOME = Path.home()
@@ -26,7 +25,7 @@ PROFILE = HOME / ".penelope-v2-local"
 BASE = HOME / ".local/penelope-v2"
 SOURCE = PROFILE / "data/penelope.db"
 SAMPLES = HERE / "metrics.sqlite"
-TZ = ZoneInfo("Indian/Reunion")
+TZ = None  # datetime utilise le fuseau du Mac à la date mesurée.
 JOBS = ("daemon", "mlx", "telegram", "surface", "audio")
 DOMAIN = f"gui/{os.getuid()}"
 
@@ -856,7 +855,7 @@ def report(hours):
         "",
         f"**{verdict}**",
         "",
-        f"Fenêtre des traitements du {local_time(start)} au {local_time(now)}, heure de La Réunion.",
+        f"Fenêtre des traitements du {local_time(start)} au {local_time(now)}, heure locale du Mac.",
         f"Matériel et services · nombre de relevés {len(rows)}, de {local_time(first)} à {local_time(starts[-1])}, {missing} partiels, {missed} manqués, {idle} contrôles hors activité, {len(gaps)} interruptions de plus de 15 min. Dernier contrôle {local_time(times[-1])}.",
         "Les statistiques des traitements antérieurs au premier relevé viennent de la base V2. Elles peuvent concerner une configuration précédente.",
         "Modèle sélectionné · " + ", ".join(sorted(set(vals("config", "model")))) + ".",
