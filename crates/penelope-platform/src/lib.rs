@@ -202,7 +202,7 @@ impl Platform {
         }
 
         // Dépendances MCP : trouvées dans le PATH effectif, puis interrogées.
-        for dep in ["git", "npx", "uvx", "docker"] {
+        for dep in ["git", "npx", "docker"] {
             let item = match which(dep) {
                 Some(path) => {
                     match process::probe_version(&path, std::time::Duration::from_secs(3)) {

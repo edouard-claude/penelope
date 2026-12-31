@@ -62,7 +62,7 @@ pub async fn missing_for(requirements: &[String]) -> Vec<Missing> {
         };
         let present = match kind {
             "bin" => in_path(name),
-            "pip" => probe("python3", &["-c".into(), format!("import {name}")], None).await,
+            "pip" => external_module(name),
             "npm" => {
                 let path = match &node_path {
                     Some(p) => p.clone(),
@@ -158,6 +158,46 @@ async fn npm_root() -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+// Inspect external skill packages without importing or executing them.
+fn external_module(name: &str) -> bool {
+    if !name
+        .split('.')
+        .all(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    {
+        return false;
+    }
+    let Some(bin) = penelope_platform::process::which("python3") else {
+        return false;
+    };
+    module_at(&bin, name)
+}
+fn module_at(bin: &std::path::Path, name: &str) -> bool {
+    let relative = name.replace('.', "/");
+    let contains = |dir: &std::path::Path| {
+        let path = dir.join(&relative);
+        path.with_extension("py").is_file() || path.join("__init__.py").is_file()
+    };
+    [Some(bin.to_owned()), bin.canonicalize().ok()]
+        .into_iter()
+        .flatten()
+        .any(|path| {
+            let Some(prefix) = path.parent().and_then(std::path::Path::parent) else {
+                return false;
+            };
+            std::fs::read_dir(prefix.join("lib"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .take(4096)
+                .filter(|e| e.file_name().to_string_lossy().starts_with("python3."))
+                .any(|e| {
+                    contains(&e.path())
+                        || contains(&e.path().join("site-packages"))
+                        || contains(&e.path().join("dist-packages"))
+                })
+        })
 }
 
 #[cfg(test)]
