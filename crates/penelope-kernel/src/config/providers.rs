@@ -475,6 +475,37 @@ pub struct HybridRouting {
     pub export_projects: Vec<String>,
     #[serde(default)]
     pub prefer_cloud: bool,
+    /// Droits explicites de dialogue. Une ancienne configuration n’en accorde aucun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<InferenceGrant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InferenceGrant {
+    pub project: String,
+    pub model: String,
+    pub endpoint: String,
+    pub expires_ms: i64,
+    pub max_call_usd: f64,
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub mission: Option<String>,
+    #[serde(default)]
+    pub history: bool,
+    #[serde(default)]
+    pub transcripts: bool,
+    #[serde(default)]
+    pub autonomous: bool,
+    #[serde(default)]
+    pub children: bool,
+    #[serde(default)]
+    pub fallback: bool,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub results: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -528,6 +559,13 @@ impl Config {
             .ok_or_else(|| format!("aucun modèle pour {label}, rôle {role}"))
     }
 
+    pub fn local_audio(&self) -> bool {
+        self.role_model("stt")
+            .is_some_and(|m| self.loopback_model(&m))
+            && self
+                .role_model("tts")
+                .is_some_and(|m| self.loopback_model(&m))
+    }
     pub fn offline(&self) -> bool {
         self.models
             .routing
@@ -578,6 +616,7 @@ fn memory_stays_local_even_with_an_override() {
             cloud: "openrouter:vendor/think".into(),
             resources: Default::default(),
             export_projects: vec![],
+            grants: vec![],
             prefer_cloud: false,
             max_usd_per_million: 3.0,
         });

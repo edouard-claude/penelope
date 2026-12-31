@@ -49,12 +49,13 @@ async fn dispatch(
     spec: &TurnSpec,
     id: &str,
     request: &ChatRequest,
+    ceiling: Option<f64>,
 ) -> penelope_store::Result<bool> {
     let session = spec.session_id.0.clone();
     let run = spec.run().map(str::to_owned);
     let main_turn = spec.turn_id.is_some();
     let caller = Caller::model(main_turn);
-    let estimate = estimate(&s.catalog, request);
+    let estimate = ceiling.or_else(|| estimate(&s.catalog, request));
     let (clock, config, budget, cancel) = (
         s.clock.clone(),
         s.config.clone(),
@@ -107,6 +108,7 @@ impl AgentLoop {
         spec: &TurnSpec,
         request: &ChatRequest,
         provider: &str,
+        ceiling: Option<f64>,
     ) -> anyhow::Result<Option<(String, bool)>> {
         let s = &self.services;
         // Machine d'état des appels LLM (§4.3). Les trois clés de l'empreinte sont
@@ -128,9 +130,11 @@ impl AgentLoop {
                 &body,
             )
             .await?;
-        let reserved = self.delegated || spec.run().is_some_and(|id| id.starts_with("m_"));
+        let reserved = ceiling.is_some()
+            || self.delegated
+            || spec.run().is_some_and(|id| id.starts_with("m_"));
         let admitted = if reserved {
-            dispatch(s, spec, &llm_id, request).await?
+            dispatch(s, spec, &llm_id, request, ceiling).await?
         } else {
             s.llm_state.dispatching(&llm_id).await?
         };

@@ -164,6 +164,7 @@ impl AgentLoop {
                 }
             };
 
+            let fingerprint = called.sent_fingerprint.clone().unwrap_or(fingerprint);
             let response = self
                 .record_usage(spec, previous.as_ref(), &fingerprint, prefix, called)
                 .await?;
@@ -345,12 +346,14 @@ impl AgentLoop {
             response,
             hinted,
             reservation,
+            sent_fingerprint,
         } = called;
         let s = &self.services;
         // Le prompt système rendu devient une ligne, adressée par l'empreinte déjà
         // calculée (issue #205). L'écriture suit l'appel : elle n'est pas dans la
         // latence du premier jeton, et son échec ne coûte que le diagnostic.
-        if let Some(prefix) = prefix
+        if sent_fingerprint.is_none()
+            && let Some(prefix) = prefix
             && let Err(e) = s.snapshots.record(&fingerprint.system_hash, prefix).await
         {
             tracing::warn!(error = %e, "instantané du prompt non enregistré");

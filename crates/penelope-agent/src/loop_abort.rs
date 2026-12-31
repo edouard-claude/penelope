@@ -104,6 +104,7 @@ impl AgentLoop {
                 response: r,
                 hinted,
                 reservation,
+                ..
             }) => {
                 let _ = s
                     .budget

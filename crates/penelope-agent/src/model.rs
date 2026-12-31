@@ -13,6 +13,7 @@ use retry::{Phase, RetryAction, RetryPlan};
 pub(crate) struct Called {
     pub response: ChatResponse,
     pub reservation: Option<String>,
+    pub sent_fingerprint: Option<Fingerprint>,
     /// La requête portait l'indice de contexte `agent.context_hint` (#291).
     pub hinted: bool,
 }
@@ -87,7 +88,7 @@ impl AgentLoop {
             // `messages`, donc hors historique et hors empreinte.
             let developer_note = context_hint(&s.config.config(), &model_id);
             let hinted = developer_note.is_some();
-            let request = ChatRequest {
+            let mut request = ChatRequest {
                 model: model_id.clone(),
                 messages: fit_modalities(&messages, &s.catalog, &model_id),
                 tools: spec.tools.clone(),
@@ -105,8 +106,12 @@ impl AgentLoop {
                 ..Default::default()
             };
 
+            let ceiling = match provider.prepare_chat(&mut request).await {
+                Ok(v) => v,
+                Err(e) => return Ok(Err(CallFailure::plain(e.message))),
+            };
             let Some((llm_id, reserved)) = self
-                .prepare_attempt(spec, &request, provider.name())
+                .prepare_attempt(spec, &request, provider.name(), ceiling)
                 .await?
             else {
                 return Ok(Err(CallFailure::plain(
@@ -115,6 +120,8 @@ impl AgentLoop {
             };
             attempts.sent(&llm_id);
 
+            let sent_fingerprint =
+                ceiling.map(|_| Fingerprint::of(&request.messages, &request.tools));
             let stream = match provider.chat_stream(request, spec.cancel.clone()).await {
                 Ok(st) => st,
                 Err(e) => {
@@ -125,7 +132,11 @@ impl AgentLoop {
                             reservation::uncertain(&e, reserved),
                         )
                         .await?;
-                    let action = plan.on_error(&e, Phase::BeforeStream, spec.cancel.is_cancelled());
+                    let action = if ceiling.is_some() {
+                        RetryAction::GiveUp
+                    } else {
+                        plan.on_error(&e, Phase::BeforeStream, spec.cancel.is_cancelled())
+                    };
                     let fell_back = matches!(action, RetryAction::Fallback { .. });
                     let cause = failure_cause(false, fell_back);
                     let attempt = failed_attempt(provider.name(), &model_id, &e, &llm_id, cause);
@@ -193,31 +204,14 @@ impl AgentLoop {
             match collect_stream_observed(stream, &model_id, provider.name(), &s.catalog, &observe)
                 .await
             {
-                Ok(r) => {
+                Ok(mut r) => {
                     s.llm_state.completed(&llm_id).await?;
+                    provider.observe_chat(&mut r).await;
                     watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
-                    let requested = penelope_llm::catalog::strip_provider(&model_id);
-                    if !r.model.is_empty() && r.model != requested {
-                        // Repli fait par OpenRouter : on le dit, rien n'est silencieux.
-                        tracing::warn!(
-                            session = %spec.session_id,
-                            requested = %requested,
-                            served = %r.model,
-                            "réponse servie par un modèle de repli"
-                        );
-                        s.events
-                            .append(
-                                TurnEventKind::LlmFallbackUsed
-                                    .draft(json!({"requested": requested, "served": r.model}))
-                                    .session(spec.session_id.as_str()),
-                            )
-                            .await?;
-                        sink.emit(TurnEvent::Model {
-                            model_id: r.model.clone(),
-                        });
-                    }
+                    report_fallback(s, spec, sink, &model_id, &r).await?;
                     return Ok(Ok(Called {
                         response: r,
+                        sent_fingerprint,
                         reservation: reserved.then_some(llm_id),
                         hinted,
                     }));
@@ -232,7 +226,11 @@ impl AgentLoop {
                     } else {
                         Phase::InStream
                     };
-                    let action = plan.on_error(&e, phase, spec.cancel.is_cancelled());
+                    let action = if ceiling.is_some() {
+                        RetryAction::GiveUp
+                    } else {
+                        plan.on_error(&e, phase, spec.cancel.is_cancelled())
+                    };
                     let fell_back = matches!(action, RetryAction::Fallback { .. });
                     let cause = failure_cause(true, fell_back);
                     let mut attempt =
@@ -508,4 +506,35 @@ fn humanise_llm_error(e: &LlmError) -> String {
         LlmErrorKind::Transient => format!("provider indisponible pour l'instant ({msg})"),
         _ => e.to_string(),
     }
+}
+
+async fn report_fallback(
+    s: &AgentServices,
+    spec: &TurnSpec,
+    sink: &dyn TurnSink,
+    model_id: &str,
+    r: &ChatResponse,
+) -> anyhow::Result<()> {
+    let requested = penelope_llm::catalog::strip_provider(model_id);
+    if !r.model.is_empty() && r.model != requested {
+        // Repli fait par OpenRouter : on le dit, rien n'est silencieux.
+        tracing::warn!(
+            session = %spec.session_id,
+            requested = %requested,
+            served = %r.model,
+            "réponse servie par un modèle de repli"
+        );
+        s.events
+            .append(
+                TurnEventKind::LlmFallbackUsed
+                    .draft(json!({"requested": requested, "served": r.model}))
+                    .session(spec.session_id.as_str()),
+            )
+            .await?;
+        sink.emit(TurnEvent::Model {
+            model_id: r.model.clone(),
+        });
+    }
+
+    Ok(())
 }

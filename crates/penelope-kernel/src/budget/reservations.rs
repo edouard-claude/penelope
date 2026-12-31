@@ -70,7 +70,20 @@ impl Reservation<'_> {
             free = free.min(limit - total);
             Ok(())
         };
-        constrain("day", self.day, daily)?;
+        // Les devis ponctuels antérieurs à la table des réservations restent
+        // imputables, même si la réponse est perdue.
+        let prefix = format!("inference.reserve.{}.", self.session);
+        let (pending,thread):(f64,f64)=tx.query_row(
+            "SELECT coalesce(sum(CAST(v AS REAL)),0),coalesce(sum(CASE WHEN instr(k,?1)=1 THEN CAST(v AS REAL) ELSE 0 END),0) FROM kv WHERE k GLOB 'inference.reserve.*'",
+            [prefix],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if (daily > 0. && pending >= daily) || (session > 0. && thread >= session) {
+            return Ok(false);
+        }
+        constrain(
+            "day",
+            self.day,
+            if daily > 0. { daily - pending } else { daily },
+        )?;
         if let Some(id) = self.run {
             constrain("run_id", id, run)?
         }
@@ -79,7 +92,18 @@ impl Reservation<'_> {
             Some(m) => m.min(session),
             None => session,
         };
-        constrain("session_id", self.session, ceiling)?;
+        if ceiling > 0. && thread >= ceiling {
+            return Ok(false);
+        }
+        constrain(
+            "session_id",
+            self.session,
+            if ceiling > 0. {
+                ceiling - thread
+            } else {
+                ceiling
+            },
+        )?;
         // Si le catalogue ne connaît pas le tarif, immobiliser le solde
         // disponible. Sans aucun plafond il n'y a pas de solde à protéger.
         let amount = self

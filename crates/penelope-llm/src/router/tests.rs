@@ -273,6 +273,7 @@ fn hybrid_config() -> Config {
         cloud: "openrouter:vendor/think".into(),
         resources: Default::default(),
         export_projects: vec![],
+        grants: vec![],
         prefer_cloud: false,
         max_usd_per_million: 3.0,
     });

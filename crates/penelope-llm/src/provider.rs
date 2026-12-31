@@ -20,6 +20,14 @@ pub type ChunkStream = mpsc::Receiver<StreamChunk>;
 pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
 
+    /// Filtre le rendu avant empreinte et réservation. Seul un transport contrôlé
+    /// produit un plafond ferme et interdit les reprises implicites.
+    async fn prepare_chat(&self, _req: &mut ChatRequest) -> Result<Option<f64>> {
+        Ok(None)
+    }
+
+    async fn observe_chat(&self, _response: &mut ChatResponse) {}
+
     /// Lance un appel en streaming. Le `Sender` est fermé à la fin du flux.
     async fn chat_stream(
         &self,
@@ -290,17 +298,18 @@ impl ProviderSet {
     }
 
     pub fn get(&self, model_id: &str) -> Option<Arc<dyn Provider>> {
+        if !model_id.split_once(':').is_some_and(|(family, id)| {
+            penelope_kernel::config::is_provider_prefix(family) && !id.is_empty()
+        }) {
+            return None;
+        }
         match crate::catalog::provider_of(model_id) {
             // Un modèle `codex:` ne part **jamais** ailleurs : aucun autre fournisseur ne
             // le sert, et un repli silencieux enverrait `codex:gpt-6-astra` comme nom de
             // modèle à OpenRouter (issue #142). Sans compte connecté, pas de provider :
             // le routeur se replie sur l'alias suivant, en le disant.
             "codex" => self.codex.clone().map(|p| p as Arc<dyn Provider>),
-            "openrouter" => self
-                .openrouter
-                .clone()
-                .map(|p| p as Arc<dyn Provider>)
-                .or_else(|| self.compat.clone().map(|p| p as Arc<dyn Provider>)),
+            "openrouter" => self.openrouter.clone().map(|p| p as Arc<dyn Provider>),
             // Même règle que `Providers::local_endpoint` : l'endpoint supplémentaire qui
             // liste le modèle, sinon `providers.local` (#259). Jamais OpenRouter : un
             // modèle local ne part pas en ligne, il échoue en le disant (#335).

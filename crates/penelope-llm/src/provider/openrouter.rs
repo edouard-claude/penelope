@@ -55,6 +55,9 @@ impl OpenRouterProvider {
         // Le délai global est large : c'est l'inactivité du flux qui borne un tour, pas
         // sa durée (issue #51). Une longue réponse de raisonnement n'est plus coupée.
         let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .timeout(std::time::Duration::from_secs(1800))
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()
