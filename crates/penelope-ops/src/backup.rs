@@ -254,6 +254,13 @@ impl BuildJob {
         )?;
         let mut excluded = self.excluded.clone();
         excluded.extend(collect.excluded_entry());
+        if !collect.private_trees.is_empty() {
+            excluded.push(json!({
+                "name": "mcp-data",
+                "why": "dossiers exclus explicitement par backup.exclude, à conserver séparément",
+                "items": collect.private_trees,
+            }));
+        }
         let manifest = json!({
             "version": crate::VERSION,
             "created_at": self.created_at,

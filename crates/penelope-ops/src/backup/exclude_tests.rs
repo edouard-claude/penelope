@@ -217,7 +217,7 @@ fn configured_patterns_and_penelopeignore_apply() {
     assert!(e.contains("backup.exclude") && e.contains("[z-a]"), "{e}");
 }
 
-/// Hors du workspace, rien n'est écarté : le vault ou `mcp-data` sont copiés entiers.
+/// Les motifs du workspace ne sont pas appliqués aux autres racines.
 #[test]
 fn other_roots_are_copied_whole() {
     let root = tempfile::tempdir().unwrap();
@@ -273,4 +273,22 @@ async fn the_archive_leaves_regenerable_files_out_and_says_so() {
             .any(|t| t.contains("régénérer") && t.contains("1 élément")),
         "{todo:?}"
     );
+}
+
+#[test]
+fn private_connector_tree_is_never_staged_or_counted() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    write(src.path(), "bridge/private/session.db", "confidentiel");
+    write(src.path(), "bridge/private2/session.db", "ok");
+    write(src.path(), "other/private/session.db", "ok");
+    let rules = ["mcp-data/bridge/private/**".into(), "*.db".into()];
+    for mut c in [Collect::dry(&rules), Collect::new(&rules)] {
+        c.copy_root(src.path(), dst.path(), "mcp-data").unwrap();
+        assert_eq!(c.bytes, 4);
+        assert_eq!(c.private_trees, ["mcp-data/bridge/private"]);
+        assert!(!dst.path().join("bridge/private").exists());
+    }
+    assert!(dst.path().join("bridge/private2/session.db").is_file());
+    assert!(dst.path().join("other/private/session.db").is_file());
 }

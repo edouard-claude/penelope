@@ -15,8 +15,8 @@
 //! ```
 //!
 //! Un `!motif` réinclut, comme dans Git. Rien n'est écarté sous un dossier `.git` :
-//! l'historique local ne se régénère pas. Le vault, `mcp-data` et les autres racines sont
-//! copiés en entier.
+//! l'historique local ne se régénère pas. Hors workspace, seules les arborescences
+//! explicitement désignées par `mcp-data/<chemin>/**` sont omises, avant de les parcourir.
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -146,6 +146,7 @@ pub(crate) struct Collect {
     pub bytes: u64,
     pub skipped: Vec<String>,
     pub excluded: Vec<Excluded>,
+    pub private_trees: Vec<String>,
     patterns: Vec<String>,
     dry: bool,
 }
@@ -157,6 +158,7 @@ impl Collect {
             bytes: 0,
             skipped: Vec::new(),
             excluded: Vec::new(),
+            private_trees: Vec::new(),
             patterns: patterns.to_vec(),
             dry: false,
         }
@@ -174,7 +176,7 @@ impl Collect {
     /// racines que la configuration désigne (le vault de `memory.vault_path`,
     /// `config.toml`) peuvent être elles-mêmes un lien : le propriétaire l'a voulu.
     /// `data/workspace` ou `data/mcp-data` en lien ne sont pas suivis. Seul `workspace`
-    /// passe par les exclusions.
+    /// applique les règles Git et les exclusions de caches.
     pub(crate) fn copy_root(&mut self, src: &Path, dst: &Path, label: &str) -> anyhow::Result<()> {
         let follow = matches!(label, "vault" | "config.toml");
         let meta = if follow {
@@ -239,6 +241,17 @@ impl Collect {
             let path = e.path();
             let name = e.file_name();
             let child_rel = format!("{rel}/{}", name.to_string_lossy());
+            // Ne pas entrer dans un volume privé, même pour en estimer la taille.
+            // Une règle du workspace comme *.db ne doit jamais retirer une session MCP.
+            if child_rel.starts_with("mcp-data/")
+                && self
+                    .patterns
+                    .iter()
+                    .any(|p| p.strip_suffix("/**") == Some(child_rel.as_str()))
+            {
+                self.private_trees.push(child_rel);
+                continue;
+            }
             let m = match std::fs::symlink_metadata(&path) {
                 Ok(m) => m,
                 // Disparu entre la lecture du dossier et la copie : rien à garder.
