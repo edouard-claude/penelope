@@ -146,7 +146,7 @@ installe et les workflows qu'elle écrit. Ce n'est ni un agent de code ni un out
 
 ## Conventions
 
-- Commentaires, messages de commit et documentation en français ; noms de code en anglais.
+- Messages de commit et documentation en français. Noms de code et commentaires en anglais.
 - `#![forbid(unsafe_code)]` partout ; pas de dépendance nouvelle sans raison écrite dans
   `Cargo.toml`.
 - Un commit dit ce qui change **et pourquoi**, avec l'incident ou l'issue qui l'a motivé.
