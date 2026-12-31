@@ -254,7 +254,7 @@ jobs:
         run: |
           cargo deny --locked check
           cargo deny --locked --all-features check advisories
-          python3 scripts/test-release.py
+          cargo test --locked -p penelope-archtest --test release
 
   # Le tag et la release se posent tout seuls (issue #147). Trois lots fusionnés le 20/09
   # sont restés une heure sans release parce que personne n'avait taggé, puis deux sessions

@@ -73,7 +73,7 @@ qu'à la main, par `workflow_dispatch` avec son tag.
 
 Les workflows utilisent des SHA complets. Dependabot propose les mises à jour chaque
 semaine. Vérifier le dépôt d’origine et la révision de chaque action en revue, puis
-rejouer `python3 scripts/test-release.py` et `actionlint` avant intégration.
+rejouer `cargo test --locked -p penelope-archtest --test release` et `actionlint` avant intégration.
 
 ## `release.yml`
 
