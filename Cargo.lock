@@ -1931,6 +1931,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64",
+ "clap",
+ "flate2",
  "futures",
  "ignore",
  "minisign-verify",
@@ -1947,6 +1949,7 @@ dependencies = [
  "penelope-skills",
  "penelope-store",
  "penelope-vault",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
@@ -1954,6 +1957,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "zip",
 ]
 
 [[package]]
