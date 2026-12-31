@@ -205,7 +205,13 @@ impl AgentLoop {
                 .await
             {
                 Ok(mut r) => {
-                    s.llm_state.completed(&llm_id).await?;
+                    if ceiling.is_some() && r.finish == penelope_llm::FinishReason::Cancelled {
+                        s.llm_state
+                            .failed(&llm_id, "flux interrompu après départ", true)
+                            .await?;
+                    } else {
+                        s.llm_state.completed(&llm_id).await?;
+                    }
                     provider.observe_chat(&mut r).await;
                     watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
                     report_fallback(s, spec, sink, &model_id, &r).await?;

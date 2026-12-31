@@ -523,3 +523,150 @@ async fn guarded_dialogue_streams_tools_history_then_returns_to_mlx() {
         "Retour MLX"
     );
 }
+
+// Un flux distant interrompu doit laisser la dépense rapprochable sans bloquer MLX.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn four_threads_share_the_budget_and_preserve_a_cancelled_remote_attempt() {
+    use penelope_kernel::session::SessionKind;
+    use tokio::io::AsyncReadExt;
+    let (_dir, d, p) = start().await;
+    let s = &d.services;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    s.publish_config("test",|cfg|{
+        cfg.providers.local.enabled=true;
+        cfg.models.aliases.insert("autre".into(),"local:second".into());
+        cfg.providers.openrouter.base_url=base.clone();
+        cfg.providers.openrouter.api_key="dummy".into();
+        cfg.budget.daily_usd=0.05;
+        cfg.models.routing.hybrid=Some(serde_json::from_value(json!({
+            "mode":"balanced","local":"local:assistant","cloud":"openrouter:test/model","max_usd_per_million":5.0,"export_projects":["personal"],
+            "grants":[{"endpoint":base,"model":"openrouter:test/model","project":"personal","expires_ms":4102444800000_i64,"max_call_usd":0.05}]
+        })).unwrap());
+        Ok(vec!["models.routing.hybrid".into()])
+    }).unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(
+            s.sessions
+                .create(SessionKind::Chat, None)
+                .await
+                .unwrap()
+                .id
+                .to_string(),
+        );
+    }
+    let serve = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET /models"));
+        let data=json!({"data":[{"id":"test/model","context_length":32768,"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}).to_string();
+        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).as_bytes()).await.unwrap();
+        drop(socket);
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut req = vec![];
+        while !String::from_utf8_lossy(&req).contains("texte-B") {
+            assert!(socket.read_buf(&mut req).await.unwrap() > 0 && req.len() < 65536);
+        }
+        let raw = String::from_utf8_lossy(&req);
+        for excluded in ["texte-A", "texte-C", "texte-D"] {
+            assert!(!raw.contains(excluded));
+        }
+        let chunk =
+            json!({"model":"test/model","choices":[{"index":0,"delta":{"content":"partiel"}}]});
+        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {chunk}\n\n").as_bytes()).await.unwrap();
+        (socket, listener)
+    });
+    penelope_app::catalog_refresh::manual(s).await.unwrap();
+    let cmd = |i: usize, text: &str| {
+        exchange(
+            &d,
+            RpcRequest::new(
+                1,
+                method::CHAT_STREAM,
+                json!({"session":ids[i],"text":text}),
+            ),
+        )
+    };
+    cmd(1, "Dialogue OpenRouter").await;
+    let codex = cmd(2, "Utilise Codex pour cette demande").await;
+    assert!(!codex.last().unwrap()["error"].is_null());
+    cmd(2, "OpenRouter pour un tour").await;
+    cmd(3, "alias:autre").await;
+    let path = s.platform.dirs.socket_path();
+    let mut client = penelope_platform::ipc::connect(&path).await.unwrap();
+    let req = RpcRequest::new(
+        2,
+        method::CHAT_STREAM,
+        json!({"session":ids[1],"text":"texte-B"}),
+    )
+    .with_auth(penelope_platform::ipc::read_token(&path));
+    client
+        .write_all(format!("{}\n", serde_json::to_string(&req).unwrap()).as_bytes())
+        .await
+        .unwrap();
+    let mut lines = BufReader::new(client).lines();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let line = lines.next_line().await.unwrap().unwrap();
+            if line.contains("partiel") {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let (_socket, listener) = serve.await.unwrap();
+    assert_eq!(s.catalog.admission.status()["active"], 0);
+    p.reply("local").reply("local");
+    let (a, c, other) = tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::join!(cmd(0, "texte-A"), cmd(2, "texte-C"), cmd(3, "texte-D"))
+    })
+    .await
+    .unwrap();
+    for result in [a, other] {
+        assert_eq!(result.last().unwrap()["result"]["text"], "local");
+    }
+    assert_ne!(c.last().unwrap()["result"]["text"], "local");
+    assert_eq!(p.call_count(), 2);
+    for (i, model) in [(0, "local:assistant"), (3, "local:second")] {
+        assert!(
+            p.requests()
+                .iter()
+                .any(|r| r.session_id.as_ref() == Some(&ids[i]) && r.model == model)
+        );
+    }
+    let id=s.store.read(|conn|Ok(conn.query_row("SELECT id FROM llm_requests WHERE provider='openrouter' AND state='response_started'",[],|r|r.get::<_,String>(0))?)).await.unwrap();
+    drop(lines);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if s.llm_state.get(&id).await.unwrap().unwrap().maybe_billed
+                && s.budget.spent_session(&ids[1]).await.unwrap() > 0.
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let n: i64 = s
+        .store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM call_reservations r JOIN usage u ON u.id=r.usage_id WHERE r.held_usd=0 AND u.estimated=1 AND u.cost_usd>=0.032768",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), listener.accept())
+            .await
+            .is_err()
+    );
+    d.handle.shutdown();
+}

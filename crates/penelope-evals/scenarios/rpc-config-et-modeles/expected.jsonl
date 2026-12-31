@@ -15,7 +15,7 @@
 {"type":"outcome","step":15,"input":"rpc : model.set","error":{"code":-32603,"message":"`codx:gpt-5` : fournisseur `codx` inconnu (attendu openrouter, openai_compat, local, codex)"}}
 {"type":"outcome","step":16,"input":"rpc : model.list","result":{"/aliases/*/alias":["embedding","fast","image","main","reasoning","stt","summarizer","tts","vision"],"/aliases/*/model":["openrouter:openai/text-embedding-3-small","openrouter:anthropic/claude-haiku-4-5","openrouter:google/gemini-3.1-flash-image","openrouter:deepseek/deepseek-v4-pro","openrouter:z-ai/glm-5.2","openai_compat:whisper-default","openrouter:deepseek/deepseek-v4-flash","openai_compat:mlx-community/Voxtral-4B-TTS-2603-mlx-4bit","openrouter:google/gemini-3.1-flash-image"]}}
 {"type":"outcome","step":17,"input":"rpc : model.route_test","result":{"alias":"main","model_id":"openrouter:deepseek/deepseek-v4-pro","reason":"default"}}
-{"type":"outcome","step":18,"input":"rpc : model.auth","result":{"provider":"codex","status":null,"enabled":false}}
+{"type":"outcome","step":18,"input":"rpc : model.auth","result":{"provider":"codex","conversational":false,"status":null,"enabled":false}}
 {"type":"outcome","step":19,"input":"rpc : config.status","result":{"/generation":4}}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}

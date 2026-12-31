@@ -372,6 +372,11 @@ impl Provider for Dialogue {
             r.cost_usd = self.quote.ceiling;
             r.cost_estimated = true;
         }
+        // Un fragment annulé reste local, sans droit de suite ni de délégation.
+        if r.finish == penelope_llm::FinishReason::Cancelled {
+            r.message.tool_calls.clear();
+            return;
+        }
         let offered = self.advertised.lock().await.clone();
         if r.message
             .tool_calls
@@ -585,6 +590,9 @@ pub async fn route(
     model: &str,
 ) -> Result<Route, String> {
     let sid = &turn.session_id;
+    if s.config.config().models.routing.hybrid.is_none() {
+        return model_route::route(s, providers, sid, alias, model).await;
+    }
     let attempt = format!("inference.remote.{}", turn.id);
     if turn.attempts > 1
         && s.kv_get(&attempt)
