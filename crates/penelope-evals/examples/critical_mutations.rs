@@ -79,7 +79,7 @@ async fn check(root: &Path, package: &str, name: &str) -> Result<Value> {
         "Campagne invalide pour {name}"
     );
     Ok(
-        json!({"command":["cargo"].into_iter().chain(args).collect::<Vec<_>>(),"count":count,"failures":failures,"seconds":start.elapsed().as_secs_f64()}),
+        json!({"command":(["cargo"].into_iter().chain(args).collect::<Vec<_>>()),"count":count,"failures":failures,"seconds":start.elapsed().as_secs_f64()}),
     )
 }
 
