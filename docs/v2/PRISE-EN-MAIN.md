@@ -1,6 +1,16 @@
-# Pénélope V2 sur ce Mac
+# Pénélope V2 en coexistence passive
 
-V1 reste responsable des envois et de la planification. Pour essayer V2, ouvrir **Pénélope V2** dans le dossier Applications du compte ou http://127.0.0.1:18284/ sur ce Mac. Après une nouvelle connexion macOS, lancer les services avant d’ouvrir l’application.
+## Installation depuis les sources
+
+La [distribution standard](../install-headless.md) concerne V1. Pour évaluer V2 sur un Mac de test, placer les deux dépôts voisins `penelope` et `penelope-ui` sur leurs branches v2 compatibles. Le cœur utilisé par la CI de l’interface est épinglé dans son workflow. Ne pas associer des générations différentes.
+
+Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Homebrew, Python 3.14, Rust 1.98, Xcode, dx, caches Cargo et archive WebRTC déjà disponibles. Prévoir plus de 60 Gio libres. Les environnements mlx-lm et mlx-audio et les instantanés du [profil Qwen](QWEN.md), de transcription et de synthèse doivent exister. Vérifier la liste exacte dans le script avant toute exécution. Cette recette crée une application signée localement et une clé privée distincte. Elle ne remplace aucune installation et ne lance aucun service. En cas d'interruption, examiner les destinations partielles avant toute reprise.
+
+Le profil d’exemple est local uniquement. Le moteur hybride générique peut aussi préparer un envoi OpenRouter autonome, sous conditions et après accord explicite. Le lanceur de coexistence l’interdit. Les réglages Codex ne branchent aucun transport conversationnel dans le daemon V2.
+
+## Démarrage passif
+
+Avant tout [transfert exclusif](TELEGRAM.md), V1 reste responsable des envois et de la planification. Pour essayer V2, ouvrir **Pénélope V2** dans le dossier Applications du compte ou http://127.0.0.1:18284/ sur ce Mac. Après une nouvelle connexion macOS, lancer les services avant d’ouvrir l’application.
 
 ```sh
 b="$HOME/.local/penelope-v2"
@@ -18,7 +28,7 @@ Le statut doit indiquer le profil ci-dessus et quatre services prêts. Le marque
 2. Dans un fil existant, saisir `/projet :créer Atelier`, puis `/projet :liste` et `/projet :lier IDENTIFIANT`. Utiliser `/projet :détacher` pour quitter le projet. Examiner `/projet :chercher Atelier`, `/projet :candidats` et la provenance avant de confirmer un souvenir.
 3. Utiliser Missions puis Nouvelle mission ou préparer `/mission Vérifier le projet --check cargo test`. Relire le contrôle avant confirmation. `/mission status` et `/mission stop` concernent le fil. Garder l’autonomie arrêtée en coexistence. Aucun rappel importé ne doit sonner.
 4. Consulter les approbations et l’Inbox. `/projet :veille liste`, `/projet :veille inbox` et `/projet :veille stop` permettent d’inspecter et de suspendre. Pour arrêter aussi tout travail local, fermer les interfaces et arrêter les services.
-5. Dans les réglages des modèles, conserver le routage local et les alias sur `local:default_model`. Pour changer de moteur il faudra installer un autre modèle, adapter la liste autorisée dans models.py et requalifier. Une sélection par message est refusée. Le Web et le téléphone donnent accès au dialogue et à un sous-ensemble des commandes.
+5. Dans les réglages des modèles, conserver le routage local et les alias sur `local:default_model`. Le [sélecteur local](QWEN.md) agit sur tous les fils. Une sélection par message est refusée. Le Web et le téléphone donnent accès au dialogue et à un sous-ensemble des commandes.
 
 ## Voix et iPhone
 
@@ -43,5 +53,3 @@ Lancer une ligne à la fois. Les journaux peuvent contenir des données privées
 ```
 
 `disable` décharge les jobs temporaires. Aucun LaunchAgent de connexion n’est installé. Pour revenir à V1, fermer aussi l’accès Wi-Fi, quitter Voix et Pénélope V2, puis ouvrir Pénélope habituelle. Aucun transfert de compte n’est nécessaire.
-
-Pour une installation neuve sur cette machine, `scripts/v2/install.sh` du cœur exige les deux worktrees v2 voisins, les environnements MLX, caches hors ligne, WebRTC, Python 3.14, Rust, dx et Xcode. Le profil du MacBook Pro utilise les environnements uv de mlx-lm et mlx-audio, Qwen3 1,7B et Parakeet v3 en local. Voxtral reste chargé à la demande. Le script refuse de remplacer une installation. Ne pas l’exécuter sur le profil livré. Les scripts de distribution de la version publique ne servent pas à cette installation.

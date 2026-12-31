@@ -1,14 +1,12 @@
 # Retour immédiat et sauvegardes
 
-## Sauvegarde nocturne du MBP actif
+## Profil actif
 
-Le profil V2 du MBP sauvegarde chaque nuit à 4 h, heure de La Réunion, dans `~/.local/penelope-v2/backups/nightly`. Il utilise le fournisseur local `dir`. La rotation native conserve sept sauvegardes quotidiennes, quatre hebdomadaires et douze mensuelles. La sauvegarde locale reste exposée à la perte du disque. Le stockage S3 de V1 n’est pas modifié.
-
-La phrase de sauvegarde V2 est conservée dans le trousseau de session sous le service `local.penelope.v2.backup`, compte `penelope-v2`, et dans le coffre chiffré du daemon. Ne jamais l’afficher dans une conversation ou un journal. Chaque sauvegarde réussie contrôle le déchiffrement, la présence de la base, du manifeste et du coffre, puis vérifie l’empreinte du fichier copié. L’archive et son manifeste restent privés sur le MBP.
+Vérifier la destination, le calendrier, la rétention et le déchiffrement d’une copie avant la bascule. Conserver séparément les clés et une copie hors du disque. Le stockage local seul ne protège pas d’une perte du Mac.
 
 Le motif exact `mcp-data/<chemin>/**` dans `backup.exclude` laisse l’arborescence désignée hors du calcul d’espace, des fichiers temporaires et de l’archive. Le manifeste signale cette exclusion. Les règles Git du workspace ne s’appliquent pas aux autres données MCP. Le volume chiffré WhatsApp reste séparé, à conserver avec la clé maître V2. Une restauration de la seule archive nocturne ne rétablit pas la session WhatsApp.
 
-Pour le retour à V1 sur le MBP, consulter TELEGRAM.md. Les instructions suivantes concernent la coexistence passive.
+Pour le retour à V1 après transfert, consulter [Telegram](TELEGRAM.md). Les instructions suivantes concernent la coexistence passive.
 
 ## Profil passif
 
@@ -28,7 +26,7 @@ restore crée et vérifie un autre répertoire privé sous `$b/backups`. Le prof
 
 ## Annuler un import
 
-Reprendre pour snap le chemin de la sauvegarde automatique imprimé **avant l’import concerné**. Pour le premier import de cette machine, il s’agit du premier snapshot de la série. Vérifier la date et le manifeste. Mettre de côté le travail intervenu entre-temps. Avec les clients fermés et les services V2 arrêtés, lancer
+Reprendre pour snap le chemin de la sauvegarde automatique imprimé **avant l’import concerné**. Vérifier la date et le manifeste. Mettre de côté le travail intervenu entre-temps. Avec les clients fermés et les services V2 arrêtés, lancer
 
 ```sh
 "$b/migration" verify --backup "$snap"
