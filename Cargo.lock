@@ -1491,6 +1491,7 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

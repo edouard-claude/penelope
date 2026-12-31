@@ -16,6 +16,15 @@ impl Rpc {
                     .and_then(|v| v.as_str())
                     .unwrap_or("codex")
                     .to_string();
+                if provider == "chatgpt"
+                    || (provider == "codex" && s.config.config().models.routing.hybrid.is_some())
+                {
+                    let action = p["action"].as_str().unwrap_or("start");
+                    if matches!(action, "start" | "wait") && p["interactive"] != true {
+                        anyhow::bail!("Connexion locale requise avec penelope model auth chatgpt");
+                    }
+                    return penelope_app::inference::plan::auth(s, action).await;
+                }
                 if provider != "codex" {
                     anyhow::bail!(
                         "`{provider}` ne se connecte pas par compte : seul `codex` le fait"

@@ -1,6 +1,7 @@
 //! Commandes du propriétaire aux frontières authentifiées, jamais dans la boucle d'outils.
 //! Le texte à exporter reste en mémoire. La base ne reçoit que l'empreinte et le reçu.
 pub mod dialogue;
+pub mod plan;
 mod selection;
 use crate::{catalog_refresh, services::Services};
 use anyhow::{Context, Result, ensure};
@@ -59,7 +60,9 @@ pub fn parse(text: &str) -> Option<Command<'_>> {
         "mission openrouter" => Some(Select("mission")),
         "mission mlx" => Some(Select("mission-local")),
         "garde ce projet exclusivement local" => Some(Select("private")),
-        "utilise codex pour cette demande" | "passe sur codex" => Some(Select("codex")),
+        "utilise codex pour cette demande" => Some(Select("codex-once")),
+        "passe sur codex" => Some(Select("codex")),
+        "mission codex" => Some(Select("mission-codex")),
         "liste les modèles disponibles"
         | "quel fournisseur utilise cette mission"
         | "pourquoi attends-tu" => Some(Status),
@@ -82,6 +85,7 @@ pub struct Inference {
     pub personal_encoder: std::sync::OnceLock<crate::personal::Encoder>,
     pub transfers: crate::personal_transfer::Requests,
     pub resolve_project: std::sync::OnceLock<ResolveProject>,
+    plan: plan::State,
     sessions: std::sync::Mutex<HashMap<String, Arc<Mutex<Preference>>>>,
     // L'enveloppe de dépense est commune à toutes les conversations.
     budget: Mutex<()>,
@@ -91,7 +95,7 @@ struct Preference {
     conversation: Option<Target>,
     once: Option<Target>,
     review: Option<Review>,
-    next: Option<i64>,
+    next: Option<(i64, &'static str)>,
     pending: Vec<selection::Ticket>,
 }
 #[derive(Clone, PartialEq)]
@@ -142,7 +146,7 @@ impl Preference {
     fn expire(&mut self, now: i64, generation: u64) {
         self.pending
             .retain(|t| t.expires > now && t.generation == generation);
-        self.next = self.next.filter(|expiry| *expiry > now);
+        self.next = self.next.filter(|(expiry, _)| *expiry > now);
         if self
             .review
             .as_ref()
@@ -173,16 +177,12 @@ fn rate(prices: &Value, key: &str) -> Result<f64> {
 async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
     priced(s, sid, text, true).await
 }
-async fn priced(s: &Services, sid: &str, text: &str, check_budget: bool) -> Result<Quote> {
-    let generation = s.config.generation();
-    let base = catalog_refresh::endpoint(s)?;
-    let cfg = s.config.config();
-    let h = cfg
-        .models
-        .routing
-        .hybrid
-        .as_ref()
-        .context("ExportForbidden")?;
+async fn export_context(
+    s: &Services,
+    sid: &str,
+    text: &str,
+    h: &penelope_kernel::config::HybridRouting,
+) -> Result<(String, Option<Value>)> {
     let session = s.sessions.require(sid).await?;
     let resolved = match s.inference.resolve_project.get() {
         Some(resolve) => resolve(s, sid, text).await,
@@ -226,6 +226,19 @@ async fn priced(s: &Services, sid: &str, text: &str, check_budget: bool) -> Resu
         s.kv_get(&selection::private_key(&project)).await?.is_none(),
         "Projet local"
     );
+    Ok((project, binding))
+}
+async fn priced(s: &Services, sid: &str, text: &str, check_budget: bool) -> Result<Quote> {
+    let generation = s.config.generation();
+    let base = catalog_refresh::endpoint(s)?;
+    let cfg = s.config.config();
+    let h = cfg
+        .models
+        .routing
+        .hybrid
+        .as_ref()
+        .context("ExportForbidden")?;
+    let (project, binding) = export_context(s, sid, text, h).await?;
     let list = catalog_refresh::snapshot(s).await?;
     let stamp = list["at"]
         .as_i64()
@@ -683,8 +696,8 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
                 Target::Mlx
             })
     });
-    let mode = if p.next.is_some() {
-        "single"
+    let mode = if let Some((_, choice)) = p.next {
+        choice
     } else if p.once.is_some() {
         "export"
     } else {
@@ -697,10 +710,18 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     } else {
         "configuration"
     };
+    let target = if mode.starts_with("codex") {
+        Target::Codex
+    } else {
+        target
+    };
     let model = mode
         .strip_prefix("alias:")
         .and_then(|a| cfg.models.aliases.get(a))
         .or_else(|| {
+            if target == Target::Codex {
+                return h.and_then(|h| h.chatgpt.as_ref());
+            }
             h.map(|h| {
                 if target == Target::Mlx {
                     &h.local

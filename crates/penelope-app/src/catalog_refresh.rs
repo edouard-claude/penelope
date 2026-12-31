@@ -14,7 +14,13 @@ pub struct Refresh {
 pub(crate) fn endpoint(s: &Services) -> Result<String> {
     let c = s.config.config();
     ensure!(
-        c.models.routing.hybrid.is_some() && !c.local_only() && c.providers.openrouter.enabled,
+        c.models
+            .routing
+            .hybrid
+            .as_ref()
+            .is_some_and(|h| h.cloud.starts_with("openrouter:"))
+            && !c.local_only()
+            && c.providers.openrouter.enabled,
         "OpenRouter interdit par la politique"
     );
     let base = c.providers.openrouter.base_url.trim_end_matches('/');
@@ -105,4 +111,4 @@ pub async fn manual(s: &Services) -> Result<Value> {
     Ok(v)
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

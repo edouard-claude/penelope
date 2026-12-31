@@ -231,7 +231,21 @@ impl Config {
             {
                 return Err(KernelError::config("créneaux, sortie ou marge invalides"));
             }
+            if let Some(model) = &h.chatgpt
+                && !model.strip_prefix("codex:").is_some_and(|slug| {
+                    !slug.is_empty()
+                        && slug.len() <= 128
+                        && slug
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                })
+            {
+                return Err(KernelError::config(
+                    "models.routing.hybrid.chatgpt exige codex:<slug>",
+                ));
+            }
             if h.mode == HybridMode::Balanced
+                && (h.chatgpt.is_none() || !h.cloud.is_empty() || h.prefer_cloud)
                 && (!h.cloud.starts_with("openrouter:")
                     || check_model_id(&h.cloud).is_err()
                     || !self.providers.openrouter.enabled

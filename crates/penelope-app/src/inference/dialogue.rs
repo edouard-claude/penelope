@@ -20,6 +20,11 @@ enum Purpose {
     Fallback(Reason),
 }
 
+enum Transport {
+    OpenRouter(Box<OpenRouterProvider>),
+    ChatGpt,
+}
+
 struct Dialogue {
     s: Arc<Services>,
     sid: String,
@@ -29,7 +34,7 @@ struct Dialogue {
     grant: InferenceGrant,
     purpose: Purpose,
     run: Option<String>,
-    transport: OpenRouterProvider,
+    transport: Transport,
     calls: Mutex<Vec<ToolCall>>,
     advertised: Mutex<Vec<String>>,
     prepared: Mutex<Option<String>>,
@@ -52,9 +57,19 @@ impl Dialogue {
         words: &str,
         purpose: Purpose,
         run: Option<&str>,
+        registration: Option<&str>,
     ) -> Result<Self> {
         let revision = selection::revision(s, sid).await?;
-        let q = quote(s, sid, words).await?;
+        let q = if let Some(registration) = registration {
+            let q = plan::quote(s, sid, words).await?;
+            ensure!(
+                q.body["registration"] == registration,
+                "connexion ChatGPT modifiée"
+            );
+            q
+        } else {
+            quote(s, sid, words).await?
+        };
         let cfg = s.config.config();
         let h = cfg
             .models
@@ -86,15 +101,21 @@ impl Dialogue {
             .clone();
         ensure!(grants.next().is_none(), "droits ambigus");
         ensure!(safe(words), "contenu exclu");
-        let key = s
-            .platform
-            .secrets
-            .expand(&cfg.providers.openrouter.api_key)
-            .map_err(|_| anyhow::anyhow!("clé OpenRouter indisponible"))?;
-        ensure!(!key.is_empty(), "clé OpenRouter absente");
-        penelope_observe::register_secret(&key);
-        let transport = OpenRouterProvider::new(&q.base, key, s.catalog.clone())?
-            .with_routing(q.body["provider"].clone());
+        let transport = if registration.is_some() {
+            Transport::ChatGpt
+        } else {
+            let key = s
+                .platform
+                .secrets
+                .expand(&cfg.providers.openrouter.api_key)
+                .map_err(|_| anyhow::anyhow!("clé OpenRouter indisponible"))?;
+            ensure!(!key.is_empty(), "clé OpenRouter absente");
+            penelope_observe::register_secret(&key);
+            Transport::OpenRouter(Box::new(
+                OpenRouterProvider::new(&q.base, key, s.catalog.clone())?
+                    .with_routing(q.body["provider"].clone()),
+            ))
+        };
         Ok(Self {
             s: s.clone(),
             sid: sid.into(),
@@ -119,7 +140,12 @@ impl Dialogue {
             "choix révoqué"
         );
         ensure!(
-            self.quote == priced(s, &self.sid, &self.words, false).await?,
+            self.quote
+                == if matches!(self.transport, Transport::ChatGpt) {
+                    plan::quote(s, &self.sid, &self.words).await?
+                } else {
+                    priced(s, &self.sid, &self.words, false).await?
+                },
             "export modifié"
         );
         if self.purpose == Purpose::Child {
@@ -182,6 +208,12 @@ impl Dialogue {
         )
     }
     fn history_key(&self) -> String {
+        if let Some(registration) = self.quote.body.get("registration") {
+            return format!(
+                "inference.history.{}",
+                canonical_hash(&json!([self.sid, self.grant, self.run, registration]))
+            );
+        }
         format!(
             "inference.history.{}",
             canonical_hash(&json!([self.sid, self.grant, self.run]))
@@ -214,6 +246,14 @@ impl Dialogue {
         req.modalities.clear();
         req.max_tokens = Some(resources.output_tokens);
         req.stream = true;
+        if matches!(self.transport, Transport::ChatGpt) {
+            req.tools.retain(|t| {
+                !matches!(t.name.as_str(), "sub_agent_spawn" | "tool_search")
+                    && t.name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            });
+        }
         req.tools
             .retain(|t| self.grant.tools.contains(&t.name) && safe(&json!(t).to_string()));
         ensure!(
@@ -294,11 +334,21 @@ impl Dialogue {
         }
         req.messages = messages;
         for n in 0..=history {
-            let mut body = penelope_llm::provider::to_openai_body(req);
-            body["provider"] = self.quote.body["provider"].clone();
+            let body = if matches!(self.transport, Transport::ChatGpt) {
+                penelope_llm::codex::plan::body(req)
+            } else {
+                let mut body = penelope_llm::provider::to_openai_body(req);
+                body["provider"] = self.quote.body["provider"].clone();
+                body
+            };
             ensure!(safe(&body.to_string()), "export sensible refusé");
             if penelope_llm::render::measure(&body, self.quote.window, resources.margin_tokens)
                 .total()
+                .saturating_add(if matches!(self.transport, Transport::ChatGpt) {
+                    u64::from(resources.output_tokens)
+                } else {
+                    0
+                })
                 <= self.quote.window
             {
                 *self.prepared.lock().await = Some(canonical_hash(&json!(req)));
@@ -314,13 +364,20 @@ impl Dialogue {
 #[async_trait::async_trait]
 impl Provider for Dialogue {
     fn name(&self) -> &str {
-        "openrouter"
+        if matches!(self.transport, Transport::ChatGpt) {
+            "chatgpt"
+        } else {
+            "openrouter"
+        }
     }
     async fn fetch_models(&self) -> penelope_llm::Result<Vec<ModelInfo>> {
         Err(denied("catalogue manuel uniquement"))
     }
     async fn prepare_chat(&self, req: &mut ChatRequest) -> penelope_llm::Result<Option<f64>> {
         self.project(req).await.map_err(denied)?;
+        if matches!(self.transport, Transport::ChatGpt) {
+            plan::prepare(&self.s, &self.quote).await.map_err(denied)?;
+        }
         Ok(Some(self.quote.ceiling))
     }
     async fn chat_stream(
@@ -336,6 +393,12 @@ impl Provider for Dialogue {
             .inference
             .preference(&self.sid, self.s.clock.now_ms(), self.s.config.generation())
             .await;
+        // Serialize only up to the first poll, so logout and rotation cannot race dispatch.
+        let credentials = if matches!(self.transport, Transport::ChatGpt) {
+            Some(self.s.inference.plan.gate.lock().await)
+        } else {
+            None
+        };
         self.current().await.map_err(denied)?;
         if cancel.is_cancelled() {
             return Err(denied("annulation avant départ"));
@@ -343,8 +406,16 @@ impl Provider for Dialogue {
         if !self.sent.lock().await.insert(canonical_hash(&json!(req))) {
             return Err(denied("rendu déjà envoyé pour ce tour"));
         }
-        let mut send = Box::pin(self.transport.chat_stream(req, cancel.clone()));
+        let mut send = Box::pin(async {
+            match &self.transport {
+                Transport::ChatGpt => plan::send(&self.s, &self.quote, req, cancel.clone()).await,
+                Transport::OpenRouter(transport) => {
+                    transport.chat_stream(req, cancel.clone()).await
+                }
+            }
+        });
         let first = futures::poll!(&mut send);
+        drop(credentials);
         drop(guard);
         match first {
             std::task::Poll::Ready(r) => r,
@@ -359,7 +430,10 @@ impl Provider for Dialogue {
                 }
             },
         }
-        .map_err(|_| {
+        .map_err(|e| {
+            if matches!(self.transport,Transport::ChatGpt) {
+                return e;
+            }
             LlmError::new(
                 LlmErrorKind::Other,
                 "départ OpenRouter incertain, coût possible, aucun rejeu",
@@ -368,6 +442,10 @@ impl Provider for Dialogue {
         })
     }
     async fn observe_chat(&self, r: &mut ChatResponse) {
+        if matches!(self.transport, Transport::ChatGpt) {
+            r.cost_usd = 0.;
+            r.cost_estimated = false;
+        }
         if r.cost_estimated || !r.cost_usd.is_finite() || r.cost_usd < 0. {
             r.cost_usd = self.quote.ceiling;
             r.cost_estimated = true;
@@ -507,30 +585,40 @@ async fn remote(s: &Arc<Services>, turn: &Turn, run: Option<&str>) -> Result<Opt
     let words = penelope_observe::injection::composed_request(raw).unwrap_or(raw);
     let voice = turn.payload.get("voice").is_some();
     let choice = t["mode"].as_str();
-    if choice.is_some() {
+    let registration = t["registration"].as_str();
+    if let Some(choice) = choice {
+        ensure!(
+            choice.starts_with("codex") == registration.is_some(),
+            "inscription incohérente"
+        );
         ensure!(
             t["digest"] == canonical_hash(&json!(words))
                 && t["revision"] == selection::revision(s, sid).await?
-                && t["model"] == h.cloud
+                && t["model"]
+                    == if registration.is_some() {
+                        h.chatgpt.as_deref().context("Codex indisponible")?
+                    } else {
+                        &h.cloud
+                    }
                 && t["generation"] == s.config.generation()
                 && t["expires"].as_i64().is_some_and(|n| n > s.clock.now_ms()),
             "choix révoqué ou expiré"
         );
     }
     if voice {
-        if choice != Some("dialogue")
-            || selection::mode(s, sid).await? != "dialogue"
+        if !matches!(choice, Some("dialogue" | "codex"))
+            || Some(selection::mode(s, sid).await?.as_str()) != choice
             || turn.payload["voice"]["live"] != true
         {
             return Ok(None);
         }
-        return match Dialogue::new(s, sid, words, Purpose::Voice, None).await {
+        return match Dialogue::new(s, sid, words, Purpose::Voice, None, registration).await {
             Ok(d) => Ok(Some(d)),
             Err(_) => Ok(None),
         };
     }
     if let Some(id) = run
-        && choice != Some("single")
+        && !matches!(choice, Some("single" | "codex-once"))
     {
         let m = selection::mission(s, sid).await?;
         if m["id"] == id {
@@ -541,9 +629,16 @@ async fn remote(s: &Arc<Services>, turn: &Turn, run: Option<&str>) -> Result<Opt
                 .await?
                 .filter(|m| m.public_id().as_deref() == Some(id))
                 .context("mission remplacée")?;
-            return Dialogue::new(s, sid, &mission.goal, Purpose::Mission, run)
-                .await
-                .map(Some);
+            return Dialogue::new(
+                s,
+                sid,
+                &mission.goal,
+                Purpose::Mission,
+                run,
+                m["registration"].as_str(),
+            )
+            .await
+            .map(Some);
         }
     }
     let Some(mode) = choice else { return Ok(None) };
@@ -562,7 +657,7 @@ async fn remote(s: &Arc<Services>, turn: &Turn, run: Option<&str>) -> Result<Opt
         } else {
             Reason::CapacityUnknown
         };
-        let remote = Dialogue::new(s, sid, words, Purpose::Fallback(reason), run)
+        let remote = Dialogue::new(s, sid, words, Purpose::Fallback(reason), run, None)
             .await
             .ok();
         if tools {
@@ -575,8 +670,11 @@ async fn remote(s: &Arc<Services>, turn: &Turn, run: Option<&str>) -> Result<Opt
         }
         return Ok(remote);
     }
-    ensure!(matches!(mode, "dialogue" | "single"), "choix inconnu");
-    Dialogue::new(s, sid, words, Purpose::Chat, run)
+    ensure!(
+        matches!(mode, "dialogue" | "single" | "codex" | "codex-once"),
+        "choix inconnu"
+    );
+    Dialogue::new(s, sid, words, Purpose::Chat, run, registration)
         .await
         .map(Some)
 }
@@ -707,12 +805,12 @@ pub async fn child(
 ) -> Result<Arc<dyn Provider>> {
     let parent = if let Some(id) = run {
         let m = selection::mission(s, sid).await?;
-        m["id"] == id && m["remote"] == true
+        m["id"] == id && m["remote"] == true && m["registration"].is_null()
     } else {
         selection::mode(s, sid).await? == "dialogue"
     };
     ensure!(parent, "parent local");
-    let d = Dialogue::new(s, sid, words, Purpose::Child, run).await?;
+    let d = Dialogue::new(s, sid, words, Purpose::Child, run, None).await?;
     ensure!(model == d.quote.model, "délégation hors périmètre");
     let key = d.delegation_key(words);
     let now = s.clock.now_ms();

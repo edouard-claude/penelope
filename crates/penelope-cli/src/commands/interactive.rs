@@ -96,25 +96,48 @@ pub(super) async fn model_auth(cli: &Cli, provider: String) -> CliResult<()> {
     let start = call(
         &socket,
         m::MODEL_AUTH,
-        json!({"provider": provider, "action": "start"}),
+        json!({"provider": provider, "action": "start", "interactive":true}),
     )
     .await?;
-    println!(
-        "🔐 Ouvrir {}
+    if start["provider"] == "chatgpt" {
+        println!(
+            "Continuer avec ChatGPT dans le navigateur de ce Mac (3 min)\n{}",
+            start["url"].as_str().unwrap_or_default()
+        );
+        println!(
+            "Les demandes utiliseront le quota et les éventuels crédits ChatGPT du compte choisi."
+        );
+    } else {
+        println!(
+            "🔐 Ouvrir {}
    et saisir le code : {}
 ",
-        start["url"].as_str().unwrap_or_default(),
-        start["user_code"].as_str().unwrap_or_default()
-    );
-    println!("J'attends la validation (quinze minutes)…");
+            start["url"].as_str().unwrap_or_default(),
+            start["user_code"].as_str().unwrap_or_default()
+        );
+        println!("J'attends la validation (quinze minutes)…");
+    }
     // L'attente dure autant que le propriétaire : pas de délai côté client.
     crate::client::set_timeout(Some(0));
     let done = call(
         &socket,
         m::MODEL_AUTH,
-        json!({"provider": provider, "action": "wait"}),
+        json!({"provider": provider, "action": "wait","interactive":true}),
     )
     .await?;
+    if done["provider"] == "chatgpt" {
+        println!(
+            "{}",
+            if done["plan_authorized"] != true {
+                "Connecté, utilisation du forfait refusée."
+            } else if done["conversational"] != true {
+                "Connecté, modèle à vérifier avec model auth chatgpt --status."
+            } else {
+                "ChatGPT connecté. Sélectionner Codex dans la conversation."
+            }
+        );
+        return Ok(());
+    }
     println!(
         "✅ Connecté : plan {}, compte {}",
         done["plan"].as_str().unwrap_or("?"),

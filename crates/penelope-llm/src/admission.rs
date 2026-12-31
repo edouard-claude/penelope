@@ -48,6 +48,7 @@ pub enum Target {
     #[default]
     Mlx,
     OpenRouter,
+    Codex,
 }
 pub fn decide(target: Target, local: Reason, export: Export, cancelled: bool) -> Decision {
     use Decision::*;
@@ -57,7 +58,7 @@ pub fn decide(target: Target, local: Reason, export: Export, cancelled: bool) ->
     match target {
         Target::Mlx if local == Reason::LocalReady => RunLocal,
         Target::Mlx => WaitLocal(local),
-        Target::OpenRouter => match export {
+        Target::OpenRouter | Target::Codex => match export {
             Export::Forbidden => Refused(Reason::ExportForbidden),
             Export::UnknownPrice => Refused(Reason::PriceUnknown),
             Export::OverBudget => Refused(Reason::BudgetExceeded),

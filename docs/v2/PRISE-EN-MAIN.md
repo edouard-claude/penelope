@@ -8,7 +8,7 @@ Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Rust 1
 
 Pour les seuls binaires, lancer `cargo build --locked -p penelope-cli -p penelope-gateway-telegram -p penelope-companion --features penelope-companion/host`. Aucun interpréteur ni poids requis. Pour dialoguer en mode passif, fournir un endpoint compatible sur 127.0.0.1:18282/v1 ou préparer [MLX](QWEN.md). La voix exige un endpoint audio sur le port 18283. Pour un profil autonome hors coexistence, utiliser le CLI avec `--home` et le fournisseur HTTP configuré, sans installer ces moteurs.
 
-Le profil d’exemple est local uniquement. Le lanceur passif reste confiné. Sur un profil actif, le [dialogue hybride](#inférence) exige une configuration explicite. Les réglages Codex ne branchent aucun transport conversationnel dans le daemon V2.
+Le profil d’exemple est local uniquement. Le lanceur passif reste confiné. Sur un profil actif, le [dialogue hybride](#inférence) exige une configuration explicite. Pour utiliser le forfait ChatGPT, suivre [Codex via ChatGPT](#codex-via-chatgpt).
 
 ## Démarrage passif
 
@@ -107,10 +107,51 @@ Dans un fil, utiliser `penelope --home "$r" session model status --session "$sid
 | `auto-tools` | Pour un travail outillé, exiger les capacités déclarées et, si repli, des outils explicitement autorisés. |
 | `ask`, `refuse` | Sur le même constat, proposer un choix explicite ou arrêter avant envoi. Renvoyer la demande après sélection. |
 | `private` | Verrou local persistant pour le projet. Le choix d’un fournisseur ne le lève pas. |
-| `codex` | Signale l’indisponibilité sans remplacer l’abonnement par une API payante. |
+| `codex` | Sélectionne le forfait ChatGPT pour le fil. Utiliser `codex-once` pour le prochain message ou `mission-codex` pour la mission active. |
 
-Un droit appartient au profil propriétaire. Omettre `session` étend le droit au projet. Ajouter `mission` pour le borner à un identifiant. Les droits qui se chevauchent sont refusés. Retirer le droit et recharger pour le révoquer. Revenir sur MLX invalide les choix distants du fil. Une requête partie reste potentiellement facturable. Aucun rejeu automatique du dialogue distant. La réservation commune couvre la fenêtre entière en entrée et le maximum de sortie. Un coût absent est compté au plafond. Une réponse perdue appelle un rapprochement manuel.
+Un droit appartient au profil propriétaire. Omettre `session` étend le droit au projet. Ajouter `mission` pour le borner à un identifiant. Les droits qui se chevauchent sont refusés. Retirer le droit et recharger pour le révoquer. Revenir sur MLX invalide les choix distants du fil. Une requête partie reste potentiellement facturable. Aucun rejeu automatique du dialogue distant. Pour OpenRouter, la réservation commune couvre la fenêtre entière en entrée et le maximum de sortie. Un coût absent est compté au plafond. Une réponse perdue appelle un rapprochement manuel.
 
-Le dialogue transmet le texte direct et, si `history`, uniquement les échanges déjà autorisés encore présents dans le fil. La compaction reste locale. Les plus anciens extraits sont retirés si nécessaire. Les médias, consignes internes, rappels mémoire et données marquées sensibles restent locaux. Les détecteurs de secrets ne sont pas infaillibles. Ne saisir que du contenu exportable. `tools` autorise les schémas nommés et `results` leurs résultats filtrés. Les décisions d’exécution restent locales. Un enfant distant exige en plus `children`, `autonomous`, l’outil `sub_agent_spawn` et une délégation unique du parent vers la même cible. Le mode voix permet STT et TTS locaux avec le dialogue distant sur transcription finale en direct si `transcripts` est actif. Aucun audio brut ne part vers OpenRouter.
+Le dialogue transmet le texte direct et, si `history`, uniquement les échanges déjà autorisés encore présents dans le fil. La compaction reste locale. Les plus anciens extraits sont retirés si nécessaire. Les médias, consignes internes, rappels mémoire et données marquées sensibles restent locaux. Les détecteurs de secrets ne sont pas infaillibles. Ne saisir que du contenu exportable. `tools` autorise les schémas nommés et `results` leurs résultats filtrés. Les décisions d’exécution restent locales. Un enfant distant exige en plus `children`, `autonomous`, l’outil `sub_agent_spawn` et une délégation unique du parent vers la même cible. Le mode voix permet STT et TTS locaux avec le dialogue distant sur transcription finale en direct si `transcripts` est actif. Aucun audio brut ne part vers le fournisseur de dialogue.
 
-L’[authentification Codex](https://developers.openai.com/codex/auth/) ne documente pas de droit générique au backend historique via un abonnement. [App Server](https://developers.openai.com/codex/app-server/) pilote des fils et tours Codex. Son adoption demanderait une décision sur la boucle d’agent et les outils. Il n’existe donc aucun interrupteur de dialogue Codex validé pour cette version.
+### Codex via ChatGPT
+
+Dans le sélecteur V2, Codex désigne le [forfait ChatGPT pour les applications locales](https://developers.openai.com/siwc/token-sharing-open-source/). Le daemon envoie le tour filtré à Responses. Pénélope exécute les outils dans sa boucle habituelle. Aucun App Server, processus Codex CLI, jeton V1 ou clé API OpenAI n’intervient. Cette intégration en préversion a été testée sur des serveurs simulés. L’accès réel dépend des droits du compte, de l’espace de travail et du modèle.
+
+Sur un profil V2 actif, conserver les tables de ressources et le modèle local existants. Laisser le fournisseur historique `providers.codex.enabled` désactivé. Pour utiliser uniquement MLX et ChatGPT, désactiver aussi `providers.openrouter.enabled` et retirer `cloud` de la table hybride. Pour garder également OpenRouter, ajouter seulement la ligne `chatgpt` à la table équilibrée existante et un droit distinct.
+
+```toml
+[models.routing.hybrid]
+mode = "balanced"
+local = "local:default_model"
+chatgpt = "codex:example"
+export_projects = ["personal"]
+
+[[models.routing.hybrid.grants]]
+project = "personal"
+session = "SESSION_DE_TEST"
+model = "codex:example"
+endpoint = "https://api.openai.com/v1"
+expires_ms = 1
+max_call_usd = 0.0
+```
+
+Le modèle est fictif et le droit expiré. Sur le Mac du daemon, avec `r` égal au répertoire du profil V2, recharger puis ouvrir le lien dans le navigateur de ce même Mac sous trois minutes. Le retour OAuth écoute sur un port éphémère de `127.0.0.1`.
+
+```sh
+penelope --home "$r" config reload
+penelope --home "$r" model auth chatgpt
+penelope --home "$r" model auth chatgpt --status
+```
+
+Vérifier `plan_authorized`, choisir un `slug` dans `models` et remplacer les deux occurrences de `example`. Renseigner la session et une échéance UTC en millisecondes. Recharger. Le catalogue indique les modèles visibles. Seul un appel réel confirme leur disponibilité. Pour le mettre à jour explicitement, utiliser `model auth chatgpt --refresh`.
+
+```sh
+penelope --home "$r" config reload
+penelope --home "$r" session model codex-once --session "$sid"
+```
+
+« Utilise Codex pour cette demande » arme le prochain message écrit pendant deux minutes. « Passe sur Codex » concerne le fil. « Mission Codex » exige `autonomous = true`. « Repasse sur MLX » retire ces choix. Les transcriptions en direct exigent `transcripts`. Les fonctions locales autorisées sont regroupées dans le namespace `penelope`. Les enfants distants, les outils hébergés et le repli automatique vers ChatGPT restent désactivés.
+
+Une [inscription OAuth](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) par profil. Le daemon vérifie l’identité signée et les permissions, conserve les justificatifs dans le coffre et renouvelle l’accès à l’approche de l’expiration. `model auth chatgpt --logout` retire les jetons et conserve l’association pour une reconnexion au même compte. Si `revoked` est faux, vérifier la révocation dans ChatGPT. En mode local strict, aucune requête de révocation ne part.
+
+Le montant de 0 USD représente l’absence de dépense API séparée. Le quota et les éventuels crédits ChatGPT restent applicables. La réserve de sortie est locale, car [Responses sur forfait](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) refuse `max_output_tokens`. Aucun passage automatique à une clé payante ni rejeu après erreur, limite ou coupure. Seul `response.completed` valide le flux.

@@ -258,7 +258,7 @@ async fn hundred_local_streams_saturation_shutdown_and_background() {
     );
 }
 
-async fn read_http(sock: &mut tokio::net::TcpStream) -> String {
+pub(crate) async fn read_http(sock: &mut tokio::net::TcpStream) -> String {
     let mut buffer = Vec::new();
     loop {
         let n = sock.read_buf(&mut buffer).await.unwrap();
@@ -611,7 +611,7 @@ async fn cancelled_before_local_headers_releases_slot() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
 }
 
-struct Local;
+pub(crate) struct Local;
 #[async_trait::async_trait]
 impl crate::ports::ProviderSource for Local {
     async fn provider_for(&self, id: &str) -> Result<Arc<dyn penelope_llm::Provider>, String> {
@@ -622,7 +622,11 @@ impl crate::ports::ProviderSource for Local {
         None
     }
 }
-async fn route_turn(s: &Arc<Services>, sid: &str, text: &str) -> penelope_kernel::turn::Turn {
+pub(crate) async fn route_turn(
+    s: &Arc<Services>,
+    sid: &str,
+    text: &str,
+) -> penelope_kernel::turn::Turn {
     assert!(owner(s, sid, text).await.unwrap().is_none());
     let mut value = json!({"text":text});
     crate::inference::attach(s, sid, &mut value).await;

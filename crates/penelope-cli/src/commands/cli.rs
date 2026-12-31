@@ -516,7 +516,7 @@ pub enum SessionCmd {
         session: String,
         usd: Option<String>,
     },
-    /// Cible du fil, `mlx`, `openrouter`, `once`, `status`, `refresh`, « Autoriser ID » ou « Refuser ID ».
+    /// Cible du fil, `mlx`, `dialogue`, `codex`, `codex-once`, `mission-codex`, `status` ou `refresh`.
     Model {
         alias: Option<String>,
         #[arg(long)]
@@ -641,7 +641,7 @@ pub enum ModelCmd {
     /// Profils : basculer, créer, dupliquer, renommer, supprimer, régler la garde Codex.
     #[command(subcommand)]
     Profile(ProfileCmd),
-    /// Connecte un fournisseur à compte (`codex` : abonnement ChatGPT).
+    /// Connecte ChatGPT en mode hybride via `model auth chatgpt`.
     Auth {
         /// Fournisseur à connecter.
         #[arg(default_value = "codex")]
@@ -652,6 +652,9 @@ pub enum ModelCmd {
         /// Affiche l'état de la connexion, sans rien changer.
         #[arg(long)]
         status: bool,
+        /// Actualise le catalogue du compte ChatGPT.
+        #[arg(long, conflicts_with_all=["status","logout"])]
+        refresh: bool,
     },
 }
 

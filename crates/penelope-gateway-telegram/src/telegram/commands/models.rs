@@ -58,6 +58,7 @@ impl TelegramGateway {
                     let params = json!({"provider": provider, "action": action});
                     match (action, rpc.call(m::MODEL_AUTH, params).await) {
                         (_, Err(e)) => format!("❌ {e}"),
+                        ("logout",Ok(ref v)) if v["provider"]=="chatgpt" && v["revoked"]!=true => "Connexion locale effacée. Révocation distante non confirmée.".into(),
                         ("logout", Ok(_)) => {
                             format!("🔌 `{provider}` déconnecté : jeton révoqué et oublié.")
                         }

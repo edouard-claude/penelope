@@ -748,7 +748,9 @@ pub async fn refresh_loop(s: Arc<Services>, messenger: Slot<dyn Messenger>) {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        if s.config.config().local_only() || !s.config.config().providers.codex.enabled {
+        if s.config.config().models.routing.hybrid.is_some()
+            || !s.config.config().providers.codex.enabled
+        {
             continue;
         }
         // Les jauges du plan sont lues à chaque réponse ; l'alerte part d'ici, une fois

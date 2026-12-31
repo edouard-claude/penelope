@@ -186,17 +186,21 @@ pub async fn list(s: &Services, filter: Option<&str>) -> Value {
         "classifier_model": cfg.role_model("classifier").unwrap_or_else(|| "?".into()),
         "fallback": cfg.models.active().fallback.clone(),
     });
-    let codex = match crate::codex_auth::status(s).ok().flatten() {
-        Some(st) => json!({
-            "connected": st.connected,
-            "plan": st.plan,
-            "account": st.account,
-            "disconnected": st.disconnected,
-            "quota": crate::codex_quota::snapshot(s)
-                .await
-                .map(|q| crate::codex_quota::gauge_line(&q, s.clock.now_ms())),
-        }),
-        None => Value::Null,
+    let codex = if cfg.models.routing.hybrid.is_some() {
+        penelope_app::inference::plan::summary(s)
+    } else {
+        match crate::codex_auth::status(s).ok().flatten() {
+            Some(st) => json!({
+                "connected": st.connected,
+                "plan": st.plan,
+                "account": st.account,
+                "disconnected": st.disconnected,
+                "quota": crate::codex_quota::snapshot(s)
+                    .await
+                    .map(|q| crate::codex_quota::gauge_line(&q, s.clock.now_ms())),
+            }),
+            None => Value::Null,
+        }
     };
     let deviations = penelope_app::model_route::watch(s).recent().await;
     json!({

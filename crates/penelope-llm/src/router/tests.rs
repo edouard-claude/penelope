@@ -271,6 +271,7 @@ fn hybrid_config() -> Config {
         mode: penelope_kernel::config::HybridMode::Balanced,
         local: "local:assistant".into(),
         cloud: "openrouter:vendor/think".into(),
+        chatgpt: None,
         resources: Default::default(),
         export_projects: vec![],
         grants: vec![],

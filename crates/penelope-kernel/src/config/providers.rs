@@ -466,6 +466,9 @@ pub struct HybridRouting {
     pub local: String,
     #[serde(default)]
     pub cloud: String,
+    /// Optional ChatGPT subscription model, independent of the legacy Codex adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chatgpt: Option<String>,
     #[serde(default)]
     pub max_usd_per_million: f64,
     #[serde(default)]
@@ -614,6 +617,7 @@ fn memory_stays_local_even_with_an_override() {
             mode,
             local: "local:assistant".into(),
             cloud: "openrouter:vendor/think".into(),
+            chatgpt: None,
             resources: Default::default(),
             export_projects: vec![],
             grants: vec![],

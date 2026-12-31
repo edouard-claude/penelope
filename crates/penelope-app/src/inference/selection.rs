@@ -94,8 +94,15 @@ pub(super) async fn select(s: &Services, sid: &str, which: &str, p: &mut Prefere
         *p = Preference::default();
         return Ok(());
     }
-    if which == "codex" {
-        anyhow::bail!("Codex indisponible pour le dialogue. Aucun remplacement API.")
+    if which.starts_with("codex") {
+        plan::session(s)?;
+        *p = Preference::default();
+        if which == "codex-once" {
+            p.next = Some((s.clock.now_ms() + 120_000, "codex-once"));
+        } else {
+            persist(s, sid, which).await?;
+        }
+        return Ok(());
     }
     if which == "private" {
         let (project, _) = binding(s, sid).await?;
@@ -110,11 +117,17 @@ pub(super) async fn select(s: &Services, sid: &str, which: &str, p: &mut Prefere
         if which == "mission" {
             catalog_refresh::endpoint(s)?;
         }
+        let registration = if which == "mission-codex" {
+            Some(plan::session(s)?)
+        } else {
+            None
+        };
         let current = mode(s, sid).await?;
         persist(s, sid, &current).await?;
         s.kv_set(
             &format!("inference.mission.{sid}"),
-            &json!({"id":id,"remote":which=="mission"}).to_string(),
+            &json!({"id":id,"remote":which!="mission-local","registration":registration})
+                .to_string(),
         )
         .await?;
     } else {
@@ -127,7 +140,7 @@ pub(super) async fn select(s: &Services, sid: &str, which: &str, p: &mut Prefere
     }
     *p = Preference::default();
     if which == "single" {
-        p.next = Some(s.clock.now_ms() + 120_000);
+        p.next = Some((s.clock.now_ms() + 120_000, "single"));
     }
     Ok(())
 }
@@ -145,12 +158,11 @@ pub(super) async fn stage(
     mode: &str,
     text: &str,
 ) -> Result<()> {
-    let mode = if p.next.take().is_some() {
-        "single"
-    } else {
-        mode
-    };
-    if !matches!(mode, "dialogue" | "single" | "auto" | "auto-tools") {
+    let mode = p.next.take().map_or(mode, |(_, choice)| choice);
+    if !matches!(
+        mode,
+        "dialogue" | "single" | "codex" | "codex-once" | "auto" | "auto-tools"
+    ) {
         return Ok(());
     }
     let cfg = s.config.config();
@@ -166,7 +178,15 @@ pub(super) async fn stage(
     let generation = s.config.generation();
     let expires = s.clock.now_ms() + 120_000;
     let (_, binding) = binding(s, sid).await?;
-    let route = json!({"binding":binding,"mode":mode,"revision":revision(s,sid).await?,"generation":generation,"expires":expires,"model":h.cloud,"digest":digest});
+    let (model, registration) = if mode.starts_with("codex") {
+        (
+            h.chatgpt.as_ref().context("Codex indisponible")?,
+            Some(plan::session(s)?),
+        )
+    } else {
+        (&h.cloud, None)
+    };
+    let route = json!({"registration":registration,"binding":binding,"mode":mode,"revision":revision(s,sid).await?,"generation":generation,"expires":expires,"model":model,"digest":digest});
     p.pending.push(Ticket {
         digest,
         expires,
@@ -176,13 +196,14 @@ pub(super) async fn stage(
     Ok(())
 }
 pub(crate) async fn attach_voice(s: &Services, sid: &str, payload: &mut Value) -> Result<()> {
-    if mode(s, sid).await? == "dialogue" {
+    let selected = mode(s, sid).await?;
+    if matches!(selected.as_str(), "dialogue" | "codex") {
         let mut p = Preference::default();
         stage(
             s,
             sid,
             &mut p,
-            "dialogue",
+            &selected,
             payload["text"].as_str().context("transcription absente")?,
         )
         .await?;
@@ -221,7 +242,24 @@ pub(super) async fn describe(
     };
     let m = mission(s, sid).await?;
     let available = !cfg.local_only() && catalog_refresh::endpoint(s).is_ok();
-    let quote = if available {
+    status["openrouter"] = json!(available);
+    let using_plan = mode.starts_with("codex");
+    let plan_quote = if !cfg.local_only() && h.chatgpt.is_some() {
+        plan::quote(s, sid, "?").await.ok()
+    } else {
+        None
+    };
+    let plan_status = if let Some(q) = &plan_quote {
+        status["chatgpt"] = json!({"model":q.model,"window":q.window});
+        "connecté, quota du forfait"
+    } else if !cfg.local_only() && h.chatgpt.is_some() {
+        "vérifier model auth chatgpt --status"
+    } else {
+        "indisponible"
+    };
+    let quote = if using_plan {
+        plan_quote
+    } else if available {
         quote(s, sid, "?").await.ok()
     } else {
         None
@@ -231,9 +269,11 @@ pub(super) async fn describe(
         .iter()
         .filter(|g| {
             quote.as_ref().is_some_and(|q| {
-                q.project == g.project && q.base == g.endpoint && q.ceiling <= g.max_call_usd
+                q.project == g.project
+                    && q.model == g.model
+                    && q.base == g.endpoint
+                    && q.ceiling <= g.max_call_usd
             }) && g.mission.is_none()
-                && g.model == h.cloud
                 && g.session.as_deref().is_none_or(|id| id == sid)
                 && g.expires_ms > s.clock.now_ms()
         })
@@ -247,7 +287,10 @@ pub(super) async fn describe(
         status["remote_window"] = json!(q.window);
         status["remote_ceiling_usd"] = json!(q.ceiling);
         status["remote_parameters"] = q.parameters;
-        if matches!(mode, "dialogue" | "single" | "export") {
+        if matches!(
+            mode,
+            "dialogue" | "single" | "export" | "codex" | "codex-once"
+        ) {
             status["window"] = json!(q.window);
         }
     }
@@ -262,6 +305,8 @@ pub(super) async fn describe(
         .collect();
     status["local_aliases"] = json!(locals);
     let choice = match mode {
+        "codex" => "Dialogue ChatGPT",
+        "codex-once" => "ChatGPT pour un tour",
         "dialogue" => "Dialogue distant",
         "single" => "Dialogue pour un tour",
         "auto" => "Auto",
@@ -279,18 +324,21 @@ pub(super) async fn describe(
         .as_bool()
         .filter(|_| live.as_deref().is_some_and(|id| m["id"] == id))
     {
+        Some(true) if m["registration"].is_string() => "Codex",
         Some(true) => "OpenRouter",
         Some(false) => "MLX",
         None => "défaut",
     };
-    let cloud = if !available {
+    let cloud = if using_plan {
+        "hors sélection"
+    } else if !available {
         "interdit"
     } else if !grant {
         "droit, tarif ou budget à vérifier"
     } else {
         "droit valide, accès réseau et clé non testés"
     };
-    status["dialogue"] = json!(available && grant);
+    status["dialogue"] = json!((available || using_plan) && grant);
     status["route"] = json!(mode);
     status["mission"] = json!(task);
     let why = s
@@ -303,7 +351,7 @@ pub(super) async fn describe(
         .as_u64()
         .map_or_else(|| "inconnu".to_string(), |n| n.to_string());
     Ok(format!(
-        "{choice} · MLX {} · OpenRouter {} ({cloud}) · Codex indisponible · alias {aliases} · contexte {window} · mission {task} · {spent:.4} USD · {why}",
+        "{choice} · MLX {} · OpenRouter {} ({cloud}) · Codex {plan_status} · alias {aliases} · contexte {window} · mission {task} · {spent:.4} USD · {why}",
         h.local, h.cloud
     ))
 }

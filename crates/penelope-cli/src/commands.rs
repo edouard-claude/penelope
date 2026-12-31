@@ -142,7 +142,8 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             provider,
             logout,
             status,
-        }) if !cli.json && !*logout && !*status => {
+            refresh,
+        }) if !cli.json && !*logout && !*status && !*refresh => {
             return model_auth(&cli, provider.clone()).await;
         }
         _ => {}

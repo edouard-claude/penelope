@@ -588,6 +588,7 @@ pub fn codex_error(status: u16, body: &str, headers: &reqwest::header::HeaderMap
 }
 
 mod models;
+pub mod plan;
 mod request;
 mod response;
 pub use models::*;

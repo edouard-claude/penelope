@@ -42,8 +42,14 @@ fn inference_allowed(cfg: &Value, active: bool) -> bool {
     match h["mode"].as_str() {
         Some("offline" | "local_only") => cloud["enabled"] == false,
         Some("balanced") => {
-            active
-                && cloud["enabled"] == true
+            let plan_only = cloud["enabled"] == false
+                && h["cloud"].as_str().unwrap_or_default().is_empty()
+                && h["prefer_cloud"] != true
+                && h["chatgpt"].as_str().is_some_and(|id| {
+                    id.strip_prefix("codex:")
+                        .is_some_and(|slug| !slug.is_empty())
+                });
+            let router = cloud["enabled"] == true
                 && cloud["base_url"]
                     .as_str()
                     .unwrap_or("https://openrouter.ai/api/v1")
@@ -52,7 +58,9 @@ fn inference_allowed(cfg: &Value, active: bool) -> bool {
                 && h["cloud"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("openrouter:"))
-                && h["max_usd_per_million"].as_f64().is_some_and(|n| n > 0.)
+                && h["max_usd_per_million"].as_f64().is_some_and(|n| n > 0.);
+            active
+                && (plan_only || router)
                 && h["export_projects"]
                     .as_array()
                     .is_some_and(|a| !a.is_empty())
@@ -665,6 +673,13 @@ fn coexistence_does_not_authorize_exports() {
     ))
     .unwrap();
     assert!(inference_allowed(&cfg, false));
+    let mut plan = cfg.clone();
+    plan["models"]["routing"]["hybrid"] =
+        json!({"mode":"balanced","chatgpt":"codex:example","export_projects":["personal"]});
+    assert!(inference_allowed(&plan, true));
+    assert!(!inference_allowed(&plan, false));
+    plan["providers"]["codex"]["enabled"] = json!(true);
+    assert!(!inference_allowed(&plan, true));
     cfg["providers"]["openrouter"]["enabled"] = json!(true);
     for mode in ["local_only", "offline", "balanced"] {
         cfg["models"]["routing"]["hybrid"]["mode"] = json!(mode);

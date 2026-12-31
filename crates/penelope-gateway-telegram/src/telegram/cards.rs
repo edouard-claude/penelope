@@ -300,6 +300,13 @@ fn judged_text(judged: &Value) -> String {
 
 /// État d'une connexion de fournisseur à compte, en une bulle (issue #142).
 pub(super) fn codex_status_text(v: &Value) -> String {
+    if v["provider"] == "chatgpt" {
+        return if v["conversational"] == true {
+            "ChatGPT connecté. Le dialogue exige un droit du profil.".into()
+        } else {
+            "ChatGPT indisponible. Vérifier penelope model auth chatgpt --status sur le Mac.".into()
+        };
+    }
     let status = &v["status"];
     if status.is_null() {
         return "🔌 Aucun compte ChatGPT connecté. `/model auth codex` pour le faire.".into();

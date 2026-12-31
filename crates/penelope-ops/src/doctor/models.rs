@@ -159,6 +159,26 @@ pub fn client_version_check(announced: &str, installed: Option<&str>) -> Option<
 /// alias, et l'avertissement permanent sur l'identité empruntée.
 pub async fn codex_checks(s: &Services) -> Vec<DoctorCheck> {
     let cfg = s.config.config();
+    if let Some(h) = &cfg.models.routing.hybrid {
+        if h.chatgpt.is_none() || cfg.local_only() {
+            return vec![];
+        }
+        let status = penelope_app::inference::plan::summary(s);
+        return vec![if status["conversational"] == true {
+            DoctorCheck::ok(
+                "provider.codex",
+                "ChatGPT",
+                "Connexion disponible, vérifier le droit du fil".to_owned(),
+            )
+        } else {
+            DoctorCheck::fail(
+                "provider.codex",
+                "ChatGPT",
+                "Vérifier connexion, autorisation du forfait et catalogue".to_owned(),
+                Some("penelope model auth chatgpt --status".into()),
+            )
+        }];
+    }
     let c = &cfg.providers.codex;
     let mut out = Vec::new();
     let codex_aliases: Vec<(&String, &String)> = cfg

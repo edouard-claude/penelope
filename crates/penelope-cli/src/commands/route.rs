@@ -114,11 +114,12 @@ pub fn route(cmd: &Command) -> CliResult<(&'static str, Value)> {
             provider,
             logout,
             status,
+            refresh,
         }) => (
             m::MODEL_AUTH,
             json!({
                 "provider": provider,
-                "action": if *logout { "logout" } else if *status { "status" } else { "start" },
+                "action": if *refresh {"refresh"} else if *logout { "logout" } else if *status { "status" } else { "start" },
             }),
         ),
 
@@ -226,6 +227,8 @@ fn session_route(cmd: &SessionCmd) -> (&'static str, Value) {
                 Some("mission-local") => Some("Mission MLX"),
                 Some("private") => Some("Garde ce projet exclusivement local"),
                 Some("codex") => Some("Passe sur Codex"),
+                Some("codex-once") => Some("Utilise Codex pour cette demande"),
+                Some("mission-codex") => Some("Mission Codex"),
                 Some("openrouter") => Some("Passe sur OpenRouter."),
                 Some("once") => Some("Utilise OpenRouter pour cette demande."),
                 Some("refresh") => Some("Actualiser les modèles OpenRouter"),
