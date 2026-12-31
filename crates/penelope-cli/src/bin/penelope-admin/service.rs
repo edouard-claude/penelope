@@ -449,7 +449,6 @@ impl Installation {
         Ok(args)
     }
     async fn start(&self, job: &str) -> Result<()> {
-        self.guard().await?;
         let live = session::pid(&label(job)).await?.is_some();
         if live && self.ready(job).await {
             return Ok(());

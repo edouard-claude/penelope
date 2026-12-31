@@ -37,3 +37,75 @@ fn notes_leave_receipts_intact_and_replays_never_send_twice() -> Result<()> {
     assert!(!allowed(&json!({"method":"shell_exec"}), true));
     Ok(())
 }
+
+#[tokio::test]
+async fn web_and_unix_return_the_same_projection_and_reject_cross_site_posts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    for folder in ["web", "data", "state"] {
+        fs::create_dir(root.join(folder))?
+    }
+    fs::write(root.join("web/index.html"), "fixture")?;
+    let _rpc = UnixListener::bind(root.join("state/rpc.sock"))?;
+    Connection::open(root.join(DB))?.execute_batch("create table sessions(id,title,kind,state)")?;
+    let state = Arc::new(Surface {
+        ledger: Arc::new(Mutex::new(Ledger::open(&root)?)),
+        root: root.clone(),
+        base: root.clone(),
+        serial: tokio::sync::Mutex::new(()),
+        senders: Arc::new(Semaphore::new(1)),
+    });
+    let web = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = web.local_addr()?;
+    let local = root.join("local");
+    let worker = tokio::spawn(state.clone().local(UnixListener::bind(&local)?));
+    let server = tokio::spawn(loopback::serve(web, MAX, 2, move |request| {
+        let state = state.clone();
+        async move { state.web(request).await.unwrap() }
+    }));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()?;
+    let host = "127.0.0.1:18284";
+    assert_eq!(
+        client
+            .get(format!("http://{addr}/"))
+            .header("host", host)
+            .send()
+            .await?
+            .text()
+            .await?,
+        "fixture"
+    );
+    let post = || {
+        client
+            .post(format!("http://{addr}/surface"))
+            .header("host", host)
+            .header("x-penelope", "v2")
+            .json(&json!({"op":"poll"}))
+    };
+    assert_eq!(
+        post()
+            .header("origin", "http://example.invalid")
+            .send()
+            .await?
+            .status(),
+        403
+    );
+    let projected: Value = post()
+        .header("origin", format!("http://{host}"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(projected["queue"], "idle");
+    let mut socket = UnixStream::connect(&local).await?;
+    socket.write_all(b"{\"op\":\"poll\"}\n").await?;
+    let mut body = vec![];
+    timeout(Duration::from_secs(3), socket.read_to_end(&mut body)).await??;
+    assert_eq!(serde_json::from_slice::<Value>(&body)?, projected);
+    worker.abort();
+    server.abort();
+    Ok(())
+}

@@ -57,3 +57,42 @@ fn reconcile_wal_offline() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn plan_is_private_and_apply_has_a_restorable_preimage() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().canonicalize()?;
+    let root = dir.join("dest");
+    for p in ["config", "data"] {
+        fs::create_dir_all(root.join(p))?
+    }
+    for p in [&dir, &root] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::write(root.join(".penelope-v2"), "2\n")?;
+    fs::write(root.join("config/config.toml"), "[backup]")?;
+    penelope_store::Store::open(root.join(DB))?.close();
+    let source = dir.join("old.db");
+    let src = Connection::open(&source)?;
+    src.execute_batch("pragma journal_mode=WAL")?;
+    src.execute_batch(include_str!("fixture.sql"))?;
+    let key = dir.join("key");
+    fs::write(&key, [7; 32])?;
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600))?;
+    let archive = dir.join("before.enc");
+    let imported = |root: &Path| -> Result<bool> {
+        Ok(read_database(&root.join(DB))?
+            .prepare("select 1 from sqlite_master where name='v1_import'")?
+            .exists([])?)
+    };
+    run(&source, &root, None)?;
+    assert!(!imported(&root)?);
+    run(&source, &root, Some((archive.clone(), key.clone())))?;
+    assert!(imported(&root)?);
+    assert!(!imported(snapshot::extract(&archive, &key)?.path())?);
+    fs::create_dir_all(root.join("state"))?;
+    fs::write(root.join("state/rpc.sock"), "")?;
+    assert!(run(&source, &root, None).is_err());
+    Ok(())
+}

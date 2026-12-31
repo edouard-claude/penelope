@@ -1,4 +1,5 @@
 use super::*;
+const ADAPTER_SHA256: &str = "a1e6af42d39b3d3f4bdbef317e2fef2928de2a6bd0a3dbc79a1600213d788a11";
 const LEGACY: [(&str, &str); 3] = [
     ("standard", "Qwen3.5-9B-4bit"),
     ("small", "Qwen3-1.7B-4bit"),
@@ -49,7 +50,8 @@ pub(super) fn arguments(app: &Installation, job: &str) -> Result<Vec<PathBuf>> {
     ensure!(
         executable.is_absolute()
             && adapter.canonicalize()? == adapter
-            && fs::read(&adapter)? == include_bytes!("../../../../../../deploy/mlx/adapter.py")
+            && adapter.metadata()?.len() < 65536
+            && format!("{:x}", Sha256::digest(fs::read(&adapter)?)) == ADAPTER_SHA256
     );
     let mut args = vec![executable, "-B".into(), adapter, job.into()];
     let root = app.base.join("models");
@@ -106,6 +108,18 @@ pub(super) async fn control(app: &Installation, args: &[String]) -> Result<()> {
     }
     ensure!(args.len() == 1);
     let next = folder(&root, &args[0])?;
+    let context = app.cfg["providers"]["local"]["context_window"]
+        .as_u64()
+        .unwrap_or(40960);
+    let cfg = document(&next.join("config.json").canonicalize()?)?;
+    let capacity = cfg["max_position_embeddings"]
+        .as_u64()
+        .or_else(|| cfg["text_config"]["max_position_embeddings"].as_u64())
+        .context("Fenêtre du modèle inconnue")?;
+    ensure!(
+        context <= capacity,
+        "Fenêtre configurée trop grande pour ces poids"
+    );
     if next == old {
         return Ok(());
     }
@@ -161,4 +175,12 @@ fn model_selection() {
     fs::remove_file(&path).unwrap();
     std::os::unix::fs::symlink("bad", path).unwrap();
     assert!(selected(root).is_err());
+}
+#[test]
+fn verify_optional_adapter() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/mlx/adapter.py");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(fs::read(path).unwrap())),
+        ADAPTER_SHA256
+    );
 }

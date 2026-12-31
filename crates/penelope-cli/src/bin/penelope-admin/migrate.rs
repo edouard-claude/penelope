@@ -341,6 +341,7 @@ pub fn run(source: &Path, root: &Path, apply: Option<(PathBuf, PathBuf)>) -> Res
         )?
     } else {
         let db = read_database(&path)?;
+        db.execute_batch("pragma query_only=off")?;
         let dir = tempfile::tempdir()?;
         let tmp = dir.path().join("plan.db");
         db.execute("vacuum into ?", [tmp.to_str().context("temp")?])?;
