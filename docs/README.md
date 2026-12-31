@@ -9,6 +9,7 @@ d'outils sont à jour.
 
 | Besoin | Où lire |
 |---|---|
+| Utiliser la branche V2 | [Prise en main](v2/PRISE-EN-MAIN.md), [Migration](v2/MIGRATION.md), [Qwen et suivi local](v2/QWEN.md), [Transfert de Telegram](v2/TELEGRAM.md), [Retour à la V1](v2/ROLLBACK.md) |
 | Installer et mettre à jour | [Compiler et installer](install-headless.md#2-compiler-et-installer), [Diagnostic](install-headless.md#3-diagnostic), [Démarrer et surveiller](install-headless.md#8-démarrer-et-surveiller), [Mise à jour](install-headless.md#10-mise-à-jour), [Passer aux releases](install-headless.md#passer-dune-installation-source-aux-releases), [Signature locale](install-headless.md#signature-locale) |
 | Configurer | [Configuration](install-headless.md#5-configuration), [Référence des clés](install-headless.md#référence-des-clés), [Secrets](install-headless.md#4-secrets) |
 | Choisir les modèles | [Modèles](install-headless.md#6-modèles), [Qui répond à un message](install-headless.md#qui-répond-à-un-message), [Inférence locale sur Mac](install-headless.md#inférence-locale-sur-mac), [OpenRouter](install-headless.md#openrouter), [Codex](install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) |
