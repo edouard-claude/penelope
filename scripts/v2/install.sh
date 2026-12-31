@@ -43,11 +43,12 @@ if test "$stt" = whisper-small-mlx; then
 fi
 openssl rand 32 > "$base/master"
 export CARGO_TARGET_DIR="$base/build"
-cargo build --locked --offline -p penelope-cli -p penelope-companion --features penelope-companion/host
+cargo build --locked --offline -p penelope-cli -p penelope-ops -p penelope-companion --features penelope-companion/host
 cp "$CARGO_TARGET_DIR/debug/penelope" "$base/bin/penelope-v2"
 cp "$CARGO_TARGET_DIR/debug/penelope-companion" "$base/bin/"
-cp scripts/v2/{service.py,surface.py,migrate.py,import.sql,migration,wifi.py,models.py,qwen.py,captions.py,telegram.py,transfer.py,credentials.py,volume.py,port.py,parity.py,preserve.py,finish.py,cli_probe.py,youtube.md} "$base/"
-chmod 700 "$base"/{service.py,wifi.py,migration,transfer.py}
+cp "$CARGO_TARGET_DIR/debug/penelope-admin" "$base/bin/"
+cp scripts/v2/{service.py,surface.py,migrate.py,import.sql,migration,models.py,qwen.py,captions.py,telegram.py,transfer.py,credentials.py,volume.py,port.py,parity.py,preserve.py,finish.py,cli_probe.py,youtube.md} "$base/"
+chmod 700 "$base"/{service.py,migration,transfer.py}
 swiftc scripts/v2/pair.swift -o "$base/bin/pair-v2"
 "$base/bin/penelope-v2" --home "$root" v2-init --json
 sed "s/whisper-small-mlx/$stt/g" scripts/v2/configuration-exemple.toml > "$root/config/config.toml"

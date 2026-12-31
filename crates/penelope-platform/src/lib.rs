@@ -20,6 +20,7 @@ pub mod handoff;
 pub mod host;
 pub mod image;
 pub mod ipc;
+pub mod loopback;
 pub mod ocr;
 pub mod power;
 pub mod process;

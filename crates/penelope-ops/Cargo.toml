@@ -65,6 +65,9 @@ tempfile.workspace = true
 zip.workspace = true
 flate2.workspace = true
 regex.workspace = true
+# Preserve the UUIDv5 thread mapping of imported profiles.
+uuid = {version="1",features=["v5"]}
+toml.workspace = true
 [dev-dependencies]
 # Cartes d'approbation posées par le test du contrôle du juge (#203).
 penelope-hitl.workspace = true

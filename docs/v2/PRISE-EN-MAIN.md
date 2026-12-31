@@ -32,7 +32,7 @@ Le statut doit indiquer le profil ci-dessus et quatre services prêts. Le marque
 
 ## Voix et iPhone
 
-Sur le Mac, ouvrir Voix puis **Parler sur ce Mac**. Autoriser le micro seulement au moment de parler. Régler la voix et la vitesse dans la configuration V2, section voice, services arrêtés. Pour le chat iPhone, lancer `~/.local/penelope-v2/wifi.py`, garder le QR privé et ouvert sur le même Wi-Fi. Ouvrir Pénélope V2 puis Voix et **Scanner le QR du Mac**. Accepter caméra et réseau local. Confirmer le bon Mac. Le chat est indépendant du micro. Pour la voix, choisir **Autoriser un appel Wi-Fi sans serveur** côté Mac, puis saisir le code vocal temporaire sur l’iPhone et toucher **Parler sur le Wi-Fi**. Arrêter l’appel puis fermer la fenêtre du QR pour couper l’accès. Au prochain QR, faire **Oublier ce Mac** puis scanner à nouveau.
+Sur le Mac, ouvrir Voix puis **Parler sur ce Mac**. Autoriser le micro seulement au moment de parler. Régler la voix et la vitesse dans la configuration V2, section voice, services arrêtés. Pour le chat iPhone, lancer `~/.local/penelope-v2/bin/pair-v2`, garder le QR privé et ouvert sur le même Wi-Fi. Ouvrir Pénélope V2 puis Voix et **Scanner le QR du Mac**. Accepter caméra et réseau local. Confirmer le bon Mac. Le chat est indépendant du micro. Pour la voix, choisir **Autoriser un appel Wi-Fi sans serveur** côté Mac, puis saisir le code vocal temporaire sur l’iPhone et toucher **Parler sur le Wi-Fi**. Arrêter l’appel puis fermer la fenêtre du QR pour couper l’accès. Au prochain QR, faire **Oublier ce Mac** puis scanner à nouveau.
 
 Pour la voix du navigateur, ouvrir le Web local et lancer dans un terminal privé la commande suivante. Ne pas partager le code à usage unique.
 

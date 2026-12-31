@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 mod snapshot;
+mod surface;
 
 #[derive(Parser)]
 struct Args {
@@ -17,6 +18,10 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    Surface {
+        profile: PathBuf,
+        base: PathBuf,
+    },
     /// Capture an encrypted profile including the companion receipt ledger.
     Backup {
         profile: PathBuf,
@@ -80,6 +85,11 @@ fn integrity(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Args::parse().action {
+        Action::Surface { profile, base } => tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?
+            .block_on(surface::serve(profile, base))?,
         Action::Backup {
             profile,
             archive,
