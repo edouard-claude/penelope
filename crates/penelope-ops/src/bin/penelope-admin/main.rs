@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+mod service;
 mod snapshot;
 mod surface;
 
@@ -18,6 +19,10 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    Service {
+        operation: String,
+        targets: Vec<String>,
+    },
     Surface {
         profile: PathBuf,
         base: PathBuf,
@@ -85,6 +90,10 @@ fn integrity(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Args::parse().action {
+        Action::Service { operation, targets } => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(service::run(&operation, targets))?,
         Action::Surface { profile, base } => tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()

@@ -37,8 +37,7 @@ pub(super) fn run(cli: &Cli, cmd: &LocalCmd) -> CliResult<()> {
                 Some(p) => p.clone(),
                 None => penelope_platform::process::which("mlx_lm.server").ok_or_else(|| {
                     CliError::Usage(
-                        "`mlx_lm.server` introuvable dans le PATH : `pip install mlx-lm` dans \
-                         un environnement Python, puis `--server <chemin>/bin/mlx_lm.server`"
+                        "Serveur MLX facultatif absent. Utiliser --server <chemin>/bin/mlx_lm.server"
                             .into(),
                     )
                 })?,

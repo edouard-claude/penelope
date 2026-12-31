@@ -1,4 +1,4 @@
-"""Adaptateurs MLX sur boucle locale. Poids déjà présents, une génération à la fois."""
+"""Optional offline MLX compatibility shim. The caller supplies allowed weights."""
 
 import os
 import sys
@@ -7,7 +7,6 @@ from pathlib import Path
 if sys.argv[1] == "mlx":
     from mlx_lm import server
 
-    # Le serveur ne doit jamais résoudre un modèle arbitraire reçu sur HTTP.
     base_load = server.ModelProvider.load
 
     def fixed(self, model_path, adapter_path=None, draft_model_path=None):
@@ -20,7 +19,6 @@ if sys.argv[1] == "mlx":
         return base_load(self, "default_model", None, "default_model")
 
     server.ModelProvider.load = fixed
-    # En coexistence, seuls les contrôles explicites du propriétaire sont exposés.
     chat = server.APIHandler.handle_chat_completions
 
     def passive(self):
@@ -36,9 +34,8 @@ if sys.argv[1] == "mlx":
         return chat(self)
 
     server.APIHandler.handle_chat_completions = passive
-    from qwen import MODELS, selected
 
-    model = Path.cwd() / MODELS[selected(Path.cwd())]
+    model = sys.argv[2]
     sys.argv = [
         "mlx_lm.server",
         "--model",
@@ -72,17 +69,11 @@ else:
 
     def fixed(name):
         if (
-            name
-            not in (
-                "whisper-small-mlx",
-                "parakeet-tdt-0.6b-v3",
-                "Voxtral-4B-TTS-2603-mlx-4bit",
-            )
+            name not in sys.argv[2:]
             or not (Path.cwd() / name).is_dir()
         ):
             raise ValueError("Modèle vocal absent")
         engine = base_load(str(Path.cwd() / name))
-        # Certains paquets MLX ne contiennent que les poids et la configuration.
         if name == "whisper-small-mlx" and getattr(engine, "_processor", None) is None:
             from transformers import WhisperProcessor
 
