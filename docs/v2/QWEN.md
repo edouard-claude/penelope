@@ -14,4 +14,14 @@ Les variantes doivent déjà être installées dans models sous leur nom exact. 
 
 ## Budget de contexte
 
-La V2 du MBP utilise 40 960 pour `providers.local.context_window`, commun aux trois modèles. Le 1,7B déclare 40 960 positions et les deux 9B en déclarent 262 144. La V2 borne prudemment l’entrée par la taille en octets du JSON complet, puis ajoute la sortie réservée et une marge. L’estimation de 33 759 affichée par Dose inclut ces réserves. Le contrôle intervient avant l’appel à MLX. Il ne mesure ni les jetons effectivement traités ni la charge processeur. L’augmentation de la limite ne rejoue aucun tour.
+Le profil de coexistence utilise 40 960 pour `providers.local.context_window`. Après la reprise des outils, le profil actif utilise 98 304 pour les modèles 9B. Réduire cette valeur à 40 960 avant de revenir au modèle 1,7B. Le 1,7B déclare 40 960 positions et les deux 9B en déclarent 262 144. La V2 borne prudemment l’entrée par la taille en octets du JSON complet, puis ajoute la sortie réservée et une marge. L’estimation de 33 759 affichée par Dose inclut ces réserves. Le contrôle intervient avant l’appel à MLX. Il ne mesure ni les jetons effectivement traités ni la charge processeur. L’augmentation de la limite ne rejoue aucun tour.
+
+## Suivi local facultatif
+
+Depuis la racine du dépôt, lancer `/opt/homebrew/bin/python3.14 -IB scripts/v2/install_monitor.py` sous le compte macOS qui héberge la V2. Le collecteur autonome refuse de remplacer une installation différente. Il consulte la base en lecture seule et ne lance aucune inférence.
+
+Le LaunchAgent `local.penelope.v2.monitor` vérifie l’activité toutes les dix minutes. Entre 6 h 20 et 8 h 30, heure de La Réunion, ainsi que pendant les périodes actives, il agrège les journaux par tranches de dix minutes et relève les compteurs matériels toutes les trente secondes. Un Mac endormi peut manquer des points. La base de mesures est conservée quatorze jours dans `~/.local/penelope-v2-monitor`. Les tâches ont un pseudonyme stable. Le rapport exclut les échanges et les lignes brutes des journaux.
+
+Consulter `rapport.md` dans ce dossier ou lancer `/opt/homebrew/bin/python3.14 -IB ~/.local/penelope-v2-monitor/monitor.py report 24`. Les valeurs CPU, GPU et swap concernent le Mac entier. Vérifier les arrêts de boucle même quand la file indique que le tour est clos. Le cumul des appels concurrents peut dépasser la durée écoulée.
+
+Pour suspendre les relevés, lancer `launchctl bootout gui/$(id -u)/local.penelope.v2.monitor`. Pour maintenir la suspension après reconnexion, déplacer aussi `~/Library/LaunchAgents/local.penelope.v2.monitor.plist` hors du répertoire des agents.
