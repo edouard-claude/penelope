@@ -100,7 +100,7 @@ Pour un modèle MLX déjà téléchargé, installer mlx-lm dans l’environnemen
 
 Le lanceur MLX réserve jusqu’à six entrées au cache de préfixes, avec un budget de 3 Go pour éviter que les tâches de fond évincent immédiatement le chat. Ce budget ne plafonne pas la mémoire totale du serveur. Utiliser une version de mlx-lm qui accepte les options `--prompt-cache-size` et `--prompt-cache-bytes`. Le premier tour après un redémarrage doit relire son historique. Les tours suivants peuvent réutiliser le début commun tant que le modèle, les outils et le contexte restent compatibles.
 
-Quand le moteur est libre, lancer `python3 deploy/sync/bench_mlx.py` sur le Mac. Ajouter `--long` pour un historique synthétique d’environ 25 000 tokens avec Qwen. Le test effectue trois appels MLX locaux sans écrire dans le journal. Il utilise le cache du serveur et peut donc en évincer des entrées.
+Quand le moteur est libre, lancer `cargo run -p penelope-evals --example answers -- mlx` sur le Mac. Ajouter `--long` pour un historique synthétique d’environ 25 000 tokens avec Qwen. Le test effectue trois appels MLX locaux sans écrire dans le journal. Il utilise le cache du serveur et peut donc en évincer des entrées.
 
 Pour mesurer la réutilisation, comparer les compteurs de tokens en entrée et en cache du même fil avant et après une revue de mémoire. Les tokens en cache sont déjà inclus dans les tokens en entrée. Mesurer séparément le délai du premier fragment et la durée totale.
 

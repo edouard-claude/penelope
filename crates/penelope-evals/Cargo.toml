@@ -63,6 +63,8 @@ penelope-orchestrator.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+# Loopback-only HTTP for the optional inference benchmarks.
+reqwest.workspace = true
 base64.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "net", "io-util"] }
 # Les entrées du digest (`scheduler::digest_inputs`) du banc longitudinal (T30).
