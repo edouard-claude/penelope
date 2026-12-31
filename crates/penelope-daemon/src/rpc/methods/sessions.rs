@@ -16,7 +16,7 @@ impl Rpc {
                     penelope_app::voice::progress(s, &sid, p).await?;
                 }
                 Ok(
-                    json!({"session":sid,"quiet":penelope_app::quiet::is_quiet(s),"local":s.config.config().local_only()}),
+                    json!({"session":sid,"quiet":penelope_app::quiet::is_quiet(s),"local":s.config.config().local_audio()}),
                 )
             }
             method::CHAT_SEND => {

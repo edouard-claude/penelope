@@ -59,10 +59,15 @@ impl penelope_executor::executor::Orchestrator for Coordinator {
             .model
             .clone()
             .unwrap_or_else(|| cfg.role_alias("chat_default"));
-        let model_id = cfg
-            .alias_model(&alias)
-            .map(String::from)
-            .ok_or_else(|| format!("alias de modèle inconnu `{alias}`"))?;
+        let model_id = if request.model.is_none()
+            && let Some(h) = &cfg.models.routing.hybrid
+        {
+            h.local.clone()
+        } else {
+            cfg.alias_model(&alias)
+                .map(String::from)
+                .ok_or_else(|| format!("alias de modèle inconnu `{alias}`"))?
+        };
         // Le sous-agent hérite du périmètre de son tour : l'abonnement ChatGPT sert ceux
         // du propriétaire, pas une planification qui passerait par là (#142).
         let model_id =

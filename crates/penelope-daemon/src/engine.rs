@@ -179,8 +179,8 @@ impl Daemon {
                     .await?
                     .is_null());
         anyhow::ensure!(
-            !voice || s.config.config().local_only() || self.provider_override_active().is_some(),
-            "Le dialogue vocal exige local_only ou offline"
+            !voice || s.config.config().local_audio() || self.provider_override_active().is_some(),
+            "STT et TTS locaux requis"
         );
         let text = input.text;
         let images = input.images();
@@ -259,10 +259,11 @@ impl Daemon {
         // planification ou un travail interne se replie ici, sans bruit (#142).
         let model_id = codex_scope::for_origin(&self.services, &model_id, origin).await;
         // Épinglé : sans repli ; injoignable : le premier repli joignable, annoncé (#333).
-        let route = penelope_app::model_route::route(
+        let route = penelope_app::inference::dialogue::route(
             &s,
             &*self.providers,
-            &turn.session_id,
+            turn,
+            mission_id.as_deref(),
             &alias,
             &model_id,
         );

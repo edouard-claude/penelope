@@ -12,7 +12,8 @@ impl TurnIntake for Core {
         origin: &Origin,
         dedup: Option<String>,
     ) -> anyhow::Result<Option<TurnId>> {
-        let payload = json!({"text": text, "origin": origin.to_value()});
+        let mut payload = json!({"text": text, "origin": origin.to_value()});
+        penelope_app::inference::attach(&self.services, session_id, &mut payload).await;
         let id = self
             .services
             .turns

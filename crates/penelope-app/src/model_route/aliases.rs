@@ -10,6 +10,7 @@ pub fn conversation_aliases(cfg: &penelope_kernel::config::Config) -> Vec<String
         "image_describe",
         "embedding",
         "stt",
+        "tts",
     ];
     let reserved: std::collections::BTreeSet<String> =
         NOT_CHAT.iter().map(|role| cfg.role_alias(role)).collect();

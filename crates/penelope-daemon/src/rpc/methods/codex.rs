@@ -28,7 +28,7 @@ impl Rpc {
                     .to_string();
                 match action.as_str() {
                     "status" => Ok(json!({
-                        "provider": provider,
+                        "provider": provider, "conversational": false,
                         "status": penelope_ops::codex_auth::status(s).map_err(anyhow::Error::msg)?,
                         "enabled": s.config.config().providers.codex.enabled,
                     })),

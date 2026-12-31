@@ -19,7 +19,10 @@ pub async fn enqueue(
     let cfg = s.config.config();
     let voice = json!({"live":live,"asr":cfg.role_model("stt"),"tts":cfg.role_model("tts"),"generation":key,
         "aloud":(live || text.starts_with("(message vocal transcrit) ") && !text.contains("<<<DONNÉES NON FIABLES")) && cfg.voice.aloud(sid,live,crate::quiet::is_quiet(s),text)});
-    let payload = json!({"text":text,"origin":origin.to_value(),"voice":voice});
+    let mut payload = json!({"text":text,"origin":origin.to_value(),"voice":voice});
+    if live {
+        crate::inference::attach_voice(s, sid, &mut payload).await?;
+    }
     Ok(s.turns
         .enqueue(sid, TurnKind::Message, payload, Some(key), 0)
         .await?)

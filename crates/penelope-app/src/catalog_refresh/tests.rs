@@ -185,6 +185,9 @@ async fn hundred_local_streams_saturation_shutdown_and_background() {
         CancelToken, ChatMessage, ChatRequest, OpenAiCompatProvider, Provider, collect_stream,
     };
     let (_dir, s, t, id, count) = setup().await;
+    let s = Arc::new(s);
+    owner(&s, &id, "Demande avant repli").await.unwrap();
+    let queued = route_turn(&s, &id, "Attendre").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let local = OpenAiCompatProvider::new(
         format!("http://{}", listener.local_addr().unwrap()),
@@ -225,6 +228,12 @@ async fn hundred_local_streams_saturation_shutdown_and_background() {
     let inspect = async {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         assert_eq!(s.catalog.admission.status()["queue"], 1);
+        let reason =
+            crate::inference::dialogue::route(&s, &Local, &queued, None, "main", "local:assistant")
+                .await
+                .err()
+                .unwrap();
+        assert!(reason.contains("QueueSaturated") && reason.contains("Choisir MLX"));
         assert_eq!(count.load(Ordering::SeqCst), 0);
     };
     tokio::join!(run(), run(), inspect);
@@ -491,6 +500,37 @@ async fn lost_response_neither_blocks_local_nor_replays_on_boot() {
     s.llm_state.recover_on_boot().await.unwrap();
     let receipt = s.llm_state.get(id).await.unwrap().unwrap();
     assert!(receipt.maybe_billed);
+    let held: f64 = s
+        .store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT sum(held_usd) FROM call_reservations", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert!(held > 0.);
+    // Autre session et autre modèle, même réserve journalière.
+    let mut budget = s.config.config().budget.clone();
+    budget.daily_usd = held * 1.5;
+    let day = s.budget.day_at(s.clock.now_ms());
+    assert!(
+        !s.store
+            .write(move |tx| penelope_kernel::budget::Reservation {
+                session: "autre",
+                request_id: "autre",
+                run: None,
+                day: &day,
+                estimate: Some(held),
+                mission_limit: None,
+                main_turn: true
+            }
+            .reserve(tx, &budget))
+            .await
+            .unwrap()
+    );
     assert_eq!(receipt.state.as_str(), "send_unknown");
     assert!(owner(&s, &sid, &yes).await.is_err());
     assert_eq!(count.load(Ordering::SeqCst), 2);
@@ -569,4 +609,228 @@ async fn cancelled_before_local_headers_releases_slot() {
     .unwrap();
     assert_eq!(s.catalog.admission.status()["active"], 0);
     assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
+struct Local;
+#[async_trait::async_trait]
+impl crate::ports::ProviderSource for Local {
+    async fn provider_for(&self, id: &str) -> Result<Arc<dyn penelope_llm::Provider>, String> {
+        assert!(id.starts_with("local:"));
+        Ok(Arc::new(penelope_llm::mock::MockProvider::new()))
+    }
+    fn provider_override_active(&self) -> Option<Arc<dyn penelope_llm::Provider>> {
+        None
+    }
+}
+async fn route_turn(s: &Arc<Services>, sid: &str, text: &str) -> penelope_kernel::turn::Turn {
+    assert!(owner(s, sid, text).await.unwrap().is_none());
+    let mut value = json!({"text":text});
+    crate::inference::attach(s, sid, &mut value).await;
+    s.turns
+        .enqueue(
+            sid,
+            penelope_kernel::turn::TurnKind::Message,
+            value,
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    let t = s.turns.claim("test").await.unwrap().unwrap();
+    s.turns.complete(&t).await.unwrap();
+    t
+}
+#[tokio::test]
+async fn dialogue_revocation_scopes_and_fallback_before_dispatch() {
+    use crate::inference::dialogue::{child, route};
+    use penelope_kernel::Clock;
+    use penelope_llm::{CancelToken, ChatMessage, ChatRequest, Provider, ToolCall, ToolDef};
+    let (_dir, s, clock, id, count) = setup().await;
+    let s = Arc::new(s);
+    manual(&s).await.unwrap();
+    let model = "openrouter:test/model";
+    let local = "local:assistant";
+    let endpoint = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = endpoint.local_addr().unwrap();
+    drop(endpoint);
+    s.publish_config("test",|c|{
+        c.providers.local.base_url=format!("http://{addr}");
+        c.models.aliases.insert("bis".into(),"local:autre".into());
+        let h=c.models.routing.hybrid.as_mut().unwrap();
+        h.grants.push(serde_json::from_value(json!({"endpoint":c.providers.openrouter.base_url,"project":"personal","model":model,"session":id,"max_call_usd":0.05,"expires_ms":clock.now_ms()+60_000,"fallback":true,"children":true,"autonomous":true,"tools":["sub_agent_spawn"],"results":["sub_agent_spawn"]})).unwrap());
+        Ok(vec!["models.routing.hybrid".into()])
+    }).unwrap();
+    let mut list = snapshot(&s).await.unwrap();
+    list["data"][0]["supported_parameters"] = json!(["tools", "tool_choice"]);
+    s.kv_set(KEY, &list.to_string()).await.unwrap();
+    owner(&s, &id, "Routage avec outils").await.unwrap();
+    let tools = route_turn(&s, &id, "Recherche").await;
+    assert_eq!(
+        route(&s, &Local, &tools, None, "main", local)
+            .await
+            .unwrap()
+            .model_id,
+        model
+    );
+    owner(&s, &id, "alias:bis").await.unwrap();
+    owner(&s, &id, "OpenRouter pour un tour").await.unwrap();
+    let first = route_turn(&s, &id, "Un seul tour").await;
+    let next = route_turn(&s, &id, "Retour").await;
+    let plan = route(&s, &Local, &first, None, "main", local)
+        .await
+        .unwrap();
+    assert_eq!(plan.model_id, model);
+    assert_eq!(
+        route(&s, &Local, &next, None, "main", local)
+            .await
+            .unwrap()
+            .model_id,
+        "local:autre"
+    );
+    let request = || ChatRequest {
+        session_id: Some(id.clone()),
+        model: model.into(),
+        messages: vec![ChatMessage::system("confidentiel")],
+        tools: vec![ToolDef::new("sub_agent_spawn", "Déléguer", json!({}))],
+        ..Default::default()
+    };
+    let mut req = request();
+    assert!(plan.provider.prepare_chat(&mut req).await.unwrap().unwrap() > 0.);
+    assert!(!json!(req).to_string().contains("confidentiel"));
+    owner(&s, &id, "Repasse sur MLX").await.unwrap();
+    assert!(
+        plan.provider
+            .chat_stream(req, CancelToken::new())
+            .await
+            .is_err()
+    );
+    assert!(child(&s, &id, None, model, "résumé").await.is_err());
+    let mut recovered = first;
+    recovered.attempts = 2;
+    assert!(
+        route(&s, &Local, &recovered, None, "main", local)
+            .await
+            .is_err()
+    );
+    owner(&s, &id, "Routage automatique").await.unwrap();
+    let auto = route_turn(&s, &id, "Repli").await;
+    assert_eq!(
+        route(&s, &Local, &auto, None, "main", local)
+            .await
+            .unwrap()
+            .model_id,
+        model
+    );
+    owner(&s, &id, "Dialogue OpenRouter").await.unwrap();
+    let turn = route_turn(&s, &id, "Délègue").await;
+    let mut stale = turn.clone();
+    stale.payload["inference"]["binding"] = json!("autre");
+    assert!(
+        route(&s, &Local, &stale, None, "main", local)
+            .await
+            .is_err()
+    );
+    let parent = route(&s, &Local, &turn, None, "main", local)
+        .await
+        .unwrap()
+        .provider;
+    parent.prepare_chat(&mut request()).await.unwrap();
+    let mock = penelope_llm::mock::MockProvider::new();
+    mock.push(penelope_llm::mock::Scripted::ToolCalls(
+        String::new(),
+        vec![ToolCall {
+            id: "c1".into(),
+            name: "sub_agent_spawn".into(),
+            arguments: json!({"prompt":"résumé","model":model}),
+        }],
+    ));
+    let rx = mock
+        .chat_stream(request(), CancelToken::new())
+        .await
+        .unwrap();
+    let mut response = penelope_llm::collect_stream(rx, model, "mock", &s.catalog)
+        .await
+        .unwrap();
+    parent.observe_chat(&mut response).await;
+    let mut second = request();
+    second.messages.push(ChatMessage::tool_result(
+        "c1",
+        "sub_agent_spawn",
+        "<<<DONNÉES NON FIABLES confidentiel",
+    ));
+    parent.prepare_chat(&mut second).await.unwrap();
+    assert!(!json!(second).to_string().contains("confidentiel"));
+    assert!(child(&s, &id, None, model, "autre").await.is_err());
+    let worker = child(&s, &id, None, model, "résumé").await.unwrap();
+    worker.prepare_chat(&mut request()).await.unwrap();
+    assert!(child(&s, &id, None, model, "résumé").await.is_err());
+    let (m, _) = crate::mission::start(
+        &s,
+        &id,
+        crate::mission::Request {
+            goal: "Mission".into(),
+            ..Default::default()
+        },
+        &crate::bus::Origin::Cli,
+    )
+    .await
+    .unwrap();
+    owner(&s, &id, "Mission OpenRouter").await.unwrap();
+    let mut t = next;
+    t.payload = json!({"text":"Continuer"});
+    let mission = route(&s, &Local, &t, m.public_id().as_deref(), "main", local)
+        .await
+        .unwrap();
+    assert_eq!(mission.model_id, model);
+    owner(&s, &id, "Garde ce projet exclusivement local")
+        .await
+        .unwrap();
+    assert!(mission.provider.prepare_chat(&mut request()).await.is_err());
+    assert!(
+        owner(&s, &id, "Actualiser les modèles OpenRouter")
+            .await
+            .is_err()
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1, "seul le GET public");
+}
+
+#[tokio::test]
+async fn durable_route_survives_reopen_without_exporting_a_queued_voice_or_an_unknown_capability() {
+    use crate::inference::dialogue::route;
+    let (dir, s, clock, id, count) = setup().await;
+    manual(&s).await.unwrap();
+    let s = Arc::new(s);
+    let mut voice = route_turn(&s, &id, "Avant").await;
+    voice.payload["voice"] = json!({"live":true});
+    owner(&s, &id, "Dialogue OpenRouter").await.unwrap();
+    let cfg = s.config.config();
+    drop(s);
+    let reopened = Services::for_tests(dir.path().into(), Arc::new(clock))
+        .await
+        .unwrap();
+    reopened
+        .publish_config("test", |c| {
+            *c = (*cfg).clone();
+            Ok(vec!["models.routing.hybrid".into()])
+        })
+        .unwrap();
+    let s = Arc::new(reopened);
+    let status = owner(&s, &id, "Quel modèle utilises-tu ?")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["resources"]["route"], "dialogue");
+    assert_eq!(status["resources"]["dialogue"], false);
+    let local = "local:assistant";
+    assert_eq!(
+        route(&s, &Local, &voice, None, "main", local)
+            .await
+            .unwrap()
+            .model_id,
+        local
+    );
+    owner(&s, &id, "Routage avec outils").await.unwrap();
+    let turn = route_turn(&s, &id, "Agis").await;
+    assert!(route(&s, &Local, &turn, None, "main", local).await.is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
 }

@@ -189,7 +189,15 @@ pub async fn run_sub_agent(
     if allowed.is_empty() {
         return Err("aucun outil autorisé après filtrage".into());
     }
-    let provider = d.provider_for(model_id).await?;
+    let remote =
+        model_id.starts_with("openrouter:") && s.config.config().models.routing.hybrid.is_some();
+    let provider = if remote {
+        penelope_app::inference::dialogue::child(s, session_id, run_id, model_id, prompt)
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        d.provider_for(model_id).await?
+    };
     let system = match &declared {
         Some(a) => declared_system(&a.prompt),
         None => sub_agent_system(kind),
@@ -211,14 +219,17 @@ pub async fn run_sub_agent(
         run_id: run_id.map(Into::into),
         turn_id: None,
         model_id: model_id.to_string(),
-        fallback_models: s
-            .config
-            .config()
-            .fallback_labels(model_id)
-            .iter()
-            .filter_map(|l| s.config.config().alias_model(l).map(String::from))
-            .filter(|m| m != model_id)
-            .collect(),
+        fallback_models: if s.config.config().models.routing.hybrid.is_some() {
+            vec![]
+        } else {
+            s.config
+                .config()
+                .fallback_labels(model_id)
+                .iter()
+                .filter_map(|l| s.config.config().alias_model(l).map(String::from))
+                .filter(|m| m != model_id)
+                .collect()
+        },
         tools,
         allowed_tools: allowed,
         cancel: cancel.clone(),

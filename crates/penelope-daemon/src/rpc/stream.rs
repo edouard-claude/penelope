@@ -82,7 +82,7 @@ impl Rpc {
                 }
                 let id = if params["voice"] == true {
                     anyhow::ensure!(
-                        self.daemon.services.config.config().local_only(),
+                        self.daemon.services.config.config().local_audio(),
                         "voix locale indisponible"
                     );
                     let key = required_str(&params, "generation")?;

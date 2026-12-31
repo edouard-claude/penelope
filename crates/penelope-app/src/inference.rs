@@ -1,5 +1,7 @@
 //! Commandes du propriétaire aux frontières authentifiées, jamais dans la boucle d'outils.
 //! Le texte à exporter reste en mémoire. La base ne reçoit que l'empreinte et le reçu.
+pub mod dialogue;
+mod selection;
 use crate::{catalog_refresh, services::Services};
 use anyhow::{Context, Result, ensure};
 use penelope_kernel::time::InstantExt as _;
@@ -8,6 +10,8 @@ use penelope_llm::{
     PlannedCall, RequestKeys,
     admission::{Decision, Export, Reason, Target, decide},
 };
+pub use selection::attach;
+pub(crate) use selection::attach_voice;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
@@ -24,10 +28,14 @@ pub enum Command<'a> {
     Approve(&'a str),
     Reject(&'a str),
     Refresh,
+    Select(&'a str),
 }
 pub fn parse(text: &str) -> Option<Command<'_>> {
     use Command::*;
     let text = text.trim();
+    if text.starts_with("alias:") {
+        return Some(Select(text));
+    }
     if let Some(id) = text.strip_prefix("Autoriser ") {
         return id.parse::<Ulid>().ok().map(|_| Approve(id));
     }
@@ -40,8 +48,23 @@ pub fn parse(text: &str) -> Option<Command<'_>> {
         .to_lowercase()
         .as_str()
     {
+        "passe cette conversation sur openrouter" | "dialogue openrouter" => {
+            Some(Select("dialogue"))
+        }
+        "openrouter pour un tour" => Some(Select("single")),
+        "demande avant repli" => Some(Select("ask")),
+        "local sans attente" => Some(Select("refuse")),
+        "routage avec outils" => Some(Select("auto-tools")),
+        "routage automatique" => Some(Select("auto")),
+        "mission openrouter" => Some(Select("mission")),
+        "mission mlx" => Some(Select("mission-local")),
+        "garde ce projet exclusivement local" => Some(Select("private")),
+        "utilise codex pour cette demande" | "passe sur codex" => Some(Select("codex")),
+        "liste les modèles disponibles"
+        | "quel fournisseur utilise cette mission"
+        | "pourquoi attends-tu" => Some(Status),
         "passe sur openrouter" => Some(SetInferenceTarget(Target::OpenRouter, Scope::Conversation)),
-        "repasse sur mlx" | "reste en local" => {
+        "repasse sur mlx" | "passe sur mlx" | "reviens en local" | "reste en local" => {
             Some(SetInferenceTarget(Target::Mlx, Scope::Conversation))
         }
         "utilise openrouter pour cette demande" => {
@@ -68,6 +91,8 @@ struct Preference {
     conversation: Option<Target>,
     once: Option<Target>,
     review: Option<Review>,
+    next: Option<i64>,
+    pending: Vec<selection::Ticket>,
 }
 #[derive(Clone, PartialEq)]
 struct Quote {
@@ -79,6 +104,8 @@ struct Quote {
     body: Value,
     ceiling: f64,
     pricing: Value,
+    window: u64,
+    parameters: Value,
     stamp: i64,
 }
 impl Inference {
@@ -98,7 +125,11 @@ impl Inference {
                     return true;
                 };
                 p.expire(now, generation);
-                p.review.is_some() || p.conversation.is_some() || p.once.is_some()
+                !p.pending.is_empty()
+                    || p.next.is_some()
+                    || p.review.is_some()
+                    || p.conversation.is_some()
+                    || p.once.is_some()
             });
             index.entry(sid.to_string()).or_default().clone()
         };
@@ -109,6 +140,9 @@ impl Inference {
 }
 impl Preference {
     fn expire(&mut self, now: i64, generation: u64) {
+        self.pending
+            .retain(|t| t.expires > now && t.generation == generation);
+        self.next = self.next.filter(|expiry| *expiry > now);
         if self
             .review
             .as_ref()
@@ -137,6 +171,9 @@ fn rate(prices: &Value, key: &str) -> Result<f64> {
         .context("PriceUnknown")
 }
 async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
+    priced(s, sid, text, true).await
+}
+async fn priced(s: &Services, sid: &str, text: &str, check_budget: bool) -> Result<Quote> {
     let generation = s.config.generation();
     let base = catalog_refresh::endpoint(s)?;
     let cfg = s.config.config();
@@ -185,6 +222,10 @@ async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
             && !penelope_observe::is_suspicious(text),
         "export sensible refusé"
     );
+    ensure!(
+        s.kv_get(&selection::private_key(&project)).await?.is_none(),
+        "Projet local"
+    );
     let list = catalog_refresh::snapshot(s).await?;
     let stamp = list["at"]
         .as_i64()
@@ -230,26 +271,28 @@ async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
     // La fenêtre entière borne aussi les tokens de gabarit du fournisseur.
     let ceiling = window as f64 * input + manifest.output as f64 * output;
     // Une coupure avant le reçu conserve la réservation. Le rapprochement est manuel.
-    let prefix = format!("inference.reserve.{sid}.");
-    let (pending, session_pending) = s
-        .store
-        .read(move |c| {
-            Ok(c.query_row(
-                "SELECT COALESCE(SUM(CAST(v AS REAL)),0.0),
+    if check_budget {
+        let prefix = format!("inference.reserve.{sid}.");
+        let (pending, session_pending) = s
+            .store
+            .read(move |c| {
+                Ok(c.query_row(
+                    "SELECT COALESCE(SUM(CAST(v AS REAL)),0.0),
                 COALESCE(SUM(CASE WHEN instr(k,?1)=1 THEN CAST(v AS REAL) ELSE 0 END),0.0)
                 FROM kv WHERE k GLOB 'inference.reserve.*'",
-                [prefix],
-                |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)),
-            )?)
-        })
-        .await?;
-    let (daily, limit, _) = s.budget.limits(&cfg.budget, Some(sid), None).await?;
-    ensure!(
-        ceiling.is_finite()
-            && s.budget.spent_today().await? + pending + ceiling <= daily
-            && s.budget.spent_session(sid).await? + session_pending + ceiling <= limit,
-        "BudgetExceeded"
-    );
+                    [prefix],
+                    |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)),
+                )?)
+            })
+            .await?;
+        let (daily, limit, _) = s.budget.limits(&cfg.budget, Some(sid), None).await?;
+        ensure!(
+            ceiling.is_finite()
+                && s.budget.spent_today().await? + pending + ceiling <= daily
+                && s.budget.spent_session(sid).await? + session_pending + ceiling <= limit,
+            "BudgetExceeded"
+        );
+    }
     ensure!(
         generation == s.config.generation(),
         "configuration modifiée"
@@ -263,6 +306,8 @@ async fn quote(s: &Services, sid: &str, text: &str) -> Result<Quote> {
         body,
         ceiling,
         pricing: prices.clone(),
+        window,
+        parameters: row["supported_parameters"].clone(),
         stamp,
     })
 }
@@ -334,7 +379,7 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
         .inference
         .preference(sid, s.clock.now_ms(), s.config.generation())
         .await;
-    let budget = s.inference.budget.lock().await;
+    let budget_guard = s.inference.budget.lock().await;
     ensure!(
         pref.review.as_ref().is_some_and(|r| r.id == id),
         "accord absent ou consommé"
@@ -377,7 +422,7 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
         decision == Decision::RunCloud,
         "export refusé ({decision:?})"
     );
-    let reservation = format!("inference.reserve.{sid}.{id}");
+
     let now = s.clock.now_rfc3339();
     let expires = penelope_kernel::time::millis(s.clock.now_ms() + 60_000)
         .unwrap_or_default()
@@ -387,12 +432,10 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
         id: id.into(),
         armed: true,
     };
-    let (session, attempt, key, amount) = (
-        sid.to_string(),
-        id.to_string(),
-        reservation.clone(),
-        q.ceiling.to_string(),
-    );
+    let (session, attempt) = (sid.to_string(), id.to_string());
+    let day = s.budget.day_at(s.clock.now_ms());
+    let budget = cfg.budget.clone();
+    let private = selection::private_key(&q.project);
     let bound = q.binding.clone();
     let admitted=s.store.write(move |tx| {
         use penelope_store::rusqlite::params;
@@ -404,9 +447,15 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
             AND NOT EXISTS (SELECT 1 FROM turn_queue WHERE session_id=?2 AND state IN ('pending','leased'))
             AND EXISTS (SELECT 1 FROM sessions WHERE id=?2 AND state NOT IN ('closed','deleted'))",
           params![attempt,session,now])?==0 {return Ok(false)}
+        if penelope_store::kv_get(tx,&private)?.is_some() || !(penelope_kernel::budget::Reservation{
+            request_id:&attempt,session:&session,run:None,day:&day,estimate:Some(q.ceiling),mission_limit:None,main_turn:true
+        }).reserve(tx,&budget)?{
+            tx.execute("UPDATE llm_requests SET state='failed' WHERE id=?1",[&attempt])?;
+            return Ok(false)
+        }
         tx.execute("INSERT INTO leases(resource,holder,acquired_at,expires_at,heartbeat_at)
           VALUES('session:' || ?1,?2,?3,?4,?3)",params![session,attempt,now,expires])?;
-        penelope_store::kv_set(tx,&key,&amount)?;
+
         penelope_store::kv_set(tx,&receipt(&session),&attempt)?;
         Ok(true)
     }).await?;
@@ -429,14 +478,14 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
         state
             .failed(id, "accord révoqué avant départ", false)
             .await?;
-        s.kv_delete(&reservation).await?;
+
         departure.release().await?;
         anyhow::bail!("accord révoqué");
     }
     let mut send = Box::pin(req.send());
     let first = futures::poll!(&mut send);
     drop(pref);
-    drop(budget);
+    drop(budget_guard);
     let result = async {
         let response = match first {
             std::task::Poll::Ready(res) => res,
@@ -466,8 +515,7 @@ async fn approve(s: &Services, sid: &str, id: &str) -> Result<Value> {
     .await;
     let cost = record.cost_usd;
     let estimated = record.estimated;
-    s.budget.record(record).await?;
-    s.kv_delete(&reservation).await?;
+    s.budget.record_call(record, Some(id.to_owned())).await?;
     match result {
         Ok(text) => {
             ensure!(state.complete_response(id).await?, "tentative tardive");
@@ -513,6 +561,11 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     }
     let command = parse(text);
     if command == Some(Command::Refresh) {
+        let (project, _) = selection::binding(s, sid).await?;
+        ensure!(
+            s.kv_get(&selection::private_key(&project)).await?.is_none(),
+            "Projet local"
+        );
         let v = catalog_refresh::manual(s).await?;
         let summary = if v["error"].is_string() {
             "Échec, instantané conservé"
@@ -531,18 +584,36 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     let p = &mut *pref;
     let cfg = s.config.config();
     let h = cfg.models.routing.hybrid.as_ref();
-    let default = if h.is_some_and(|h| h.prefer_cloud) && !cfg.local_only() {
+    let mut mode = selection::mode(s, sid).await?;
+    let default = if (mode == "export" || mode.is_empty() && h.is_some_and(|h| h.prefer_cloud))
+        && !cfg.local_only()
+    {
         Target::OpenRouter
     } else {
         Target::Mlx
     };
     match command {
+        Some(Command::Select(which)) => {
+            selection::select(s, sid, which, p).await?;
+            mode = selection::mode(s, sid).await?;
+        }
         Some(Command::SetInferenceTarget(target, scope)) => {
             if target == Target::OpenRouter {
                 catalog_refresh::endpoint(s)?;
             }
             p.review = None;
+            p.next = None;
             p.once = None;
+            if scope == Scope::Conversation {
+                mode = if target == Target::Mlx {
+                    "mlx"
+                } else {
+                    "export"
+                }
+                .into();
+                selection::persist(s, sid, &mode).await?;
+                p.pending.clear();
+            }
             match scope {
                 Scope::Once => p.once = Some(target),
                 Scope::Conversation => p.conversation = Some(target),
@@ -556,8 +627,13 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
             p.review = None;
         }
         None => {
-            let target = p.once.take().or(p.conversation).unwrap_or(default);
+            let target = if p.next.is_some() {
+                Target::Mlx
+            } else {
+                p.once.take().or(p.conversation).unwrap_or(default)
+            };
             if target == Target::Mlx {
+                selection::stage(s, sid, p, &mode, text).await?;
                 return Ok(None);
             }
             p.review = None;
@@ -597,21 +673,41 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
         p.conversation = Some(Target::Mlx);
         p.review = None;
     }
-    let target = p.once.or(p.conversation).unwrap_or(default);
-    let scope = if p.once.is_some() {
+    let target = p.once.unwrap_or(if p.next.is_some() || mode == "dialogue" {
+        Target::OpenRouter
+    } else {
+        p.conversation
+            .unwrap_or(if mode.is_empty() || mode == "export" {
+                default
+            } else {
+                Target::Mlx
+            })
+    });
+    let mode = if p.next.is_some() {
+        "single"
+    } else if p.once.is_some() {
+        "export"
+    } else {
+        &mode
+    };
+    let scope = if p.once.is_some() || p.next.is_some() {
         "prochaine demande"
-    } else if p.conversation.is_some() {
+    } else if !mode.is_empty() {
         "conversation"
     } else {
         "configuration"
     };
-    let model = h
-        .map(|h| {
-            if target == Target::Mlx {
-                &h.local
-            } else {
-                &h.cloud
-            }
+    let model = mode
+        .strip_prefix("alias:")
+        .and_then(|a| cfg.models.aliases.get(a))
+        .or_else(|| {
+            h.map(|h| {
+                if target == Target::Mlx {
+                    &h.local
+                } else {
+                    &h.cloud
+                }
+            })
         })
         .cloned()
         .or_else(|| cfg.role_model("chat_default"))
@@ -633,6 +729,36 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     } else {
         None
     };
+    let mut status = resources(s, sid, target).await?;
+    if p.review.is_some() {
+        status["reason"] = json!(Reason::CloudApprovalRequired);
+    }
+
+    let details = selection::describe(s, sid, mode, &mut status).await?;
+    let summary = format!(
+        "{details} · {model} · {policy} · {scope} · file {} · {} · dernier export réduit {}",
+        status["queue"],
+        status["reason"].as_str().unwrap_or("inconnu"),
+        last.as_deref().unwrap_or("aucun")
+    );
+    Ok(Some(
+        json!({"text":summary,"target":target,"scope":scope,"policy":policy,"model":model,"resources":status,"review":p.review.as_ref().map(preview),"last":last,"spent_usd":s.budget.spent_session(sid).await?}),
+    ))
+}
+pub fn answered(sid: &str, mut v: Value) -> Value {
+    v["session"] = json!(sid);
+    v["turn"] = json!(Ulid::new().to_string());
+    v["outcome"] = json!("answered");
+    v["iterations"] = json!(0);
+    if v["cost_usd"].is_null() {
+        v["cost_usd"] = json!(0.)
+    }
+    v
+}
+
+async fn resources(s: &Services, sid: &str, target: Target) -> Result<Value> {
+    let cfg = s.config.config();
+    let h = cfg.models.routing.hybrid.as_ref();
     let mut status = s.catalog.admission.status();
     status["manifest"] = s.catalog.admission.manifest(sid);
     let session = sid.to_string();
@@ -665,27 +791,11 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     }
     status["kv_reused"] = Value::Null;
     status["estimated"] = json!(true);
-    if p.review.is_some() {
-        status["reason"] = json!(Reason::CloudApprovalRequired);
-    }
 
-    let summary = format!(
-        "{model} · {policy} · {scope} · file {} · {} · dernier départ cloud {}",
-        status["queue"],
-        status["reason"].as_str().unwrap_or("inconnu"),
-        last.as_deref().unwrap_or("aucun")
-    );
-    Ok(Some(
-        json!({"text":summary,"target":target,"scope":scope,"policy":policy,"model":model,"resources":status,"review":p.review.as_ref().map(preview),"last":last,"spent_usd":s.budget.spent_session(sid).await?}),
-    ))
-}
-pub fn answered(sid: &str, mut v: Value) -> Value {
-    v["session"] = json!(sid);
-    v["turn"] = json!(Ulid::new().to_string());
-    v["outcome"] = json!("answered");
-    v["iterations"] = json!(0);
-    if v["cost_usd"].is_null() {
-        v["cost_usd"] = json!(0.)
+    if target == Target::OpenRouter
+        && let Some(h) = h
+    {
+        status["window"] = json!(s.catalog.get(&h.cloud).map(|i| i.context_window));
     }
-    v
+    Ok(status)
 }

@@ -409,3 +409,117 @@ async fn mlx_prefill_reaches_the_chat_socket() {
     );
     server.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn guarded_dialogue_streams_tools_history_then_returns_to_mlx() {
+    use tokio::io::AsyncReadExt;
+    let (_dir, d, p) = start().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let s = &d.services;
+    s.publish_config("test",|cfg|{
+        cfg.providers.local.enabled=true;
+        cfg.providers.openrouter.base_url=base.clone();
+        cfg.providers.openrouter.api_key="dummy".into();
+        cfg.models.routing.hybrid=Some(serde_json::from_value(json!({
+            "mode":"balanced","local":"local:assistant","cloud":"openrouter:test/model","max_usd_per_million":5.0,"export_projects":["personal"],
+            "grants":[{"endpoint":base,"model":"openrouter:test/model","project":"personal","expires_ms":4102444800000_i64,"max_call_usd":0.1,"history":true,"tools":["tool_search"],"transcripts":true}]
+        })).unwrap());
+        Ok(vec!["models.routing.hybrid".into()])
+    }).unwrap();
+    let server = tokio::spawn(async move {
+        let mut bodies = vec![];
+        for n in 0..=4 {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let body = loop {
+                let n = sock.read_buf(&mut buffer).await.unwrap();
+                assert!(n > 0 && buffer.len() < 65536);
+                if let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&buffer[..i]).to_ascii_lowercase();
+                    let len = headers
+                        .lines()
+                        .find_map(|s| s.strip_prefix("content-length: "))
+                        .map_or(0, |v| v.parse::<usize>().unwrap());
+                    if buffer.len() >= i + 4 + len {
+                        break buffer[i + 4..].to_vec();
+                    }
+                }
+            };
+            let (mime, data) = if n == 0 {
+                ("application/json",json!({"data":[{"id":"test/model","context_length":32768,"supported_parameters":["tools","tool_choice"],"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}).to_string())
+            } else {
+                bodies.push(serde_json::from_slice::<Value>(&body).unwrap());
+                let (delta, finish) = if n == 1 {
+                    (
+                        json!({"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"tool_search","arguments":"{\"query\":\"agenda\"}"}}]}),
+                        "tool_calls",
+                    )
+                } else {
+                    (json!({"content":format!("Retour {n}")}), "stop")
+                };
+                let chunk = json!({"id":format!("gen-{n}"),"model":"test/model","choices":[{"index":0,"delta":delta,"finish_reason":finish}],"usage":{"prompt_tokens":100,"completion_tokens":5,"cost":0.001}});
+                (
+                    "text/event-stream",
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).as_bytes()).await.unwrap();
+        }
+        bodies
+    });
+    penelope_app::catalog_refresh::manual(s).await.unwrap();
+    let chat = |text: &str| {
+        exchange(
+            &d,
+            RpcRequest::new(91, method::CHAT_STREAM, json!({"text":text})),
+        )
+    };
+    p.reply("Donnée locale");
+    chat("Ancienne demande locale").await;
+    chat("Dialogue OpenRouter").await;
+    for (text, reply) in [("Cherche un outil", "Retour 2"), ("Continue", "Retour 3")] {
+        let lines = chat(text).await;
+        assert_eq!(lines.last().unwrap()["result"]["text"], reply, "{lines:?}");
+        assert!(lines.iter().any(|l| l["params"]["type"] == "delta"));
+    }
+    let voice = exchange(
+        &d,
+        RpcRequest::new(
+            92,
+            method::CHAT_STREAM,
+            json!({"text":"Parole","voice":true,"generation":"test"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        voice.last().unwrap()["result"]["text"],
+        "Retour 4",
+        "{voice:?}"
+    );
+    let posts = server.await.unwrap();
+    assert_eq!(posts[0]["tools"][0]["function"]["name"], "tool_search");
+    assert!(
+        posts[1]
+            .to_string()
+            .contains("résultat conservé localement"),
+        "{:?}",
+        posts[1]
+    );
+    assert!(posts[2].to_string().contains("Retour 2"));
+    assert!(posts[2].to_string().contains("Cherche un outil"));
+    assert!(posts[3].to_string().contains("Parole"));
+    for post in posts {
+        assert_eq!(post["stream"], true);
+        assert_eq!(post["provider"]["allow_fallbacks"], false);
+        assert!(!post.to_string().contains("Donnée locale"));
+        assert!(!post.to_string().contains("Ancienne demande"));
+        assert!(post.get("session_id").is_none());
+    }
+    chat("Reviens en local").await;
+    p.reply("Retour MLX");
+    assert_eq!(
+        chat("Encore").await.last().unwrap()["result"]["text"],
+        "Retour MLX"
+    );
+}

@@ -96,12 +96,15 @@ pub fn last_model_why_key(session_id: &str) -> String {
 }
 
 pub async fn pin_model(s: &Services, session_id: &str, alias: Option<&str>) -> anyhow::Result<()> {
+    if s.config.config().models.routing.hybrid.is_some() {
+        let choice = alias.map_or_else(|| "Repasse sur MLX".to_string(), |a| format!("alias:{a}"));
+        crate::inference::owner(s, session_id, &choice).await?;
+        return Ok(());
+    }
     if s.config.config().local_only() && alias.is_some() {
         anyhow::bail!("modèle imposé par local_only");
     }
-    if alias.is_some() && s.config.config().models.routing.hybrid.is_some() {
-        anyhow::bail!("Utiliser session model mlx ou session model openrouter");
-    }
+
     if let Some(a) = alias {
         let cfg = s.config.config();
         if cfg.alias_model(a).is_none() {
