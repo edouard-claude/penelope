@@ -1,4 +1,4 @@
-//! Catalogue : skills et MCP, workflows, agent, images et soi-même.
+//! Catalogue : skills et MCP, agent, images et soi-même.
 
 use super::*;
 
@@ -18,7 +18,6 @@ pub(super) fn skills_mcp() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "skill_search",
@@ -30,7 +29,6 @@ pub(super) fn skills_mcp() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "skill_load",
@@ -38,7 +36,6 @@ pub(super) fn skills_mcp() -> Vec<ToolSpec> {
             "Charge une skill dans le tour courant.",
             obj(json!({"name": {"type":"string"}}), &["name"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -56,7 +53,6 @@ pub(super) fn skills_mcp() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "skill_patch",
@@ -66,123 +62,6 @@ pub(super) fn skills_mcp() -> Vec<ToolSpec> {
                 json!({"name": {"type":"string"}, "body": {"type":"string"}}),
                 &["name", "body"],
             ),
-            false,
-            false,
-            false,
-        ),
-    ]
-}
-
-/// Section « workflows » du catalogue.
-pub(super) fn workflows() -> Vec<ToolSpec> {
-    vec![
-        spec(
-            "workflow_list",
-            RiskClass::Read,
-            "Liste les workflows disponibles.",
-            obj(json!({}), &[]),
-            true,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_describe",
-            RiskClass::Read,
-            "Décrit un workflow : étapes, paramètres, budget.",
-            obj(json!({"id": {"type":"string"}}), &["id"]),
-            true,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_plan",
-            RiskClass::Write,
-            "Propose ou révise un plan de workflow avant tout lancement. Un pas porte sa phase \
-             (specification, tests, implementation, review, verification) et son titre. \
-             Pour corriger, fournis expected_version ; pour revenir en arrière, \
-             fournis restore_version. Le propriétaire lance par le bouton « vas-y ».",
-            obj(
-                json!({
-                    "id": {"type":"string"},
-                    "goal": {"type":"string"},
-                    "steps": {"type":"array", "minItems":1, "items": {
-                        "type":"object",
-                        "properties": {
-                            "phase": {"type":"string", "enum":["specification", "tests", "implementation", "review", "verification"]},
-                            "title": {"type":"string"}
-                        },
-                        "required":["phase", "title"]
-                    }},
-                    "params": {"type":"object"},
-                    "brief": {"type":"string", "maxLength":4000},
-                    "expected_version": {"type":"integer", "minimum":1},
-                    "restore_version": {"type":"integer", "minimum":1}
-                }),
-                &["id"],
-            ),
-            false,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_start",
-            RiskClass::Write,
-            "Lancement direct réservé aux contextes internes, à la CLI et aux runs ; depuis \
-             une conversation, propose d'abord `workflow_plan` : seul le clic « vas-y » du \
-             propriétaire sur la carte lance le run, et un appel ici est refusé avant toute \
-             carte, avec l'état du plan et de son run (déjà lancé : `workflow_status`). \
-             `params` : les paramètres requis, complétés par toi (outils, conversation). \
-             `brief` : résumé de la discussion (ticket, constats, décisions, contraintes, \
-             approche retenue), transmis à la première étape du run.",
-            obj(
-                json!({
-                    "id": {"type":"string"},
-                    "params": {"type":"object"},
-                    "brief": {"type":"string", "maxLength": 4000}
-                }),
-                &["id"],
-            ),
-            false,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_status",
-            RiskClass::Read,
-            "État d'un run : le run, `progress` (sa place dans sa liste), `budget`, `list` \
-             (décompte de la liste en cours), `autonomous` et `waiting` (ce qui le retient, \
-             approbation d'un sous-run comprise, et depuis quand ; null s'il avance).",
-            obj(json!({"run_id": {"type":"string"}}), &["run_id"]),
-            true,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_control",
-            RiskClass::Write,
-            "Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` \
-             (ne lève que les demandes du run ou de ses sous-runs qu'une règle du propriétaire \
-             autorise déjà) ou `supervised`, à la demande du propriétaire seulement.",
-            obj(
-                json!({
-                    "run_id": {"type":"string"},
-                    "op": {"type":"string","enum":["pause","resume","cancel","retry-step","skip-step","autonomous","supervised"]}
-                }),
-                &["run_id", "op"],
-            ),
-            false,
-            false,
-            false,
-        ),
-        spec(
-            "workflow_author",
-            RiskClass::Write,
-            "Rédige un workflow (format décrit dans `docs/workflows.md` : lis-le avec \
-             `self_docs` avant d'écrire, n'invente aucun type d'étape ni champ). Validation, \
-             aperçu, puis approbation avant écriture ; un brouillon invalide est refusé avec \
-             les erreurs et la section de documentation concernée.",
-            obj(json!({"draft": {"type":"object"}}), &["draft"]),
-            false,
             false,
             false,
         ),
@@ -211,11 +90,7 @@ pub(super) fn agent() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
-        // N'écrit que l'état de la session (critères, projet, findings), sans effet hors de
-        // Pénélope : comme `session_notes`, sans approbation, sinon chaque critère coché
-        // d'un workflow demanderait une carte (issue #137).
         spec(
             "session_metadata",
             RiskClass::Read,
@@ -233,7 +108,6 @@ pub(super) fn agent() -> Vec<ToolSpec> {
                 &["op", "key"],
             ),
             true,
-            false,
             false,
         ),
         // Écrit seulement les notes de la session courante, dans le vault : sans effet hors de
@@ -256,7 +130,6 @@ pub(super) fn agent() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "ask_user",
@@ -272,28 +145,6 @@ pub(super) fn agent() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
-        ),
-        spec(
-            "step_done",
-            RiskClass::Read,
-            "Déclare l'étape de workflow terminée.",
-            obj(json!({}), &[]),
-            true,
-            false,
-            true,
-        ),
-        spec(
-            "return_value",
-            RiskClass::Read,
-            "Renvoie le résultat d'une étape de workflow.",
-            obj(
-                json!({"result": {"type":"string"}, "content": {}}),
-                &["result"],
-            ),
-            true,
-            false,
-            true,
         ),
     ]
 }
@@ -323,7 +174,6 @@ pub(super) fn images() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "image_generate",
@@ -339,7 +189,6 @@ pub(super) fn images() -> Vec<ToolSpec> {
             ),
             false,
             true,
-            false,
         ),
     ]
 }
@@ -360,14 +209,13 @@ pub(super) fn self_knowledge() -> Vec<ToolSpec> {
                 json!({
                     "section": {
                         "type": "string",
-                        "enum": ["all", "model", "config", "costs", "jobs", "machine", "inventory", "workflows", "skills", "plugins", "tools", "mcp", "commands", "schedules", "install", "limits"],
-                        "description": "Partie voulue ; `all` par défaut. `workflows` : identifiants, rôles et paramètres requis ; `tools` : outils natifs et classe de risque ; `limits` : limites connues de la version ; `inventory` : tout l'inventaire."
+                        "enum": ["all", "model", "config", "costs", "jobs", "machine", "inventory", "skills", "plugins", "tools", "mcp", "commands", "schedules", "install", "limits"],
+                        "description": "Partie voulue, tout par défaut. `tools` : outils natifs et classe de risque ; `limits` : limites connues de la version ; `inventory` : tout l'inventaire."
                     }
                 }),
                 &[],
             ),
             true,
-            false,
             false,
         ),
         spec(
@@ -390,7 +238,6 @@ pub(super) fn self_knowledge() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "self_docs",
@@ -400,12 +247,12 @@ pub(super) fn self_knowledge() -> Vec<ToolSpec> {
              sections), `search` (mots), `read` (fichier, section, par pages), `limits` \
              (limites connues). Chaque résultat porte le lien GitHub de la section à la \
              version exacte : cite-le. À consulter avant d'expliquer une capacité ou \
-             d'écrire un workflow, une skill ou un réglage.",
+             d'écrire une skill ou un réglage.",
             obj(
                 json!({
                     "action": {"type":"string","enum":["list","search","read","limits"]},
                     "query": {"type":"string"},
-                    "file": {"type":"string","description":"Chemin dans le dépôt, par exemple `docs/workflows.md`."},
+                    "file": {"type":"string","description":"Chemin dans le dépôt, par exemple `docs/skills.md`."},
                     "section": {"type":"string"},
                     "cursor": {"type":"integer","minimum":0},
                     "limit": {"type":"integer","minimum":1,"maximum":20}
@@ -413,7 +260,6 @@ pub(super) fn self_knowledge() -> Vec<ToolSpec> {
                 &["action"],
             ),
             true,
-            false,
             false,
         ),
         spec(
@@ -438,7 +284,6 @@ pub(super) fn self_knowledge() -> Vec<ToolSpec> {
                 }),
                 &["path", "value"],
             ),
-            false,
             false,
             false,
         ),

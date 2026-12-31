@@ -307,3 +307,38 @@ fn unknown_update_kinds_are_ignored_not_fatal() {
         Incoming::Ignored { .. }
     ));
 }
+
+#[test]
+fn model_commands_require_direct_provenance() {
+    for key in [
+        "forward_origin",
+        "forward_from_chat",
+        "via_bot",
+        "quote",
+        "reply_to_message",
+    ] {
+        let mut u = updates::text_message(1, OWNER, OWNER, "/model main");
+        u["message"][key] = serde_json::json!({"message_id":3,"text":"citation"});
+        assert!(
+            matches!(
+                classify(&u, &Access::owner_only(OWNER)),
+                Incoming::Text { .. }
+            ),
+            "{key}"
+        );
+    }
+    let chat = -1001234567890;
+    let mut u = in_supergroup(
+        updates::text_message(1, 0, ANONYMOUS_ADMIN_ID, "Passe sur OpenRouter."),
+        chat,
+        "Chantiers",
+    );
+    u["message"]["sender_chat"] = serde_json::json!({"id":chat});
+    assert!(matches!(
+        classify(&u, &group(chat)),
+        Incoming::Text {
+            forwarded: true,
+            ..
+        }
+    ));
+}

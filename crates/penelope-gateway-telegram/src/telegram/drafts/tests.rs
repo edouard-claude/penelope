@@ -35,10 +35,9 @@ fn the_stop_report_says_what_was_done_and_what_goes_on() {
         queued: 2,
         burst: 3,
         sessions: 1,
-        paused: 1,
+        stopped: 1,
         cancelled_ingests: 1,
         cancelled_jobs: 2,
-        left: vec!["`r1` (blocked)".into()],
         tout: true,
         ..Default::default()
     }
@@ -47,24 +46,19 @@ fn the_stop_report_says_what_was_done_and_what_goes_on() {
         "⏹ Tour arrêté, 2 message(s) en attente annulé(s).",
         "3 morceau(x) reçus à l'instant écartés.",
         "1 autre(s) session(s) de ce chat vidée(s).",
-        "1 run(s) de workflow mis en pause.",
+        "1 mission(s) arrêtée(s).",
         "1 ingestion(s) de document interrompue(s).",
         "2 job(s) d'outil interrompu(s).",
-        "Run(s) laissé(s) ouvert(s) : `r1` (blocked).",
     ] {
         assert!(r.contains(part), "{part} :\n{r}");
     }
     let r = StopReport {
-        open: vec![("r2".into(), "running".into())],
         ingests: 1,
         ..Default::default()
     }
     .render();
     assert!(r.starts_with("⏹ Aucun tour en cours."), "{r}");
-    assert!(
-        r.contains("Continue : 1 run(s) ouvert(s) (`r2` running), 1 ingestion(s) de document."),
-        "{r}"
-    );
+    assert!(r.contains("Continue : 1 ingestion(s) de document."), "{r}");
     assert_eq!(
         StopReport {
             queued: 4,

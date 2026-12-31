@@ -30,10 +30,16 @@ fn replay_is_deterministic_and_checks_are_correlated() {
         };
         let mut stale = m.clone();
         stale.generation = "g2".into();
-        assert_eq!(checked(&mut stale, check, Verdict::Green), Next::Ignore);
+        assert_eq!(
+            checked(&mut stale, check, Verdict::Green(None)),
+            Next::Ignore
+        );
         stale = m.clone();
         stale.state = State::Stopped;
-        assert_eq!(checked(&mut stale, check, Verdict::Green), Next::Ignore);
+        assert_eq!(
+            checked(&mut stale, check, Verdict::Green(None)),
+            Next::Ignore
+        );
         let correction = checked(&mut m, check, Verdict::Red("x".into()));
         assert!(matches!(correction, Next::Continue(_)));
         assert_eq!(m.red, 1);

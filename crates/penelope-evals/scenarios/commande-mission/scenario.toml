@@ -36,11 +36,26 @@ params = { goal = "faire passer les tests", check = "true", budget_usd = 3.0, ho
 kind = "rpc"
 method = "mission.status"
 params = {}
+bind = "avant"
+
+[[steps]]
+kind = "restart"
+
+[[steps]]
+kind = "rpc"
+method = "mission.status"
+params = {}
 
 [[steps]]
 kind = "rpc"
 method = "mission.stop"
-params = {}
+params = {mission_id="identite_perimee"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "mission.stop"
+params = {mission_id="$avant.mission.id"}
 
 [[steps]]
 kind = "telegram"

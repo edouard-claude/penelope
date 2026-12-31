@@ -300,6 +300,13 @@ fn judged_text(judged: &Value) -> String {
 
 /// État d'une connexion de fournisseur à compte, en une bulle (issue #142).
 pub(super) fn codex_status_text(v: &Value) -> String {
+    if v["provider"] == "chatgpt" {
+        return if v["conversational"] == true {
+            "ChatGPT connecté. Le dialogue exige un droit du profil.".into()
+        } else {
+            "ChatGPT indisponible. Vérifier penelope model auth chatgpt --status sur le Mac.".into()
+        };
+    }
     let status = &v["status"];
     if status.is_null() {
         return "🔌 Aucun compte ChatGPT connecté. `/model auth codex` pour le faire.".into();
@@ -428,7 +435,6 @@ pub(super) fn schedules_text(v: &Value) -> String {
         let what = match target["type"].as_str().unwrap_or("?") {
             "notify" => target["template"].as_str().unwrap_or("").to_string(),
             "prompt" => target["prompt"].as_str().unwrap_or("").to_string(),
-            "workflow" => format!("workflow {}", target["workflowId"].as_str().unwrap_or("?")),
             other => other.to_string(),
         };
         t.push_str(&format!(
@@ -582,34 +588,10 @@ pub(super) fn routing_text(v: &Value) -> String {
             )
         };
         t.push_str("\n**Routage**\n\n");
-        if r["classifier"].as_bool().unwrap_or(false) {
-            t.push_str(&format!(
-                "Adaptatif (classifieur `{}`) :\n- simple → {}\n- ordinaire → {}\n- difficile → {}\n",
-                r["classifier_model"].as_str().unwrap_or("?"),
-                step("low"),
-                step("medium"),
-                step("high"),
-            ));
-            t.push_str("Tout sur `main` : `/model auto off`\n");
-        } else {
-            t.push_str(&format!(
-                "Fixe : tout passe par {} (adaptatif : `/model auto on`)\n",
-                step("default")
-            ));
-        }
-        if let Some(fb) = r["fallback"].as_object().filter(|f| !f.is_empty()) {
-            let chains: Vec<String> = fb
-                .iter()
-                .map(|(from, to)| {
-                    let to: Vec<&str> = to
-                        .as_array()
-                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-                        .unwrap_or_default();
-                    format!("`{from}` → `{}`", to.join("`, `"))
-                })
-                .collect();
-            t.push_str(&format!("Replis sur panne : {}\n", chains.join(" ; ")));
-        }
+        t.push_str(&format!(
+            "Fixe · profil {}. Aucune bascule distante automatique. Utiliser `/model session`.\n",
+            step("default")
+        ));
     }
     t
 }

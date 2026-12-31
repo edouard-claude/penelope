@@ -93,7 +93,7 @@ impl Harness<'_> {
         // sous-agents, images et embeddings passent par lui.
         daemon
             .slots
-            .set_orchestrator(Arc::new(penelope_daemon::workflow::orchestrator_of(
+            .set_orchestrator(Arc::new(penelope_daemon::runtime::orchestrator_of(
                 &daemon.core,
             )));
         self.apply_config(&daemon)?;

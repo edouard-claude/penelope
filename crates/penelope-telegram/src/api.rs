@@ -384,6 +384,30 @@ impl Bot {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    /// Avis déjà réservé dans le registre des effets. Aucune relance de transport.
+    pub async fn send_once(&self, chat_id: i64, text: &str) -> TgResult<Value> {
+        let wait = self.limiter.delay_for(chat_id, self.clock.now_ms()).await;
+        if wait > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(wait as u64)).await;
+        }
+        let response = self
+            .transport
+            .call(method::SEND_MESSAGE, json!({"chat_id":chat_id,"text":text}))
+            .await?;
+        if !response.ok {
+            if let Some(seconds) = response.parameters.and_then(|p| p.retry_after) {
+                self.limiter
+                    .apply_retry_after(chat_id, self.clock.now_ms(), seconds)
+                    .await;
+            }
+            return Err(TgError::Api {
+                code: response.error_code.unwrap_or_default(),
+                description: "avis non confirmé".into(),
+            });
+        }
+        Ok(response.result.unwrap_or_default())
+    }
+
     pub async fn send_text(
         &self,
         chat_id: i64,

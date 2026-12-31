@@ -61,7 +61,6 @@ mod tests {
                 out
             }
         };
-        p.reply(r#"{"complexity":"medium"}"#);
         p.push(Scripted::ToolCalls(
             String::new(),
             vec![ToolCall {
@@ -74,7 +73,6 @@ mod tests {
         turn("où en es-tu ?").await;
         // Deux minutes plus tard : l'heure du contexte volatil a changé, le cache est chaud.
         clock.advance_secs(120);
-        p.reply(r#"{"complexity":"medium"}"#);
         p.reply("D'accord.");
         turn("merci").await;
 

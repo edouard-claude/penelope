@@ -93,6 +93,11 @@ pub trait ChannelDelivery: Send + Sync {
         None
     }
 
+    /// Un fil à projet ne peut hériter du domaine personnel en attendant son nom.
+    fn requires_project(&self, _session: &penelope_kernel::session::Session) -> bool {
+        false
+    }
+
     /// Nom du sujet de la conversation d'une session, quand le canal lui en donne un qui
     /// vaut projet (#301) : « Dose » pour la session du sujet « Dose ». `None` pour une
     /// conversation sans sujet, le sujet général ou le foyer. Le cœur en fait le projet de
@@ -106,6 +111,11 @@ pub trait ChannelDelivery: Send + Sync {
     /// pourquoi au propriétaire.
     async fn destination_for(&self, _origin: &Origin) -> Result<Origin, String> {
         Err("ce canal ne reçoit pas de planification".into())
+    }
+
+    /// Décode la destination explicite du canal avant le contrôle de destination_for.
+    fn parse_destination(&self, _params: &Value) -> Result<Origin, String> {
+        Err("destination explicite indisponible sur ce canal".into())
     }
 
     /// Le canal répond-il ? Sonde légère, appelée au réveil de la machine avant que les

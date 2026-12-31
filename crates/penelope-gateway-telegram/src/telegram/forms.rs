@@ -126,14 +126,17 @@ impl TelegramGateway {
         topic_id: Option<i64>,
     ) -> anyhow::Result<Option<String>> {
         let s = &self.daemon.services;
-        let here = s.kv_get(&form_key(chat_id, topic_id)).await?;
+        let here = s
+            .kv_get(&form_key(chat_id, topic_id))
+            .await?
+            .filter(|r| active_form(r));
         if here.as_deref().is_some_and(|r| !r.is_empty()) || topic_id.is_none() {
             return Ok(here);
         }
         let Some(legacy) = s
             .kv_get(&form_key(chat_id, None))
             .await?
-            .filter(|r| !r.is_empty())
+            .filter(|r| active_form(r))
         else {
             return Ok(here);
         };
@@ -216,7 +219,7 @@ impl TelegramGateway {
             }
             k::FORM_DECLINE => {
                 d.services.kv_set(&form_key(chat_id, topic_id), "").await?;
-                if pending["workflow"].is_string() || pending["prompt"].is_object() {
+                if pending["prompt"].is_object() {
                     return self
                         .reply(
                             chat_id,
@@ -238,14 +241,8 @@ impl TelegramGateway {
                         )
                         .await;
                 }
-                self.reply(
-                    chat_id,
-                    topic_id,
-                    None,
-                    "✖️ Formulaire abandonné : la question du workflow reste ouverte \
-                     (`/runs`).",
-                )
-                .await
+                self.reply(chat_id, topic_id, None, "Formulaire abandonné.")
+                    .await
             }
             _ => {
                 let values = match state.submit() {
@@ -257,32 +254,6 @@ impl TelegramGateway {
                     }
                 };
                 d.services.kv_set(&form_key(chat_id, topic_id), "").await?;
-                // Paramètres d'un workflow lancé depuis `/wf` ou `/run` (issue #30).
-                if let Some(workflow) = pending["workflow"].as_str() {
-                    let origin = Origin::Telegram {
-                        chat_id,
-                        topic_id,
-                        message_id: None,
-                    };
-                    let note = match penelope_orchestrator::workflow::start_run(
-                        &penelope_daemon::workflow::context_of(d),
-                        workflow,
-                        values,
-                        &origin,
-                        None,
-                        0,
-                    )
-                    .await
-                    {
-                        Ok(run) => format!(
-                            "▶️ Run `{}` lancé (« {} »).",
-                            run.id,
-                            pending["choice"].as_str().unwrap_or(workflow)
-                        ),
-                        Err(e) => format!("❌ {e}"),
-                    };
-                    return self.reply(chat_id, topic_id, None, &note).await;
-                }
                 // Arguments d'un prompt MCP (`/p`).
                 if let (Some(server), Some(prompt)) = (
                     pending["prompt"]["server"].as_str(),
@@ -311,20 +282,16 @@ impl TelegramGateway {
                         )
                         .await;
                 }
-                let note = match penelope_orchestrator::workflow::answer(
-                    &penelope_daemon::workflow::context_of(d),
-                    pending["run"].as_str().unwrap_or_default(),
-                    pending["visit"].as_str().unwrap_or_default(),
-                    pending["choice"].as_str().unwrap_or_default(),
-                    Some(&values.to_string()),
-                )
-                .await
-                {
-                    Ok(()) => "✔️ Formulaire transmis au workflow.".to_string(),
-                    Err(e) => format!("ℹ️ {e}"),
-                };
-                self.reply(chat_id, topic_id, None, &note).await
+                anyhow::bail!("formulaire périmé")
             }
         }
     }
+}
+
+fn active_form(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw).is_ok_and(|p| {
+        p.get("workflow").is_none()
+            && p.get("run").is_none()
+            && (p["prompt"].is_object() || p["elicitation"].is_string())
+    })
 }

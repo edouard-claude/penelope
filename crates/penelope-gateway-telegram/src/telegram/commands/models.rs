@@ -37,37 +37,7 @@ impl TelegramGateway {
                         .await;
                 }
                 ["profil" | "profile", rest @ ..] => self.model_profile_command(&rpc, rest).await,
-                ["auto", switch] if matches!(*switch, "on" | "oui" | "off" | "non") => {
-                    let on = matches!(*switch, "on" | "oui");
-                    rpc.call(
-                        m::CONFIG_SET,
-                        json!({"path": "models.routing.classifier", "value": on}),
-                    )
-                    .await?;
-                    if on {
-                        "🔀 Routage adaptatif activé : le classifieur choisit selon les étages du profil.".into()
-                    } else {
-                        "📌 Routage fixe : les sessions non épinglées passent par le principal."
-                            .into()
-                    }
-                }
-                ["auto", ..] => {
-                    return self
-                        .send_screen(
-                            chat_id,
-                            topic_id,
-                            reply_to,
-                            screens::Screen {
-                                text: "🔀 Routage adaptatif : le classifieur choisit l'étage à chaque message.".into(),
-                                rows: vec![vec![
-                                    self.command_button_with("🔀 Activer", "model", "auto on").await?,
-                                    self.command_button_with("📌 Tout sur le principal", "model", "auto off").await?,
-                                ]],
-                            },
-                            None,
-                        )
-                        .await;
-                }
+                ["auto", ..] => "Routage fixe. Ouvrir /model session pour choisir la cible du fil. Aucune bascule distante automatique.".into(),
                 // Connexion d'un fournisseur à compte (#142) : le code s'affiche
                 // ici, et Pénélope confirme dès qu'il est saisi. Ni le code ni les
                 // jetons ne passent par une carte ni par une demande (#134).
@@ -88,6 +58,7 @@ impl TelegramGateway {
                     let params = json!({"provider": provider, "action": action});
                     match (action, rpc.call(m::MODEL_AUTH, params).await) {
                         (_, Err(e)) => format!("❌ {e}"),
+                        ("logout",Ok(ref v)) if v["provider"]=="chatgpt" && v["revoked"]!=true => "Connexion locale effacée. Révocation distante non confirmée.".into(),
                         ("logout", Ok(_)) => {
                             format!("🔌 `{provider}` déconnecté : jeton révoqué et oublié.")
                         }

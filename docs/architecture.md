@@ -29,7 +29,6 @@ dépend que de crates de niveau strictement inférieur : il n'y a aucun cycle, e
     8   conversation   dream   executor   ops
     7   agent   vault   mcp-host
     6   app
-    5   workflow
     4   tools   agenda-mcp
     3   context   mcp   memory
     2   llm   hitl   skills   telegram
@@ -49,7 +48,7 @@ Les arêtes qui portent la structure, une fois retirées celles qu'une autre imp
  orchestrator ─────► agent, conversation, dream, executor
  conversation, dream, executor, ops ──► vault
  agent, vault, mcp-host ─────────────► app
- app ──────────────► context, workflow      (et par eux toutes les crates métier)
+ app ──────────────► context      (et par eux toutes les crates métier)
 ```
 
 Deux lectures. Au-dessus de `app`, une crate ne connaît sa voisine que par un port de
@@ -57,9 +56,7 @@ Deux lectures. Au-dessus de `app`, une crate ne connaît sa voisine que par un p
 ni la boucle ni l'orchestrateur. La passerelle Telegram est **au-dessus** du daemon : elle
 l'appelle, et le daemon ne la connaît que par ses ports (décision 0013). Les évaluations
 sont au-dessus de la passerelle : l'étape `telegram` d'un scénario joue ses commandes par
-la vraie passerelle, sur un transport simulé ; depuis la 1.0.16, elles dépendent aussi de
-l'orchestrateur, dont l'étape `drive` fait passer le pilote des workflows sur les runs
-d'un plan approuvé (`crates/penelope-evals/Cargo.toml`, #191).
+la vraie passerelle, sur un transport simulé.
 
 Pour relire le graphe :
 
@@ -88,7 +85,6 @@ utiliser la commande de la section [Les couches](#les-couches).
 | `penelope-mcp` | client MCP, transports, OAuth |
 | `penelope-memory` | vault, index, rappel, consolidation, signaux d'usage, `owner_quote` |
 | `penelope-tools` | définitions des outils natifs, détecteur de boucles, arguments |
-| `penelope-workflow` | schéma, validation, runs et planifications, compilation d'un plan approuvé (`plan`), configuration et verdicts de livraison (`delivery`, `delivery/gate.rs`) |
 | `penelope-app` | `Services`, les ports, le bus des tours, les boucles supervisées, l'élicitation, la liste d'outils gelée (`frozen_tools`), l'inventaire et la carte de la machine (`machine`, `environment`), le juge (`judge`, `model_judge`) |
 | `penelope-agent` | la boucle d'agent et le pipeline d'outils |
 | `penelope-mcp-host` | superviseur des serveurs MCP, OAuth des serveurs |
@@ -97,7 +93,7 @@ utiliser la commande de la section [Les couches](#les-couches).
 | `penelope-dream` | consolidation nocturne, cartes de contradiction et entrées contestées (`dream/clash.rs`), digest, accueil, ingestion |
 | `penelope-executor` | outils natifs, `self_status`, documentation embarquée, vision, voix, magasin des jobs |
 | `penelope-ops` | doctor (dont `local.rs`, `judge.rs`, `machine.rs`), mise à jour, sauvegarde, Hermes, Codex, purge, fork et retour arrière, arrêts journalisés (`lifecycle`) |
-| `penelope-orchestrator` | moteur de workflows, ordonnanceur, veille et réveil (`scheduler/wake.rs`), livraison et gate de production (`workflow/delivery`) |
+| `penelope-orchestrator` | ordonnanceur, veille et réveil (`scheduler/wake.rs`), sous-agents et décisions |
 | `penelope-daemon` | composition, moteur des tours, coureurs, supervision, RPC |
 | `penelope-gateway-telegram` | la passerelle Telegram, adaptateur pilotant, trace des outils (`telegram/trace.rs`) |
 | `penelope-evals` | suites déterministes, scénarios rejouables, rejeu |
@@ -146,9 +142,7 @@ find crates/*/src -name '*.rs' ! -name 'tests.rs' ! -name '*_tests.rs' ! -path '
 - les adaptateurs qui dérivent du cœur ce qu'une crate du dessous attend, faute
   d'autre place : `agent` (`services_of` et les entrées `decide_approval`,
   `close_unopened`, `close_interrupted_turns` en `&Services` : `penelope-agent` ne nomme
-  pas `Services`, qui porte le moteur de contexte), `workflow` (`context_of`,
-  `orchestrator_of` : le contexte de l'orchestrateur lit les providers, le bus, l'état
-  des runs), `compaction` (`context_of`), `selfknow` (`codex_view`, servi par `Admin`) ;
+  pas `Services`, qui porte le moteur de contexte), `compaction` (`context_of`), `selfknow` (`codex_view`, servi par `Admin`) .
 - des modules de tests seuls, qui jouent un tour réel sur le daemon : `dream`,
   `executor`, `ingest`, `wiki_e2e`.
 
@@ -156,10 +150,10 @@ Le daemon ne réexporte plus rien d'une autre crate (T30) : `lib.rs` exporte ses
 propres et `VERSION` ; `Daemon` se nomme `runtime::Daemon` (T33). Un appelant nomme la
 crate où vit le code
 (`penelope_app::services::Services`, `penelope_app::bus::Origin`,
-`penelope_orchestrator::workflow::start_run(&penelope_daemon::workflow::context_of(d), …)`).
+`penelope_app::mission::start`).
 Hors de la passerelle, la CLI et les évaluations ne citent du daemon que `runtime::Daemon`,
-`VERSION`, `runner::{process, run_pool}`, `rpc::Rpc` et trois adaptateurs
-(`agent::decide_approval`, `compaction::context_of`, `workflow::orchestrator_of`) :
+`VERSION`, `runner::{process, run_pool}`, `rpc::Rpc` et deux adaptateurs
+(`agent::decide_approval`, `compaction::context_of`) :
 
 ```bash
 grep -rhoE 'penelope_daemon::[A-Za-z_]+(::[A-Za-z_]+)?' crates/penelope-evals crates/penelope-cli | sort | uniq -c
@@ -170,8 +164,7 @@ grep -rhoE 'penelope_daemon::[A-Za-z_]+(::[A-Za-z_]+)?' crates/penelope-evals cr
 `penelope-cli` compose le processus (`commands.rs`, commande `daemon`) :
 
 1. `Daemon::new(home, Some(penelope_gateway_telegram::cards))` : les cartes du canal
-   arrivent avant `Services::bootstrap`, pour que les workflows soient validés contre les
-   gabarits dès leur chargement ;
+   arrivent avant `Services::bootstrap`.
 2. `penelope_gateway_telegram::compose(&d)` construit la passerelle depuis la
    configuration, sans réseau ;
 3. `d.run(gateway)` annonce un propriétaire joignable, crée le superviseur MCP, puis
@@ -185,7 +178,7 @@ grep -rhoE 'penelope_daemon::[A-Za-z_]+(::[A-Za-z_]+)?' crates/penelope-evals cr
 `Daemon` est le processus : reprise au démarrage, boucles, tours (`run_turn`), dans les
 blocs `impl Daemon` des quatre fichiers de `[daemon].impl_daemon`. Il ne tient qu'un
 `Arc<Core>` et se lit comme lui (`Deref`). `Core` porte l'état partagé (services, bus,
-`Handle`, branchements, providers, compactions, runs, embeddings, boucles surveillées)
+`Handle`, branchements, providers, compactions, embeddings, boucles surveillées)
 et implémente les ports du moteur ; c'est ce que tiennent les surfaces : `Rpc`, la
 passerelle (`TelegramGateway::daemon`), les contextes de l'orchestrateur et de la
 compaction, la livraison des jobs d'outils. Aucun module du daemon hors de ces quatre
@@ -193,7 +186,7 @@ fichiers ne nomme `Daemon` (R6, T33) :
 
 ```text
  penelope-cli ── Daemon::new ──► Daemon ── Arc<Core> ──► Rpc, TelegramGateway,
-                                   │                      workflow / compaction::context_of,
+                                   │                      compaction::context_of,
                                    │                      tool_jobs
                                    └── run, recover, run_turn (process)
 ```
@@ -236,7 +229,7 @@ La réservation précède la vérification. Après un crash, un résultat perdu
 met la mission en attente. La décision rejette un verdict périmé et le commit
 recontrôle la génération et le compteur persistés. Une annulation explicite arrête la mission. Sans vérification indépendante, le résultat reste annoncé (`Reported`). Un verdict favorable de la vérification permet de conclure (`Done`). Le budget reste observé
 avant la vérification. Un compteur de tours saturé suspend désormais la mission
-pour éviter tout retour à zéro. Les workflows conservent leur propre moteur.
+pour éviter tout retour à zéro.
 
 ### Entrées persistées
 
@@ -261,7 +254,7 @@ par » liste les crates qui en tiennent un `dyn`, hors tests. Pour retrouver les
 | `McpGateway` | `ports` | appeler un outil MCP, politique déclarée, outils promus (`promoted_tools`) | `McpSupervisor` (mcp-host) | daemon, executor, orchestrator, evals |
 | `McpAdmin` | `ports` | administrer les serveurs MCP (`mcp.*`) | `McpSupervisor` (mcp-host) | daemon, dream, mcp-host, ops, orchestrator, vault |
 | `Messenger` | `ports` | envoyer texte, fichier, carte, question au propriétaire | `TelegramGateway` (passerelle) | conversation, daemon, dream, executor, mcp-host, ops, orchestrator |
-| `Orchestrator` | `ports` | lancer un workflow, un sous-agent, une image ; planifier (`schedule_*`) | `WorkflowOrchestrator` (orchestrator) | daemon, executor, orchestrator |
+| `Orchestrator` | `ports` | lancer un sous-agent, une image ; planifier (`schedule_*`) | `Coordinator` (orchestrator) | daemon, executor, orchestrator |
 | `Admin` | `ports` | ce que `self_status` et `config_set` lisent du processus | `Core` (daemon, `engine/admin.rs`) | daemon, executor, orchestrator |
 | `TurnIntake` | `engine` | mettre en file un message, une relance, une reprise ; la session de chat d'un canal | `Core` (daemon, `engine/intake.rs`) | passerelle, rpc, daemon, evals |
 | `SessionModels` | `engine` | épingler un alias sur une session, l'état de son modèle (`/model`) | `Core` (daemon, `engine/models.rs`) | passerelle, rpc |
@@ -282,7 +275,7 @@ Ce que `penelope-app` fournit en plus des traits :
 
 - `Services` (`services.rs`) : tous les registres assemblés par `Services::bootstrap`
   (base, horloge, journal, ledger, configuration, sessions, file des tours, budget,
-  moteur de contexte, mémoire, skills, outils MCP, approbations, workflows, jobs), et
+  moteur de contexte, mémoire, skills, outils MCP, approbations, jobs), et
   `Services.channel` (`Channel { cards, delivery }`) ;
 - `Slot<T>` : la case d'un branchement posé après le démarrage (la passerelle et le
   superviseur MCP arrivent après les boucles), lue au moment de s'en servir ;
@@ -332,7 +325,7 @@ l'audit (empreinte, fournisseur collant, cause d'un raté) sont dans `penelope_l
 Les crates sorties du daemon ne reçoivent pas `&Daemon` mais un contexte qui porte ce
 qu'elles en lisaient : `penelope_conversation::compaction::Context` (services, providers,
 bus, état), `penelope_dream::Context` (services, providers, embeddings),
-`penelope_orchestrator::Context` (services, providers, `Handle`, bus, état des runs,
+`penelope_orchestrator::Context` (services, providers, `Handle`, bus, ports,
 embeddings, `AgentServices`, `Admin` optionnel). Le daemon les compose ; leurs tests les
 montent sur `Services::for_tests` et `MockProviders`, sans daemon.
 

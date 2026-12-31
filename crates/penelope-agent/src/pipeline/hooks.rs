@@ -177,11 +177,9 @@ impl CallScope<'_> {
                 ))
             }
             PreToolGate::Ask { hook, reason } => {
-                // Une mission s'arrête en le disant (#368). Un run, lui, sait attendre : sa
-                // demande part au propriétaire, sans quoi l'appel était refusé en silence
-                // (#545).
-                let mission = self.run.is_none()
-                    && s.modes.of_turn(self.session, None).await == ApprovalMode::Unattended;
+                // Une mission autonome s'arrête sur une demande explicite du hook.
+                let mission =
+                    s.modes.of_turn(self.session, self.run).await == ApprovalMode::Unattended;
                 if mission {
                     let why = format!("le hook `{hook}` demande l'avis du propriétaire : {reason}");
                     s.hooks.blocked(self.session, self.run, &why).await;

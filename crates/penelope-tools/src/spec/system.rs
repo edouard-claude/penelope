@@ -20,7 +20,6 @@ pub(super) fn files() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "fs_list",
@@ -35,7 +34,6 @@ pub(super) fn files() -> Vec<ToolSpec> {
                 &["path"],
             ),
             true,
-            false,
             false,
         ),
         spec(
@@ -54,7 +52,6 @@ pub(super) fn files() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "fs_write",
@@ -69,7 +66,6 @@ pub(super) fn files() -> Vec<ToolSpec> {
                 }),
                 &["path", "content"],
             ),
-            false,
             false,
             false,
         ),
@@ -88,7 +84,6 @@ pub(super) fn files() -> Vec<ToolSpec> {
                 }),
                 &["path", "old", "new"],
             ),
-            false,
             false,
             false,
         ),
@@ -128,7 +123,6 @@ pub(super) fn shell() -> Vec<ToolSpec> {
         ),
         false,
         false,
-        false,
     )]
 }
 
@@ -142,7 +136,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
             obj(json!({"cwd": {"type":"string"}}), &[]),
             true,
             false,
-            false,
         ),
         spec(
             "git_diff",
@@ -154,7 +147,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "git_branch",
@@ -164,7 +156,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
                 json!({"cwd": {"type":"string"}, "name": {"type":"string"}, "create": {"type":"boolean"}}),
                 &["name"],
             ),
-            false,
             false,
             false,
         ),
@@ -178,7 +169,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "git_clone",
@@ -190,7 +180,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
             ),
             false,
             true,
-            false,
         ),
         spec(
             "git_push",
@@ -202,7 +191,6 @@ pub(super) fn git() -> Vec<ToolSpec> {
             ),
             false,
             true,
-            false,
         ),
     ]
 }
@@ -226,7 +214,6 @@ pub(super) fn network() -> Vec<ToolSpec> {
         ),
         false,
         true,
-        false,
     )]
 }
 
@@ -239,7 +226,6 @@ pub(super) fn time() -> Vec<ToolSpec> {
             "Date et heure courantes dans le fuseau du propriétaire.",
             obj(json!({"timezone": {"type":"string"}}), &[]),
             true,
-            false,
             false,
         ),
         spec(
@@ -262,7 +248,7 @@ pub(super) fn time() -> Vec<ToolSpec> {
              s'abonner). Le retour arrive dans ce chat, chaque exécution \
              d'un prompt dans sa propre session (`label` dans target pour la nommer) ; une \
              planification identique déjà active est signalée (`doublons`). Un prompt peut \
-             déclarer dans target son `livrable` (`message`, `fichier:<chemin>`, `run`) : sans \
+             déclarer dans target son `livrable` (`message`, `fichier:<chemin>`) : sans \
              lui, l'exécution compte comme un échec ; et son `etat` (chemin du fichier « déjà \
              vu »), remis tel qu'avant si rien n'est livré. Un prompt qui ne doit écrire \
              qu'en cas de nouveauté le dit en toutes lettres et ne déclare pas le livrable \
@@ -282,7 +268,6 @@ pub(super) fn time() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "schedule_list",
@@ -292,7 +277,6 @@ pub(super) fn time() -> Vec<ToolSpec> {
             obj(json!({}), &[]),
             true,
             false,
-            false,
         ),
         spec(
             "schedule_delete",
@@ -300,7 +284,6 @@ pub(super) fn time() -> Vec<ToolSpec> {
             "Supprime un déclencheur planifié.",
             obj(json!({"id": {"type":"string"}}), &["id"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -318,7 +301,6 @@ pub(super) fn time() -> Vec<ToolSpec> {
                 &["id", "to"],
             ),
             true,
-            false,
             false,
         ),
     ]

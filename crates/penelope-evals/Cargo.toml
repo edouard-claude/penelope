@@ -37,7 +37,6 @@ penelope-skills.workspace = true
 penelope-tools.workspace = true
 penelope-hitl.workspace = true
 penelope-telegram.workspace = true
-penelope-workflow.workspace = true
 penelope-daemon.workspace = true
 # Réindexation du vault et enregistrement des candidats du banc de mémoire (T22).
 penelope-vault.workspace = true
@@ -64,6 +63,8 @@ penelope-orchestrator.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+# Loopback-only HTTP for the optional inference benchmarks.
+reqwest.workspace = true
 base64.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "net", "io-util"] }
 # Les entrées du digest (`scheduler::digest_inputs`) du banc longitudinal (T30).

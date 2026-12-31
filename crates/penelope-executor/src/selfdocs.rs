@@ -267,37 +267,6 @@ pub fn known_limits() -> Value {
     )
 }
 
-/// Section de `docs/workflows.md` à citer pour une erreur de validation de workflow.
-pub fn workflow_doc_for(error: &str) -> (String, String) {
-    let e = fold(error);
-    let heading = if e.contains("variant")
-        || e.contains("type d'etape")
-        || e.contains("type inconnu")
-        || e.contains("\"type\"")
-        || e.contains("`type`")
-    {
-        "Les neuf types d'étapes"
-    } else if e.contains("transition") || e.contains("goto") {
-        "Transitions"
-    } else if e.contains("sous-groupe") || e.contains("subgroup") {
-        "Sous-groupes"
-    } else if e.contains("parametre")
-        || e.contains("metadata")
-        || e.contains("identifiant")
-        || e.contains("variable")
-    {
-        "Métadonnées"
-    } else if e.contains("budget") || e.contains("settings") || e.contains("reglage") {
-        "Réglages"
-    } else {
-        "Fichier"
-    };
-    (
-        heading.to_string(),
-        url("docs/workflows.md", Some(&anchor(heading))),
-    )
-}
-
 /// Réponse de l'outil `self_docs`.
 pub fn tool(args: &Value) -> Result<Value, String> {
     match args["action"].as_str().unwrap_or("list") {
@@ -359,11 +328,9 @@ mod tests {
     fn anchors_follow_github() {
         assert_eq!(anchor("Les neuf types d'étapes"), "les-neuf-types-détapes");
         assert_eq!(anchor("10. Mise à jour"), "10-mise-à-jour");
-        assert_eq!(anchor("Sous-groupes"), "sous-groupes");
+        assert_eq!(anchor("Identité de mission"), "identité-de-mission");
     }
 
-    /// `self_docs search "sous-groupe"` renvoie la section de `docs/workflows.md`, sans
-    /// réseau, avec le lien à la version compilée.
     #[test]
     fn the_interface_method_is_taught_where_the_agent_reads() {
         // #128 : l'agent apprend en lisant sa documentation embarquée. La page citée par
@@ -399,24 +366,24 @@ mod tests {
     }
 
     #[test]
-    fn search_finds_the_workflow_subgroups_section() {
-        let hits = search("sous-groupe", 5);
+    fn search_finds_the_mission_identity_section() {
+        let hits = search("identité de mission", 5);
         let first = &hits[0];
-        assert_eq!(first["file"], "docs/workflows.md", "{hits}");
-        assert_eq!(first["section"], "Sous-groupes");
+        assert_eq!(first["file"], "docs/missions.md", "{hits}");
+        assert_eq!(first["section"], "Identité de mission");
         assert_eq!(
             first["url"],
             format!(
-                "https://github.com/edouard-claude/penelope/blob/v{}/docs/workflows.md#sous-groupes",
+                "https://github.com/edouard-claude/penelope/blob/v{}/docs/missions.md#identité-de-mission",
                 crate::VERSION
             )
         );
-        let page = read("workflows.md", Some("Sous-groupes"), 0).unwrap();
+        let page = read("missions.md", Some("Identité de mission"), 0).unwrap();
         assert!(
             page["text"]
                 .as_str()
                 .unwrap()
-                .starts_with("## Sous-groupes")
+                .starts_with("## Identité de mission")
         );
         assert!(read("inexistant.md", None, 0).is_err());
         let limits = known_limits();
@@ -425,12 +392,9 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|l| l["file"] == "docs/workflows.md" && l["section"] == "Limites actuelles"),
+                .any(|l| l["file"] == "docs/missions.md" && l["section"] == "Limites actuelles"),
             "{limits}"
         );
-        let (heading, link) = workflow_doc_for("unknown variant `bidule`, expected one of `agent`");
-        assert_eq!(heading, "Les neuf types d'étapes");
-        assert!(link.ends_with("docs/workflows.md#les-neuf-types-détapes"));
     }
 
     /// Issue #38 : `self_docs list` donne le rôle de chaque page d'après l'index.
@@ -451,7 +415,7 @@ mod tests {
                 .starts_with("installer, configurer et exploiter"),
             "{v}"
         );
-        assert!(role("docs/workflows.md").is_some());
+        assert!(role("docs/missions.md").is_some());
         assert!(
             role("docs/decisions/0008-cache-de-prompt.md")
                 .unwrap()

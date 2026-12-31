@@ -209,8 +209,8 @@ fn home_on(base: &str) -> tempfile::TempDir {
     home
 }
 
-fn job_in(home: &std::path::Path) -> penelope_orchestrator::workflow::child::SubAgentJob {
-    penelope_orchestrator::workflow::child::SubAgentJob {
+fn job_in(home: &std::path::Path) -> penelope_orchestrator::agents::child::SubAgentJob {
+    penelope_orchestrator::agents::child::SubAgentJob {
         session_id: "s_essai".into(),
         run_id: None,
         kind: "explore".into(),

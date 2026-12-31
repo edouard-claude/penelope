@@ -9,9 +9,9 @@ mod doctor;
 
 mod memory;
 mod ops;
+mod schedules;
 mod sessions;
 mod status_config;
-mod workflows;
 
 impl Rpc {
     /// Le futur du répartiteur porte l'état de **toutes** les méthodes servies : construit
@@ -40,7 +40,7 @@ impl Rpc {
                 .await
             }
             "mem" | "vault" | "intent" | "onboard" => self.memory(method, p).await,
-            "wf" | "schedule" => self.workflows(method, p).await,
+            "schedule" => self.schedules(method, p).await,
             "skill" => self.skills(method, p).await,
             "context" => penelope_conversation::context_report::rpc(self.services(), p).await,
             "approval" if method == method::APPROVAL_DECIDE => {

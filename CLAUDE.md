@@ -71,7 +71,7 @@ appels à la main :
 
 Le test rapide `cargo test -p penelope-kernel --test recovery_sequences` rejoue
 les graines 502, 513 et 516. Pour la campagne manuelle sur le dernier commit,
-lancer `python3 scripts/critical-mutations.py > target/mutations.jsonl` depuis
+lancer `cargo run -p penelope-evals --example critical_mutations > target/mutations.jsonl` depuis
 la racine, après compilation des dépendances. Voir le [guide des évaluations](crates/penelope-evals/README.md#contrôles-critiques).
 
 ## Gel de la dette
@@ -146,7 +146,7 @@ installe et les workflows qu'elle écrit. Ce n'est ni un agent de code ni un out
 
 ## Conventions
 
-- Commentaires, messages de commit et documentation en français ; noms de code en anglais.
+- Messages de commit et documentation en français. Noms de code et commentaires en anglais.
 - `#![forbid(unsafe_code)]` partout ; pas de dépendance nouvelle sans raison écrite dans
   `Cargo.toml`.
 - Un commit dit ce qui change **et pourquoi**, avec l'incident ou l'issue qui l'a motivé.

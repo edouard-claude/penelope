@@ -10,9 +10,21 @@ impl Rpc {
     pub(super) async fn chat(&self, method: &str, p: &Value) -> anyhow::Result<Value> {
         let s = self.services();
         match method {
+            method::CHAT_VOICE => {
+                let sid = self.session_param(p).await?;
+                if p.get("turn").is_some() {
+                    penelope_app::voice::progress(s, &sid, p).await?;
+                }
+                Ok(
+                    json!({"session":sid,"quiet":penelope_app::quiet::is_quiet(s),"local":s.config.config().local_audio()}),
+                )
+            }
             method::CHAT_SEND => {
                 let text = required_str(p, "text")?;
                 let sid = self.session_param(p).await?;
+                if let Some(v) = penelope_app::inference::owner(s, &sid, &text).await? {
+                    return Ok(penelope_app::inference::answered(&sid, v));
+                }
                 let id = self
                     .daemon
                     .enqueue_message(&sid, &text, &Origin::Cli, None)
@@ -99,7 +111,11 @@ impl Rpc {
             }
             method::SESSION_SWITCH => {
                 let sid = required_str(p, "session")?;
-                s.sessions.require(&sid).await?;
+                anyhow::ensure!(
+                    s.sessions.require(&sid).await?.kind
+                        != penelope_kernel::session::SessionKind::WorkflowRun,
+                    "historique V1, lecture seule"
+                );
                 self.daemon.services.kv_set("cli.session", &sid).await?;
                 Ok(json!({"session": sid}))
             }
@@ -184,6 +200,19 @@ impl Rpc {
                 }))
             }
             method::SESSION_MODEL => {
+                if p["catalog"] == true {
+                    return penelope_app::catalog_refresh::snapshot(s).await;
+                }
+                if let Some(command) = p["inference"].as_str() {
+                    let sid = self.session_param(p).await?;
+                    anyhow::ensure!(
+                        penelope_app::inference::parse(command).is_some(),
+                        "commande inconnue"
+                    );
+                    return penelope_app::inference::owner(s, &sid, command)
+                        .await?
+                        .ok_or_else(|| anyhow::anyhow!("commande non traitée"));
+                }
                 let sid = self.session_param(p).await?;
                 match p.get("alias").and_then(|a| a.as_str()) {
                     None | Some("") => {}
@@ -211,19 +240,7 @@ impl Rpc {
             }
             method::SESSION_PROJECT => {
                 let sid = self.session_param(p).await?;
-                match p.get("project").and_then(|m| m.as_str()).map(str::trim) {
-                    None | Some("") => {}
-                    Some("aucun" | "none" | "-") => {
-                        penelope_vault::session_project::set(s, &sid, None).await
-                    }
-                    Some(name) => penelope_vault::session_project::set(s, &sid, Some(name)).await,
-                }
-                let (project, how) = penelope_vault::session_project::of_session(s, &sid).await;
-                let known: Vec<String> = penelope_vault::session_project::known(s)
-                    .await
-                    .into_iter()
-                    .collect();
-                Ok(json!({"session": sid, "project": project, "how": how, "known": known}))
+                penelope_vault::session_project::command(s, &sid, p).await
             }
             other => Err(anyhow::anyhow!("méthode inconnue : {other}")),
         }
@@ -235,6 +252,11 @@ impl Rpc {
         let core = self.daemon.clone();
         let mut v =
             penelope_app::mission::rpc(self.services(), &*core, &core.bus, method, p, &sid).await?;
+        if method == method::MISSION_STATUS
+            && let Some(goal) = penelope_app::voice::mission_draft(self.services(), &sid).await?
+        {
+            v["voice_draft"] = json!(goal);
+        }
         // Le plan que le modèle tient dans ses notes de session (#366), avec l'état.
         if method == method::MISSION_STATUS
             && let Ok(Some(notes)) =

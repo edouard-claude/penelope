@@ -1,0 +1,26 @@
+{"type":"outcome","step":1,"input":"telegram : /wf","screens":[{"method":"sendMessage","text":"Commande inconnue : <code>/wf</code>. Voir <code>/help</code>."}]}
+{"type":"outcome","step":2,"input":"telegram : /run","screens":[{"method":"sendMessage","text":"Commande inconnue : <code>/run</code>. Voir <code>/help</code>."}]}
+{"type":"outcome","step":3,"input":"telegram : /runs","screens":[{"method":"sendMessage","text":"Commande inconnue : <code>/runs</code>. Voir <code>/help</code>."}]}
+{"type":"outcome","step":4,"input":"telegram : /resume","screens":[{"method":"sendMessage","text":"Commande inconnue : <code>/resume</code>. Voir <code>/help</code>."}]}
+{"type":"outcome","step":5,"input":"telegram : /schedules","screens":[{"method":"sendMessage","text":"Aucun déclencheur planifié."}]}
+{"type":"outcome","step":6,"input":"rpc : wf.control","error":{"code":-32601,"message":"méthode inconnue : wf.control"}}
+{"type":"outcome","step":7,"input":"rpc : wf.run","error":{"code":-32601,"message":"méthode inconnue : wf.run"}}
+{"type":"outcome","step":8,"input":"rpc : wf.plan.go","error":{"code":-32601,"message":"méthode inconnue : wf.plan.go"}}
+{"type":"outcome","step":9,"input":"rpc : schedule.add","error":{"code":-32603,"message":"cible non prise en charge"}}
+{"type":"outcome","step":10,"input":"rpc : wf.list","error":{"code":-32601,"message":"méthode inconnue : wf.list"}}
+{"type":"outcome","step":11,"input":"rpc : wf.show","error":{"code":-32601,"message":"méthode inconnue : wf.show"}}
+{"type":"outcome","step":12,"input":"rpc : wf.validate","error":{"code":-32601,"message":"méthode inconnue : wf.validate"}}
+{"type":"outcome","step":13,"input":"rpc : wf.runs","error":{"code":-32601,"message":"méthode inconnue : wf.runs"}}
+{"type":"outcome","step":14,"input":"rpc : wf.trace","error":{"code":-32601,"message":"méthode inconnue : wf.trace"}}
+{"type":"outcome","step":15,"input":"rpc : wf.worktrees","error":{"code":-32601,"message":"méthode inconnue : wf.worktrees"}}
+{"type":"outcome","step":16,"input":"rpc : wf.plan.show","error":{"code":-32601,"message":"méthode inconnue : wf.plan.show"}}
+{"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
+{"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
+{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"tool_jobs_lost":0,"turns_requeued":0}}
+{"type":"outbox","chat_id":42,"method":"sendMessage","state":"sent","payload":{"chat_id":42,"text":"Commande inconnue : <code>/wf</code>. Voir <code>/help</code>.","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_parameters":{"message_id":10,"allow_sending_without_reply":true}}}
+{"type":"outbox","chat_id":42,"method":"sendMessage","state":"sent","payload":{"chat_id":42,"text":"Commande inconnue : <code>/run</code>. Voir <code>/help</code>.","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_parameters":{"message_id":20,"allow_sending_without_reply":true}}}
+{"type":"outbox","chat_id":42,"method":"sendMessage","state":"sent","payload":{"chat_id":42,"text":"Commande inconnue : <code>/runs</code>. Voir <code>/help</code>.","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_parameters":{"message_id":30,"allow_sending_without_reply":true}}}
+{"type":"outbox","chat_id":42,"method":"sendMessage","state":"sent","payload":{"chat_id":42,"text":"Commande inconnue : <code>/resume</code>. Voir <code>/help</code>.","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_parameters":{"message_id":40,"allow_sending_without_reply":true}}}
+{"type":"outbox","chat_id":42,"method":"sendMessage","state":"sent","payload":{"chat_id":42,"text":"Aucun déclencheur planifié.","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_parameters":{"message_id":50,"allow_sending_without_reply":true}}}
+{"type":"audit","ok":true,"checked":2,"purged":0}
+{"type":"observed","name":"aucune_activation","row":{"runs":0,"schedules":0,"effects":0,"turns":0}}

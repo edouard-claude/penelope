@@ -72,16 +72,11 @@ pub fn all_suites() -> Vec<Suite> {
             "Approbations, fenêtres, expiration, règles",
             "§9",
         ),
-        s(
-            "workflow",
-            false,
-            "Validation, exécution, reprise après crash, ticket-to-deploy",
-            "§12",
-        ),
+        s("missions", false, "Missions, sous-agents et reprise", "§12"),
         s(
             "hot-reload",
             false,
-            "Skills, MCP, workflows, templates, config modifiés à chaud",
+            "Skills, MCP, templates, config modifiés à chaud",
             "§4.4, §7, §8.7, §12.1",
         ),
         s(
@@ -207,9 +202,9 @@ pub fn cargo_filter(suite: &str) -> Option<(&'static str, Vec<String>)> {
         "telegram" => ("test", args(vec!["-p", "penelope-telegram"])),
         "hitl" => ("test", args(vec!["-p", "penelope-hitl"])),
         // Le moteur, plus `ticket-to-deploy` de bout en bout (CA 12) côté daemon.
-        "workflow" => (
+        "missions" => (
             "test",
-            args(vec!["-p", "penelope-workflow", "-p", "penelope-daemon"]),
+            args(vec!["-p", "penelope-orchestrator", "-p", "penelope-daemon"]),
         ),
         "hot-reload" => (
             "test",
@@ -298,7 +293,7 @@ mod tests {
             "mcp-conformance",
             "telegram",
             "hitl",
-            "workflow",
+            "missions",
             "hot-reload",
             "resilience",
             "security",

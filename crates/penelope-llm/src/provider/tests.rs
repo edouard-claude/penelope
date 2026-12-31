@@ -22,6 +22,9 @@ fn a_codex_model_never_falls_back_to_another_provider() {
         catalog,
     };
     assert!(set.get("codex:gpt-6-astra").is_none());
+    for unknown in ["foo/bar", "inconnu:a/b", "openrouter:"] {
+        assert!(set.resolve(unknown).is_err());
+    }
     assert_eq!(
         set.get("openrouter:a/b").map(|p| p.name().to_string()),
         Some("openrouter".into())

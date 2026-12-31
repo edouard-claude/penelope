@@ -220,7 +220,7 @@ impl ConfigStore {
     /// Applique une mutation : valide, persiste, publie la génération N+1.
     ///
     /// Une mutation qui échoue à la validation **ne publie rien** : la génération
-    /// courante reste en place (§12.6 pour les workflows, même principe ici).
+    /// courante reste en place.
     /// Deux mutations concurrentes s'exécutent l'une après l'autre : la seconde part de
     /// ce que la première a publié, jamais d'un instantané périmé (issue #45).
     pub fn mutate<F>(&self, source: &str, f: F) -> Result<Arc<Generation>>
@@ -249,6 +249,11 @@ impl ConfigStore {
         let changed = f(&mut next)?;
         canonicalise_workspace_paths(&mut next);
         next.validate()?;
+        if next.offline() != cur.config.offline() {
+            return Err(KernelError::config(
+                "le mode hors ligne requiert une modification du fichier et un redémarrage",
+            ));
+        }
 
         if persist {
             // Seules les clés modifiées sont réécrites (#76) : le fichier garde ses

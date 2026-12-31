@@ -46,7 +46,6 @@ modules = [
     "selfknow",
     "supervisor",
     "wiki_e2e",
-    "workflow",  # aides de test sorties de mcp.rs (#215),
   "tool_jobs",  # sous-module de agent/ (lot F, T02 à T06)
 ]
 impl_daemon = ["runtime.rs", "engine.rs", "runner.rs", "supervisor.rs"]
@@ -56,7 +55,7 @@ impl_daemon = ["runtime.rs", "engine.rs", "runner.rs", "supervisor.rs"]
 # fichier absent a un budget de 0. Cible V1 : seuls runtime, engine, runner, supervisor
 # et rpc le nomment encore.
 [daemon.daemon_users]
-"supervisor.rs" = 10
+"supervisor.rs" = 9
 "runner.rs" = 8
 "runtime.rs" = 3
 "engine.rs" = 2
@@ -163,7 +162,6 @@ required = [
 "crates/penelope-kernel/src/config/validate.rs" = 9   # suit config.rs (découpage T32)
 "crates/penelope-kernel/src/config/store.rs" = 1   # suit config.rs (découpage T32)
 "crates/penelope-kernel/src/config/channel.rs" = 11   # suit config.rs (découpage T32) : la section [telegram]
-"crates/penelope-daemon/src/rpc/methods/workflows.rs" = 7   # découpage (lot G) : la mention suit son code
 "crates/penelope-daemon/src/rpc/methods/approvals.rs" = 9   # découpage (lot G) : la mention suit son code
 "crates/penelope-mcp-host/src/lifecycle.rs" = 1   # découpage (lot G), puis sortie du daemon (T25) : la mention suit son code
 "crates/penelope-ops/src/doctor/secrets.rs" = 9   # découpage (lot G), puis sortie du daemon (T28) : la mention suit son code
@@ -267,4 +265,4 @@ missing = [
 "penelope-telegram" = 311
 "penelope-tools" = 181
 "penelope-vault" = 467
-"penelope-workflow" = 155
+"penelope-workflow" = 0  # crate retirée, le cliquet interdit de supprimer un plafond

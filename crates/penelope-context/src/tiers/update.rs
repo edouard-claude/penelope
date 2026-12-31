@@ -174,7 +174,7 @@ impl TileChange {
 fn tile_label(name: &str) -> &'static str {
     match name {
         "T0" => "T0, identité et règles (SOUL.md)",
-        "T1" => "T1, index des capacités (skills, workflows, serveurs MCP, machine)",
+        "T1" => "T1, index des capacités (skills, serveurs MCP, machine)",
         _ => "T2, contexte (AGENTS.md, mémoire)",
     }
 }

@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 async fn turn(d: &Arc<Daemon>, p: &MockProvider, sid: &str, text: &str) {
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Voilà.");
     d.enqueue_message(sid, text, &Origin::Cli, None)
         .await
@@ -107,9 +106,9 @@ async fn context_measures_tiles_compactions_and_session_totals() {
     };
     assert!(tile("T0") > 100, "T0 porte les règles du harnais : {v}");
     assert!(tile("T3") > 0, "{v}");
-    // Quatre appels par tour joué, classifieur compris, plus le résumé.
+    // Deux tours et un résumé. Aucun appel de classification.
     let totals = &v["totals"];
-    assert!(totals["calls"].as_u64().unwrap() >= 5, "{totals}");
+    assert_eq!(totals["calls"], 3, "{totals}");
     assert!(totals["prompt"].as_u64().unwrap() >= prompt, "{totals}");
 
     let text = v["text"].as_str().unwrap();

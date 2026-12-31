@@ -8,7 +8,7 @@
 {"type":"outcome","step":8,"input":"rpc : skill.install","result":{"/source":"acme/skills-maison@main","/installed/0/name":"releve-compteurs","/installed/0/files":2,"/installed/0/replaced":true,"/missing":[]}}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
-{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"runs_resumed":0,"tool_jobs_lost":0,"turns_requeued":0}}
+{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"tool_jobs_lost":0,"turns_requeued":0}}
 {"type":"event","session":null,"seq":2,"kind":"skill.installed","payload":{"missing_requirements":0,"skills":["releve-compteurs"],"source":"acme/skills-maison@main"}}
 {"type":"event","session":null,"seq":3,"kind":"skill.installed","payload":{"missing_requirements":0,"skills":["releve-compteurs"],"source":"acme/skills-maison@main"}}
 {"type":"audit","ok":true,"checked":4,"purged":0}

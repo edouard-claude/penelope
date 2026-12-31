@@ -298,9 +298,6 @@ pub const CATALOG: &[&str] = &[
     "destructive_confirm",
     "plan_proposal",
     "deploy_gate",
-    "run_card",
-    "run_done",
-    "run_blocked",
     "incident",
     "ticket_detected",
     "question",
@@ -313,7 +310,6 @@ pub const CATALOG: &[&str] = &[
     "memory_proposal",
     "learned",
     "schedule_preview",
-    "workflow_preview",
     "budget_alert",
     "mcp_status",
     "digest",
@@ -353,7 +349,7 @@ fn burl(label: &str, url: &str) -> ButtonDef {
 pub fn builtin_templates() -> Vec<Template> {
     [
         conversation_templates(),
-        run_templates(),
+        ticket_templates(),
         exchange_templates(),
         proposal_templates(),
         status_templates(),
@@ -429,63 +425,16 @@ fn conversation_templates() -> Vec<Template> {
     ]
 }
 
-/// Runs de workflow, incidents et tickets.
-fn run_templates() -> Vec<Template> {
+/// Incidents et tickets.
+fn ticket_templates() -> Vec<Template> {
     use crate::actions::kind as k;
     vec![
-        t(
-            "run_card",
-            "**{{nom}}**\n\n\
-             Étape : {{etape}} ({{phase}})\nItérations : {{iterations}}/{{max_iterations}}\n\
-             Budget : {{budget}}\nDurée : {{duree}}\n\nCritères :\n{{criteres}}",
-            &[
-                "nom",
-                "etape",
-                "phase",
-                "iterations",
-                "max_iterations",
-                "budget",
-                "duree",
-                "criteres",
-            ],
-            vec![
-                vec![
-                    b("⏸ Pause", k::RUN_PAUSE, ""),
-                    b("▶️ Reprendre", k::RUN_RESUME, ""),
-                    b("⏹ Annuler", k::RUN_CANCEL, "danger"),
-                ],
-                vec![
-                    b("📜 Trace", k::RUN_TRACE, ""),
-                    b("🔁 Relancer l'étape", k::RUN_RETRY_STEP, ""),
-                ],
-            ],
-        ),
-        t(
-            "run_done",
-            "✅ **{{nom}} terminé**\n\n{{resultat}}\n\nLivrables :\n{{livrables}}\n\nCoût : {{cout}}",
-            &["nom", "resultat", "livrables", "cout"],
-            vec![vec![
-                b("📜 Trace", k::RUN_TRACE, ""),
-                b("🔁 Relancer", k::WORKFLOW_RUN_ONCE, ""),
-            ]],
-        ),
-        t(
-            "run_blocked",
-            "⛔ **{{nom}} bloqué**\n\nRaison : {{raison}}\n\nDernière sortie :\n```\n{{sortie}}\n```",
-            &["nom", "raison", "sortie"],
-            vec![vec![
-                b("🔁 Réessayer", k::RUN_RETRY_STEP, ""),
-                b("⏭ Passer l'étape", k::RUN_SKIP_STEP, ""),
-                b("⏹ Annuler", k::RUN_CANCEL, "danger"),
-            ]],
-        ),
         t(
             "incident",
             "🔥 **Incident**\n\n{{contexte}}\n\nErreur :\n```\n{{erreur}}\n```",
             &["contexte", "erreur"],
             vec![vec![
                 b("Rollback", k::CHOICE, "danger"),
-                b("Réessayer", k::RUN_RETRY_STEP, ""),
                 b("Laisser", k::DENY, ""),
             ]],
         ),
@@ -494,7 +443,6 @@ fn run_templates() -> Vec<Template> {
             "🎫 **{{titre}}**\n\nProjet : {{projet}}\nPriorité : {{priorite}}\nÉchéance : {{echeance}}\n\n{{lien}}",
             &["titre", "projet", "priorite", "echeance", "lien"],
             vec![vec![
-                b("▶️ Lancer le workflow", k::WORKFLOW_RUN_ONCE, "primary"),
                 b("🙈 Ignorer", k::DENY, ""),
                 b("⏰ Plus tard", k::CHOICE, ""),
             ]],
@@ -571,7 +519,7 @@ fn exchange_templates() -> Vec<Template> {
     ]
 }
 
-/// Propositions : skill, mémoire, déclencheur, workflow.
+/// Propositions : skill, mémoire, déclencheur.
 fn proposal_templates() -> Vec<Template> {
     use crate::actions::kind as k;
     vec![
@@ -614,17 +562,6 @@ fn proposal_templates() -> Vec<Template> {
                 b("✅ Activer", k::SCHEDULE_ENABLE, "success"),
                 b("✏️ Modifier", k::DENY_REASON, ""),
                 b("❌ Annuler", k::DENY, "danger"),
-            ]],
-        ),
-        t(
-            "workflow_preview",
-            "🔧 **Workflow proposé : {{nom}}**\n\n```\n{{graphe}}\n```\n\n\
-             Risques : {{risques}}\nBudget : {{budget}}",
-            &["nom", "graphe", "risques", "budget"],
-            vec![vec![
-                b("✅ Enregistrer", k::WORKFLOW_SAVE, "success"),
-                b("▶️ Lancer une fois", k::WORKFLOW_RUN_ONCE, ""),
-                b("❌ Rejeter", k::DENY, "danger"),
             ]],
         ),
     ]

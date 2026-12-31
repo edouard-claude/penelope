@@ -97,7 +97,6 @@ const LONG: &[&str] = &[
     "mcp.restart",
     "mcp.auth",
     "model.auth",
-    "wf.run",
     "schedule.run_now",
     "onboard.answer",
     "onboard.write",

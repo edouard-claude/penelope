@@ -60,7 +60,6 @@ async fn drafts_are_coalesced_and_never_delay_the_answer() {
         })
         .unwrap();
     // Réponse longue, découpée en fragments par le provider simulé.
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply(&"phrase de réponse. ".repeat(60));
 
     let loops = tokio::spawn(g.clone().draft_loop());
@@ -278,7 +277,6 @@ async fn pieces_of_one_paste_become_a_single_turn() {
             Ok(vec!["telegram.text_group_window_ms".into()])
         })
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bien reçu.");
 
     for i in 0..12 {
@@ -296,7 +294,7 @@ async fn pieces_of_one_paste_become_a_single_turn() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     drain(&g).await;
 
-    assert_eq!(p.call_count(), 2, "un classement, une réponse");
+    assert_eq!(p.call_count(), 1, "une réponse sans classement");
     let sent = t.calls_to(tg::SEND_MESSAGE).await;
     assert_eq!(sent.len(), 1, "une seule réponse : {sent:?}");
     let asked = p
@@ -388,9 +386,7 @@ async fn two_messages_far_apart_stay_two_turns() {
             Ok(vec!["telegram.text_group_window_ms".into()])
         })
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("un");
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("deux");
 
     g.process_update(&updates::text_message(1, OWNER, OWNER, "premier"))
@@ -504,7 +500,6 @@ async fn the_same_update_is_processed_only_once() {
         .kv_set("tg.onboard.proposed", "test")
         .await
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("une seule fois");
     let u = updates::text_message(7, OWNER, OWNER, "salut");
     g.process_update(&u).await.unwrap();

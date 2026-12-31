@@ -1,5 +1,5 @@
 //! Suite `live-local` (#259) : un vrai tour de Pénélope contre un serveur d'inférence
-//! local (mlx_lm.server), et le repli sur OpenRouter quand il est arrêté.
+//! local (mlx_lm.server), et le refus du repli distant quand il est arrêté.
 //!
 //! ```bash
 //! mlx_lm.server --model mlx-community/Qwen3-1.7B-4bit --port 8080 --max-tokens 4096
@@ -7,7 +7,7 @@
 //! ```
 //!
 //! `PENELOPE_LIVE_LOCAL_URL` change l'adresse (`http://127.0.0.1:8080/v1` par défaut).
-//! Les tests du serveur réel sont ignorés par défaut ; celui du repli ne demande aucun
+//! Les tests du serveur réel sont ignorés par défaut ; celui de la panne ne demande aucun
 //! serveur (l'adresse d'un port fermé, un faux OpenRouter local, aucune clé réelle) et
 //! tourne avec les autres. Les chiffres (temps jusqu'au premier jeton, jetons relus du
 //! cache) s'affichent avec `--nocapture`.
@@ -322,10 +322,9 @@ async fn fake_openrouter() -> (String, Arc<Mutex<Vec<String>>>) {
     (format!("{base}/api/v1"), seen)
 }
 
-/// #259 : derrière un modèle d'OpenRouter en panne, le repli local est joué par la
-/// boucle ; il ne part jamais dans la liste `models` de repli d'OpenRouter.
+/// L'ancien alias distant ne permet aucun POST. Seul l'adaptateur local répond.
 #[tokio::test]
-async fn a_failing_openrouter_model_falls_back_to_the_local_server() {
+async fn a_legacy_cloud_alias_never_sends_the_local_context() {
     let dir = tempfile::tempdir().unwrap();
     let body = r#"{"error":{"code":503,"message":"surcharge"}}"#;
     let down = format!(
@@ -363,19 +362,7 @@ async fn a_failing_openrouter_model_falls_back_to_the_local_server() {
         .await
         .expect("le tour ne se bloque pas");
     assert_eq!(answer, "Réponse locale.");
-    let sent = or_seen.lock().unwrap().clone();
-    assert!(!sent.is_empty(), "OpenRouter a été essayé d'abord");
-    for r in &sent {
-        assert!(
-            !r.contains("Qwen3-1.7B"),
-            "un modèle local est parti chez OpenRouter : {r}"
-        );
-    }
-    assert!(
-        sent.iter()
-            .any(|r| r.contains(r#""models":["faux/repli"]"#)),
-        "la liste d'OpenRouter garde son repli OpenRouter : {sent:?}"
-    );
+    assert!(or_seen.lock().unwrap().is_empty());
     assert!(
         local_seen
             .lock()
@@ -385,11 +372,9 @@ async fn a_failing_openrouter_model_falls_back_to_the_local_server() {
     );
 }
 
-/// #259 : serveur local arrêté, le tour passe au repli OpenRouter de l'alias et y répond.
-/// Avant, le repli repartait vers le fournisseur du modèle principal (le serveur local
-/// arrêté) avec le nom du modèle de repli, et le tour finissait en erreur.
+/// Un repli distant configuré ne vaut pas autorisation.
 #[tokio::test]
-async fn a_stopped_local_server_falls_back_to_openrouter() {
+async fn a_stopped_local_server_never_falls_back_to_openrouter() {
     let dir = tempfile::tempdir().unwrap();
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let stopped = format!("http://{}/v1", closed.local_addr().unwrap());
@@ -405,16 +390,17 @@ async fn a_stopped_local_server_falls_back_to_openrouter() {
     )
     .await;
     let sid = session(&d).await;
-    let answer = tokio::time::timeout(Duration::from_secs(60), live::turn(&d, &sid, "Bonjour ?"))
-        .await
-        .expect("le tour ne se bloque pas sur le serveur arrêté");
-    assert_eq!(answer, "Réponse du repli.");
-    let seen = seen.lock().unwrap().clone();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(60),
+        live::turn_outcome(&d, &sid, "Bonjour ?"),
+    )
+    .await
+    .expect("le tour ne se bloque pas sur le serveur arrêté");
     assert!(
-        seen.iter()
-            .any(|r| r.contains("/chat/completions") && r.contains(r#""model":"faux/repli""#)),
-        "OpenRouter n'a pas reçu le modèle de repli : {seen:?}"
+        matches!(outcome, penelope_agent::TurnOutcome::Failed { .. }),
+        "{outcome:?}"
     );
+    assert!(seen.lock().unwrap().is_empty());
     let providers = d
         .services
         .store
@@ -428,7 +414,7 @@ async fn a_stopped_local_server_falls_back_to_openrouter() {
         .await
         .unwrap();
     assert!(
-        providers.iter().any(|(p, _)| p == "openrouter"),
+        providers.iter().all(|(p, _)| p != "openrouter"),
         "{providers:?}"
     );
 }

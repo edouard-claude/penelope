@@ -190,7 +190,6 @@ impl TelegramGateway {
                 chat_id,
                 topic_id,
                 schedules = ?done.schedules,
-                runs = ?done.runs,
                 "sujet supprimé : destinations rattachées au fil général"
             ),
             Err(e) => {

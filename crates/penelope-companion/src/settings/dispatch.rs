@@ -66,7 +66,7 @@ fn linked_thread(id: &str) -> Reply {
     Ok(json!({"thread":key,"title":row["title"]}))
 }
 pub(super) const NO_SESSION: &str = "Ce fil n’a pas encore de session sur le Mac.";
-fn session_for(thread: &str, create: bool) -> Result<String, &'static str> {
+pub(super) fn session_for(thread: &str, create: bool) -> Result<String, &'static str> {
     let absent = NO_SESSION;
     if thread != "ui-main"
         && !thread
@@ -227,17 +227,12 @@ fn welcome(p: &Value, name: &str, arg: &str) -> Reply {
 #[derive(serde::Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Command {
-    WfSchedule,
-    WfOpen,
-    WfPublish,
-    WfTrack,
     Note,
     Status,
     Retiens,
     Mien,
     Forget,
     P,
-    LaunchPlan,
     WelcomeAnswer,
     WelcomeSave,
     Tool,
@@ -274,13 +269,22 @@ enum Command {
     Skill,
     Approvals,
     ApprovalDecide,
-    Run,
-    Resume,
 }
 
 pub fn run(p: Value) -> Reply {
     let bad = "Paramètre absent ou invalide.";
     let name = p["name"].as_str().ok_or(bad)?;
+    if name == "inference" {
+        let text = p["input"].as_str().ok_or(bad)?.trim();
+        if text == "catalog" {
+            return local("session.model", json!({"catalog":true}));
+        }
+        if text.starts_with("Autoriser ") || text.starts_with("Refuser ") {
+            return Err(bad);
+        }
+        let id = session_for(p["thread"].as_str().ok_or(bad)?, true)?;
+        return local("session.model", json!({"session":id,"inference":text}));
+    }
     let command: Command = serde_json::from_value(p["name"].clone()).map_err(|_| bad)?;
     let arg = p["input"].as_str().unwrap_or_default().trim();
     let sid = || {
@@ -309,10 +313,6 @@ pub fn run(p: Value) -> Reply {
         return Err(bad);
     }
     let (method, params) = match command {
-        Command::WfSchedule => return super::workflow::schedule(&p),
-        Command::WfOpen => return super::workflow::open(&p),
-        Command::WfPublish => return super::workflow::publish(&p),
-        Command::WfTrack => return super::workflow::track(&p),
         Command::Note if !arg.is_empty() => ("mem.note", json!({"text":arg,"session":sid()?})),
         Command::Status => ("status", json!({})),
         Command::Retiens if p["confirmed"] == true && !arg.is_empty() => {
@@ -324,10 +324,6 @@ pub fn run(p: Value) -> Reply {
         ),
         Command::Forget => return forget_session(&p, arg),
         Command::P => return prompt(arg),
-        Command::LaunchPlan => (
-            "wf.plan.go",
-            json!({"session":sid()?,"version":p["version"].as_u64().ok_or(bad)?,"fingerprint":p["fingerprint"].as_str().ok_or(bad)?}),
-        ),
         Command::WelcomeAnswer | Command::WelcomeSave => return welcome(&p, name, arg),
         Command::Tool if p["operation"] == "approvals" => {
             return approval(&json!({"name":"approvals"}));
@@ -371,13 +367,22 @@ pub fn run(p: Value) -> Reply {
         Command::Compact => ("session.compact", json!({"session":sid()?})),
         Command::Export => ("session.export", json!({"session":sid()?})),
         Command::Stop => ("chat.stop", json!({"session":sid()?})),
-        Command::Projet => ("session.project", json!({"session":sid()?,"project":arg})),
+        Command::Projet => (
+            "session.project",
+            json!({"session":sid()?,"project":if arg.is_empty(){":liste"}else{arg}}),
+        ),
         Command::Mode => ("session.mode", json!({"session":sid()?,"mode":arg})),
         Command::Usage | Command::Budget => usage(name, arg, sid)?,
         Command::Context => ("context", json!({"session":sid()?})),
         Command::Mission => match arg {
             "" | "status" => ("mission.status", json!({"session":sid()?})),
-            "stop" => ("mission.stop", json!({"session":sid()?})),
+            "stop" => {
+                let id = p["mission_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or(bad)?;
+                ("mission.stop", json!({"session":sid()?,"mission_id":id}))
+            }
             _ => {
                 let (goal, check) = arg.split_once(" --check ").ok_or(bad)?;
                 (
@@ -442,26 +447,12 @@ pub fn run(p: Value) -> Reply {
             json!({"name":arg.trim_start_matches("rollback ")}),
         ),
         Command::Approvals | Command::ApprovalDecide => return approval(&p),
-        Command::Run => {
-            let mut parts = arg.split_whitespace();
-            let id = parts.next().ok_or(bad)?;
-            let mut data = json!({});
-            for pair in parts {
-                let (k, v) = pair.split_once('=').ok_or(bad)?;
-                data[k] = json!(v);
-            }
-            ("wf.run", json!({"id":id,"params":data}))
-        }
-        Command::Resume if !arg.is_empty() => ("wf.control", json!({"run":arg,"op":"resume"})),
         _ => return Err(bad),
     };
-    let params = if method == "wf.validate" {
-        let definition = local("wf.show", params)?;
-        json!({"json":definition["definition"].to_string()})
-    } else {
-        params
-    };
     let mut result = local(method, params)?;
+    if name == "mission" && result.is_object() {
+        result["thread"] = p["thread"].clone();
+    }
     if method == "hooks.show" {
         result = result["hook"].take();
     }
@@ -514,6 +505,8 @@ fn approval(p: &Value) -> Reply {
     let mut cards = Vec::new();
     for a in list.as_array().ok_or(invalid)? {
         if a["state"] != "pending"
+            || a["subject"] == "workflow_start"
+            || a["kind"] == "workflow_gate"
             || (!id.is_empty() && a["id"] != id)
             || sid.as_ref().is_some_and(|s| a["session_id"] != s.as_str())
         {
@@ -565,7 +558,6 @@ fn approval(p: &Value) -> Reply {
             "changes",
             "diff",
             "proposal",
-            "workflow",
             "details",
             "prompt",
             "command",
@@ -736,11 +728,47 @@ fn disposable_slash() {
 #[test]
 fn missing_confirmation_stops_before_dispatch() {
     for packet in [
-        json!({"name":"tool","operation":"schedule.add","input":"11:00|daily"}),
-        json!({"name":"tool","operation":"wf.control","input":"pause|run","confirmed":"true"}),
-        json!({"name":"launch_plan"}),
+        json!({"name":"tool","operation":"schedule.add","input":"notify|11:00|daily"}),
+        json!({"name":"tool","operation":"schedule.pause","input":"r1","confirmed":"true"}),
+        json!({"name":"mission","input":"stop"}),
         json!({"name":"welcome_save"}),
     ] {
         assert_eq!(run(packet), Err("Confirmation requise."))
     }
+}
+
+#[test]
+fn old_packets_fail_before_session_lookup_even_when_confirmed() {
+    for name in [
+        "run",
+        "resume",
+        "wf_schedule",
+        "wf_publish",
+        "wf_open",
+        "wf_track",
+        "launch_plan",
+    ] {
+        assert_eq!(
+            run(json!({"name":name,"thread":"ui-main","confirmed":true})).unwrap_err(),
+            "Paramètre absent ou invalide."
+        );
+    }
+    for op in [
+        "wf.run",
+        "wf.control",
+        "wf.show",
+        "wf.plan.go",
+        "wf.validate",
+        "wf.runs",
+        "wf.trace",
+        "wf.list",
+        "wf.plan.show",
+        "wf.worktrees",
+    ] {
+        assert_eq!(
+            run(json!({"name":"tool","operation":op,"confirmed":true})).unwrap_err(),
+            "Action inconnue"
+        );
+    }
+    assert!(run(json!({"name":"mission","input":"stop","confirmed":true})).is_err());
 }

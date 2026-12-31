@@ -6,7 +6,7 @@ use super::*;
 /// pour les nouveaux (ou modifiés). Le premier passage amorce sans déclencher, sauf
 /// `backfill`. `vars` : valeurs du passage (retard, heures calmes), reprises par chaque
 /// tir ; `batch` : la fournée des heures calmes (#296). Ce que la plage a accumulé
-/// (#318) part avec ce passage, en un seul tir pour un prompt ou un workflow.
+/// (#318) part avec ce passage, en un seul tir pour un prompt.
 pub(super) async fn poll(
     d: &Context,
     ports: &Ports,
@@ -67,6 +67,10 @@ pub(super) async fn fetch(
 ) -> anyhow::Result<Vec<PolledItem>> {
     let s = &d.services;
     let spec = &sched.spec;
+    anyhow::ensure!(
+        !penelope_app::vigilance::schedule_stopped(s, &sched.target).await,
+        "autonomie suspendue"
+    );
     let server = spec["server"].as_str().unwrap_or_default();
     let tool = spec["tool"].as_str().unwrap_or_default();
     let qualified = penelope_mcp::qualified_name(server, tool);
@@ -96,13 +100,13 @@ pub(super) async fn fetch(
         .await
         .map_err(anyhow::Error::msg)?;
     let payload = tool_payload(&result);
-    Ok(penelope_workflow::schedules::extract_items(
+    Ok(penelope_kernel::schedules::extract_items(
         &payload,
         spec["item_path"].as_str().unwrap_or("$"),
         spec["id_path"].as_str().unwrap_or("id"),
     )
     .into_iter()
-    .filter(|i| penelope_workflow::schedules::passes_filter(&i.value, spec.get("filter")))
+    .filter(|i| penelope_kernel::schedules::passes_filter(&i.value, spec.get("filter")))
     .collect())
 }
 
@@ -185,7 +189,7 @@ pub(super) async fn event(
     let wanted = sched.spec["event"].as_str().unwrap_or_default();
     let matching: Vec<&penelope_kernel::event::Event> =
         events.iter().filter(|e| e.kind == wanted).collect();
-    // Rattrapage des heures calmes (#318) : un prompt ou un workflow tire une fois, avec
+    // Rattrapage des heures calmes (#318) : un prompt tire une fois, avec
     // les événements de la nuit en éléments, chacun avec son heure.
     if quiet::merges(sched, base) && !matching.is_empty() {
         let items: Vec<PolledItem> = matching

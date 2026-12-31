@@ -8,7 +8,7 @@
 {"type":"outcome","step":8,"input":"rpc : mcp.auth","result":{"/server":"notes","/scopes":["notes.read"]}}
 {"type":"session","id":"{{session:1}}","kind":"chat","title":"CLI","state":"active","parent":null,"model_alias":null,"episode":0}
 {"type":"event","session":"{{session:1}}","seq":1,"kind":"runtime.session.created","payload":{"kind":"chat","parent_id":null}}
-{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"runs_resumed":0,"tool_jobs_lost":0,"turns_requeued":0}}
+{"type":"event","session":null,"seq":1,"kind":"daemon.recovered","payload":{"effects_unknown":0,"llm_unknown":0,"mcp_orphans_killed":0,"tool_jobs_lost":0,"turns_requeued":0}}
 {"type":"event","session":null,"seq":2,"kind":"mcp.auth_requested","payload":{"mode":"paste_back","scopes":["notes.read"],"server":"notes"}}
 {"type":"event","session":null,"seq":3,"kind":"mcp.authorized","payload":{"issuer":"{{http}}","scope":"notes.read","server":"notes"}}
 {"type":"event","session":null,"seq":4,"kind":"mcp.auth_requested","payload":{"mode":"paste_back","scopes":["notes.read"],"server":"notes"}}

@@ -353,6 +353,12 @@ pub async fn ingest(
     episode: i64,
     boundary: Boundary,
 ) -> anyhow::Result<usize> {
+    if s.kv_get(&format!("project.floor.{session_id}"))
+        .await?
+        .is_some()
+    {
+        return Ok(0);
+    }
     let flag = format!("episode.ingested.{session_id}.{episode}");
     if s.kv_get(&flag).await?.is_some() {
         return Ok(0);

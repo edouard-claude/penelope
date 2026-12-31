@@ -185,9 +185,6 @@ async fn a_running_turn_absorbs_a_new_message_before_the_next_model_call() {
 #[tokio::test]
 async fn a_message_is_answered_and_the_transcript_persists() {
     let (_dir, d, p) = daemon().await;
-    // Classifieur puis réponse (message non trivial : un « bonjour » seul ne passe
-    // plus par le classifieur, issue #74).
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bonjour ! Que puis-je faire ?");
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
     d.enqueue_message(
@@ -217,16 +214,13 @@ async fn a_message_is_answered_and_the_transcript_persists() {
         ]
     );
 
-    // Le classifieur a choisi `fast` pour ce message, sans le rendre collant : un
-    // message simple ne doit pas enfermer la session sur le petit modèle.
     let cfg = d.services.config.config();
-    let fast = cfg.alias_model("fast").unwrap().to_string();
     let main = cfg.alias_model("main").unwrap().to_string();
-    assert_eq!(p.requests()[1].model, fast);
+    assert_eq!(p.requests()[0].model, main);
     let sess = d.services.sessions.require(&sid).await.unwrap();
     assert_eq!(sess.model_alias, None);
 
-    // Les deux appels du tour (classifieur et réponse) sont attribués à la requête.
+    // Le tour porte le seul appel de conversation.
     let by_turn = d
         .services
         .budget
@@ -235,7 +229,7 @@ async fn a_message_is_answered_and_the_transcript_persists() {
         .unwrap();
     assert_eq!(by_turn.len(), 1);
     assert_eq!(by_turn[0].key, turn.id.to_string());
-    assert_eq!(by_turn[0].calls, 2);
+    assert_eq!(by_turn[0].calls, 1);
     assert_eq!(
         by_turn[0].label.as_deref(),
         Some("bonjour, où en est la facturation ?")
@@ -248,10 +242,8 @@ async fn a_message_is_answered_and_the_transcript_persists() {
         .unwrap();
     let mut roles: Vec<&str> = by_role.iter().map(|r| r.key.as_str()).collect();
     roles.sort_unstable();
-    assert_eq!(roles, vec!["chat", "classifier"]);
+    assert_eq!(roles, vec!["chat"]);
 
-    // Le second message est reclassé ; `medium` part sur `main`, qui, lui, colle.
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Toujours là.");
     d.enqueue_message(&sid, "tu es là ?", &Origin::Cli, None)
         .await
@@ -275,17 +267,17 @@ async fn a_message_is_answered_and_the_transcript_persists() {
         "le dernier porte son propre contexte volatil en tête"
     );
     let sess = d.services.sessions.require(&sid).await.unwrap();
-    assert_eq!(sess.model_alias.as_deref(), Some("main"));
-    assert_eq!(p.call_count(), 4);
+    assert_eq!(sess.model_alias, None);
+    assert_eq!(p.call_count(), 2);
 
-    // Troisième message : `main` est collant, pas de nouvel appel au classifieur.
+    // Le troisième message suit aussi le profil courant.
     p.reply("Encore là.");
     d.enqueue_message(&sid, "et maintenant ?", &Origin::Cli, None)
         .await
         .unwrap();
     let turn = claim(&d).await;
     d.run_turn(&turn).await;
-    assert_eq!(p.call_count(), 5, "un seul appel de plus : la réponse");
+    assert_eq!(p.call_count(), 3, "un seul appel de plus : la réponse");
 }
 
 /// #104 : premier tour d'une session en configuration d'exemple : au plus 20
@@ -721,7 +713,6 @@ async fn an_armed_intent_comes_back_with_the_message_that_mentions_it() {
 #[tokio::test]
 async fn replaying_a_turn_does_not_duplicate_the_user_message() {
     let (_dir, d, p) = daemon().await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("première");
     p.reply("seconde");
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
@@ -748,7 +739,6 @@ async fn replaying_a_turn_does_not_duplicate_the_user_message() {
 #[tokio::test]
 async fn an_approval_suspends_then_a_resume_turn_finishes_the_work() {
     let (_dir, d, p) = daemon().await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![ToolCall {
@@ -810,7 +800,7 @@ async fn an_approval_suspends_then_a_resume_turn_finishes_the_work() {
 }
 
 #[tokio::test]
-async fn a_missing_key_fails_with_an_actionable_message() {
+async fn an_unconfigured_profile_points_to_mlx_without_requesting_a_cloud_key() {
     let dir = tempfile::tempdir().unwrap();
     let clock: penelope_kernel::clock::SharedClock = Arc::new(TestClock::default());
     let s = Arc::new(
@@ -826,7 +816,11 @@ async fn a_missing_key_fails_with_an_actionable_message() {
     let turn = claim(&d).await;
     match d.run_turn(&turn).await {
         TurnOutcome::Failed { error } => {
-            assert!(error.contains("secret set openrouter_api_key"), "{error}")
+            assert!(
+                error.contains("providers.local") && error.contains("models.routing.hybrid.local"),
+                "{error}"
+            );
+            assert!(!error.contains("secret set openrouter_api_key"), "{error}")
         }
         other => panic!("{other:?}"),
     }

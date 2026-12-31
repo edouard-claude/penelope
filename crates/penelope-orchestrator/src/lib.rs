@@ -1,4 +1,4 @@
-//! `penelope-orchestrator` : le moteur de workflows et l'ordonnanceur (épopée #208, T27).
+//! `penelope-orchestrator` : les sous-agents et l'ordonnanceur (épopée #208, T27).
 //!
 //! Au-dessus de la boucle d'agent (`penelope-agent`), de l'exécuteur des outils natifs
 //! (`penelope-executor`), de la conversation et du rêve, qu'il déclenche ; sous le daemon,
@@ -9,11 +9,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agents;
 pub mod destinations;
 pub mod scheduler;
 pub mod withdrawn;
-pub mod workflow;
 
-pub use workflow::{Context, State, WorkflowOrchestrator};
+pub use agents::{Context, Coordinator};
 
 pub mod cards;

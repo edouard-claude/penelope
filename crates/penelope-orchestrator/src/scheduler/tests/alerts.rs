@@ -139,7 +139,7 @@ async fn a_tick_rearms_a_schedule_without_next_run_and_alerts_once_when_it_canno
     let stuck = s.schedules.get(&never.id).await.unwrap().unwrap();
     assert_eq!(
         stuck.last_error.as_deref(),
-        Some(penelope_workflow::schedules::NO_NEXT_RUN)
+        Some(penelope_kernel::schedules::NO_NEXT_RUN)
     );
     let doctor = penelope_ops::doctor::schedules_check(s).await;
     assert!(doctor.detail.contains(&never.id), "{doctor:?}");
@@ -180,4 +180,35 @@ async fn the_morning_digest_reminds_of_mcp_servers_out_of_use() {
         .await
         .unwrap();
     assert!(!digest.contains("Serveurs MCP"), "{digest}");
+}
+
+#[tokio::test]
+async fn two_broken_calendars_stop_at_twenty() {
+    let (d, _, rec) = harness().await;
+    let ports = d.scheduler();
+    for i in 0..2 {
+        let sched = d
+            .services
+            .schedules
+            .create(
+                TriggerKind::Interval,
+                json!({"every_ms":3600000}),
+                json!({"type":"prompt","label":format!("fixture {i}"),"prompt":"Veille"}),
+                json!({}),
+            )
+            .await
+            .unwrap();
+        let error = penelope_agent::TurnOutcome::Failed {
+            error: "source absente".into(),
+        };
+        let before = rec.texts().len();
+        for _ in 0..20 {
+            trigger_outcome(&d, &ports, &sched.id, &error).await;
+        }
+        let after = d.services.schedules.get(&sched.id).await.unwrap().unwrap();
+        assert_eq!(after.state, "paused");
+        assert_eq!(after.failures_in_a_row, 20);
+        assert_eq!(rec.texts().len(), before + 3);
+        assert!(rec.texts().last().unwrap().contains("suspendue"));
+    }
 }

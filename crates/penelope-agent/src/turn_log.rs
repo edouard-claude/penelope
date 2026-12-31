@@ -130,11 +130,26 @@ impl AgentLoop {
         if let Some(m) = meta {
             m.opened.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        let started = std::time::Instant::now();
         let outcome = self
             .run_steps(spec, prefix.as_ref(), conv, execute, sink)
             .await;
+        phase("total", started);
         close_turn(&self.services, spec, meta, &outcome).await;
         outcome
+    }
+}
+
+pub(super) fn phase(name: &'static str, started: std::time::Instant) {
+    if penelope_llm::admission::SCHEDULED
+        .try_with(|v| *v)
+        .unwrap_or(false)
+    {
+        penelope_observe::metrics::histogram_observe(
+            "penelope_schedule_phase_seconds",
+            &[("phase", name)],
+            started.elapsed().as_secs_f64(),
+        );
     }
 }
 

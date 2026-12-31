@@ -613,8 +613,8 @@ reprise après perte du tampon (`websocket_replays_then_streams_filtered_committ
 `public_frame_keeps_order_and_redacts_payload`, `public_frame_bounds_legacy_payloads_too`) ;
 empreintes d'audit jamais exportées ; les réponses du client sont ignorées. `runtime.tool`
 porte `tool`, `args`, `result`, `ok`, `duration_ms`, `cost_usd_estimated` ; `runtime.llm`
-modèle, fournisseur, rôle, tokens, coût. Démonstration : `scripts/pathlayer_forwarder.py`,
-`scripts/pathlayer_listen.py`, `crates/penelope-daemon/examples/runtime_pathlayer_demo.rs`.
+modèle, fournisseur, rôle, tokens, coût. Démonstration locale dans
+`crates/penelope-daemon/examples/runtime_pathlayer_demo.rs`.
 
 ### 1.9 Schéma de workflow (`<id>.workflow.json`)
 

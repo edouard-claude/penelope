@@ -267,10 +267,12 @@ impl Workspace {
                     widget = Some(card);
                 } else if matches!(artifact["kind"].as_str(), Some("workflow" | "widget")) {
                     match artifacts::decode(artifact, i) {
-                        Some(artifacts::Draft::Flow(f)) => {
-                            flow = Some(self.flows.len());
-                            self.flows.push(f);
-                            answer = "Brouillon prêt à modifier.".into();
+                        Some(artifacts::Draft::History(text)) => {
+                            flow = Some(self.titles.len());
+                            self.titles.push(Title {
+                                name: text.lines().next().unwrap_or_default().into(),
+                            });
+                            answer = text;
                         }
                         Some(artifacts::Draft::Widget(w)) => {
                             widget = Some(w);

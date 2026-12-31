@@ -36,6 +36,7 @@ use tokio::sync::Notify;
 mod approvals;
 mod bursts;
 mod callbacks;
+mod captions;
 mod cards;
 pub mod channel;
 mod commands;
@@ -323,26 +324,88 @@ impl TelegramGateway {
     async fn poll_loop(self: Arc<Self>) {
         let s = &self.daemon.services;
         let mut backoff = Duration::from_secs(1);
+        let mut offset = s
+            .kv_get("tg.offset")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        // Le prochain getUpdates n’acquitte que le préfixe terminé. Telegram
+        // conserve les autres updates, y compris si le daemon est interrompu.
+        let mut pending = BTreeMap::<i64, tokio::task::JoinHandle<()>>::new();
+        let mut tails = HashMap::<_, tokio::sync::oneshot::Receiver<()>>::new();
         while !self.shutting_down() {
-            let offset = s
-                .kv_get("tg.offset")
-                .await
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse::<i64>().ok())
-                .unwrap_or(0);
+            let previous = offset;
+            while let Some(mut next) = pending.first_entry() {
+                // Un lot encore non acquitté serait immédiatement renvoyé.
+                // Attendre la fin du premier traitement ou une nouvelle scrutation,
+                // sans retarder son acquittement derrière un long polling réseau.
+                let delay = if previous == offset {
+                    Duration::from_millis(350)
+                } else {
+                    Duration::ZERO
+                };
+                let Ok(result) = tokio::time::timeout(delay, next.get_mut()).await else {
+                    break;
+                };
+                let (id, _) = next.remove_entry();
+                if let Err(e) = result {
+                    tracing::error!(update=id,error=%e,"tâche Telegram interrompue");
+                    for job in pending.values() {
+                        job.abort();
+                    }
+                    return;
+                }
+                offset = id + 1;
+            }
+            if offset != previous {
+                let _ = s.kv_set("tg.offset", &offset.to_string()).await;
+            }
+            tails.retain(|_, r| {
+                matches!(
+                    r.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                )
+            });
             match self.bot.get_updates(offset, self.poll_timeout_s).await {
                 Ok(updates) => {
                     backoff = Duration::from_secs(1);
                     for u in updates {
-                        let id = u.get("update_id").and_then(|v| v.as_i64()).unwrap_or(0);
-                        if let Err(e) = self.process_update(&u).await {
-                            tracing::error!(update = id, error = %e, "update Telegram en échec");
-                            // Jamais de silence : le propriétaire voit l'erreur au lieu de
-                            // retaper ou de croire que c'est fait (issue #71).
-                            self.report_failure(&u, &e).await;
+                        let Some(id) = u["update_id"].as_i64() else {
+                            continue;
+                        };
+                        if id < offset || pending.contains_key(&id) {
+                            continue;
                         }
-                        let _ = s.kv_set("tg.offset", &(id + 1).to_string()).await;
+                        let msg = u
+                            .get("message")
+                            .or_else(|| u.get("edited_message"))
+                            .or_else(|| u.pointer("/callback_query/message"))
+                            .unwrap_or(&u);
+                        let key = (
+                            msg.pointer("/chat/id").and_then(Value::as_i64),
+                            msg["message_thread_id"].as_i64(),
+                        );
+                        let (done, tail) = tokio::sync::oneshot::channel();
+                        let prior = tails.insert(key, tail);
+                        let gateway = self.clone();
+                        pending.insert(
+                            id,
+                            tokio::spawn(async move {
+                                if let Some(prior) = prior {
+                                    let _ = prior.await;
+                                }
+                                if let Err(e) = gateway.process_update(&u).await {
+                                    tracing::error!(update=id,error=%e,"update Telegram en échec");
+                                    gateway.report_failure(&u, &e).await;
+                                }
+                                let _ = done.send(());
+                            }),
+                        );
+                    }
+                    if pending.is_empty() {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
                 Err(e) => {
@@ -351,6 +414,9 @@ impl TelegramGateway {
                     backoff = (backoff * 2).min(Duration::from_secs(60));
                 }
             }
+        }
+        for job in pending.into_values() {
+            job.abort();
         }
     }
 
@@ -448,7 +514,9 @@ impl TelegramGateway {
             }
         }
         let incoming = classify(update, &access);
-        self.handle(incoming).await?;
+        if !self.captions(update, &incoming).await? {
+            self.handle(incoming).await?;
+        }
 
         // Traité : seul `update_id` sert encore (déduplication). Le texte intégral n'a
         // plus de raison d'être gardé (issue #46). Un update retenu dans une rafale garde
@@ -496,14 +564,6 @@ impl TelegramGateway {
                 {
                     return Ok(());
                 }
-                // « vas-y » tapé alors que la carte a déjà lancé le run (#302) : l'état,
-                // sans tour de modèle.
-                if self
-                    .plan_go_typed(chat_id, topic_id, message_id, &text)
-                    .await?
-                {
-                    return Ok(());
-                }
 
                 // Profil vide : l'accueil est proposé une fois, sans retenir le message.
                 if s.kv_get("tg.onboard.proposed").await?.is_none()
@@ -519,6 +579,14 @@ impl TelegramGateway {
                     message_id: Some(message_id),
                 };
                 let session = self.daemon.chat_session_for(&origin).await?;
+                if !forwarded && replied.is_none() {
+                    let reply = inference_reply(s, &session, &text).await;
+                    if let Some(reply) = reply {
+                        return self
+                            .reply(chat_id, topic_id, Some(message_id), &reply)
+                            .await;
+                    }
+                }
                 let content = if forwarded {
                     penelope_observe::injection::wrap_untrusted("message transféré", &text)
                 } else {
@@ -684,9 +752,7 @@ impl TelegramGateway {
         Ok(())
     }
 
-    /// Une réponse attendue dans ce chat : titre de session, accueil, formulaire, saisie
-    /// de workflow, raison de refus. `true` : le message y a répondu, il ne part pas en
-    /// tour.
+    /// Réponses de formulaire, accueil, titre ou motif de refus.
     async fn awaited_answer(
         self: &Arc<Self>,
         chat_id: i64,
@@ -740,29 +806,6 @@ impl TelegramGateway {
             self.form_input(chat_id, &raw, Some(text)).await?;
             return Ok(true);
         }
-        // Une saisie était attendue par une étape `user` de workflow.
-        let input_key = format!("tg.await_input.{chat_id}");
-        if let Some(raw) = s.kv_get(&input_key).await?
-            && !raw.is_empty()
-        {
-            s.kv_set(&input_key, "").await?;
-            let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-            let note = match penelope_orchestrator::workflow::answer(
-                &penelope_daemon::workflow::context_of(&self.daemon),
-                v["run"].as_str().unwrap_or_default(),
-                v["visit"].as_str().unwrap_or_default(),
-                v["choice"].as_str().unwrap_or_default(),
-                Some(text),
-            )
-            .await
-            {
-                Ok(()) => "✔️ Réponse transmise au workflow.".to_string(),
-                Err(e) => format!("ℹ️ {e}"),
-            };
-            self.reply(chat_id, topic_id, Some(message_id), &note)
-                .await?;
-            return Ok(true);
-        }
 
         // Une raison de refus était attendue : ce message la donne.
         let reason_key = approval_reason_key(chat_id, topic_id);
@@ -781,3 +824,15 @@ impl TelegramGateway {
 
 #[cfg(test)]
 mod tests;
+
+async fn inference_reply(
+    s: &penelope_app::services::Services,
+    session: &str,
+    text: &str,
+) -> Option<String> {
+    match penelope_app::inference::owner(s, session, text).await {
+        Ok(Some(v)) => v["text"].as_str().map(str::to_owned),
+        Err(e) => Some(format!("Inférence suspendue ({e})")),
+        Ok(None) => None,
+    }
+}

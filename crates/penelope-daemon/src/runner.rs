@@ -6,7 +6,7 @@
 use crate::runtime::Daemon;
 use penelope_agent::TurnOutcome;
 use penelope_app::bus::Origin;
-use penelope_app::engine::input::{Input, Source};
+use penelope_app::engine::input::Input;
 use penelope_kernel::turn::Turn;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +14,7 @@ use std::time::Duration;
 /// Lance `runners.count` runners et attend leur fin (arrêt du daemon).
 pub async fn run_pool(daemon: Arc<Daemon>) {
     let cfg = daemon.services.config.config();
-    let n = cfg.runners.count.max(1);
+    let n = cfg.runners.count.max(4);
     let heartbeat = penelope_kernel::config::parse_duration(&cfg.runners.heartbeat)
         .unwrap_or(Duration::from_secs(15));
     let mut tasks = Vec::with_capacity(n);
@@ -189,17 +189,31 @@ async fn run_and_deliver(
     };
 
     let beat = AbortOnDrop(beat);
-    let generation = penelope_app::mission::load(&daemon.services, &turn.session_id)
-        .await
-        .map(|m| m.generation);
+    // Une question au micro et sa reprise ne sont pas des étapes de la mission.
+    // Une coupure du flux ne doit ni la conclure ni la bloquer.
+    let binding = if penelope_app::voice::independent(&daemon.services, turn, input).await {
+        Ok(None)
+    } else {
+        penelope_app::mission::read(&daemon.services, &turn.session_id).await
+    };
+    let generation = binding
+        .as_ref()
+        .ok()
+        .and_then(|m| m.as_ref())
+        .filter(|m| m.owns_turn())
+        .map(|m| m.generation.clone());
     // Une panique pendant le tour ne tue ni le runner ni le verrou de session : le tour
     // échoue, le propriétaire le sait, le bail est rendu (#84).
     penelope_app::tasks::install_panic_hook();
+    let trigger = penelope_orchestrator::scheduler::scheduled_turn(&daemon.services, turn).await;
     let outcome = {
         use futures::FutureExt;
-        match std::panic::AssertUnwindSafe(daemon.run_input(turn, input))
-            .catch_unwind()
-            .await
+        match std::panic::AssertUnwindSafe(
+            penelope_llm::admission::SCHEDULED
+                .scope(trigger.is_some(), daemon.run_input(turn, input, binding)),
+        )
+        .catch_unwind()
+        .await
         {
             Ok(o) => o,
             Err(payload) => {
@@ -248,10 +262,12 @@ async fn run_and_deliver(
     }
     // Prompt planifié : l'exécution compte à la fin de son tour, un échec prévient
     // (issue #39).
-    let scheduled = matches!(input.source, Source::Trigger(_));
-    if let Source::Trigger(schedule) = input.source {
+    let scheduled = trigger.is_some();
+    if let Some(turn) = &trigger
+        && let Some(schedule) = turn.payload["schedule"].as_str()
+    {
         let ports = daemon.slots.scheduler();
-        let cx = crate::workflow::context_of(&daemon.core);
+        let cx = crate::runtime::context_of(&daemon.core);
         penelope_orchestrator::scheduler::trigger_outcome_of(&cx, &ports, schedule, &outcome, turn)
             .await;
     }
@@ -259,6 +275,12 @@ async fn run_and_deliver(
     // Tour planifié : la réponse finale est le livrable, livrée une fois ; si l'agent a
     // déjà envoyé le même contenu pendant le tour, elle ne repart pas (issue #133). Le
     // livrable a été évalué avant, sur ce qui est réellement parti.
+    // The scheduler already owns the failure card and its retry controls.
+    let notified = scheduled
+        && matches!(
+            outcome,
+            TurnOutcome::CallLimit { .. } | TurnOutcome::Failed { .. }
+        );
     let repeated = scheduled
         && matches!(&outcome, TurnOutcome::Answered { text, .. }
             if penelope_orchestrator::scheduler::final_already_sent(&daemon.services, &turn.session_id, text).await);
@@ -284,11 +306,11 @@ async fn run_and_deliver(
             .await;
     }
     // Un tour de mission arrêté par son plafond ne se livre pas : la mission relance (#364).
-    let absorbed =
-        penelope_app::mission::absorbs(&daemon.services, &turn.session_id, &outcome).await;
+    let absorbed = mission
+        && penelope_app::mission::absorbs(&daemon.services, &turn.session_id, &outcome).await;
     // Une exécution planifiée qui n'a rien à dire ne livre rien (#467).
     let silent = matches!(&outcome, TurnOutcome::Answered { text, .. } if text.trim().is_empty());
-    if !repeated && !burst_card_sent && !absorbed && !silent {
+    if !notified && !repeated && !burst_card_sent && !absorbed && !silent {
         daemon.deliver(turn, &origin, &outcome).await;
     }
     daemon
@@ -495,7 +517,6 @@ mod tests {
         let (_dir, daemon) = intake_daemon().await;
         let services = daemon.services.clone();
         let provider = Arc::new(MockProvider::new());
-        provider.reply(r#"{"complexity":"low"}"#);
         provider.reply("réponse unique");
         daemon.set_provider_override(provider);
         let channel = Arc::new(DeliveryChannel(std::sync::Mutex::new(None)));
@@ -531,10 +552,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn four_runners_progress_without_cross_cancellation() {
+        use penelope_kernel::session::SessionKind;
+        let (_dir, d) = pool_daemon().await;
+        let p = Arc::new(MockProvider::new());
+        p.slow(Duration::from_secs(90));
+        for _ in 0..4 {
+            p.reply("réponse indépendante");
+        }
+        d.set_provider_override(p.clone());
+        let pool = tokio::spawn(run_pool(d.clone()));
+        let mut waiting = Vec::new();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            for i in 0..4 {
+                if i == 3 {
+                    p.slow(Duration::ZERO);
+                }
+                let sid = d
+                    .services
+                    .sessions
+                    .create(SessionKind::Chat, None)
+                    .await
+                    .unwrap()
+                    .id
+                    .to_string();
+                let id = d
+                    .enqueue_message(
+                        &sid,
+                        &format!("Question isolée numéro {i}"),
+                        &Origin::Cli,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                waiting.push((sid, d.bus.wait_for(id.as_str())));
+                while p.call_count() < i + 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            let (_, fast) = waiting.pop().unwrap();
+            assert!(matches!(fast.await.unwrap(), TurnOutcome::Answered { .. }));
+            for (sid, _) in &waiting {
+                assert!(d.bus.is_active(sid));
+            }
+            let (sid, first) = waiting.remove(0);
+            assert!(d.bus.cancel_session(&sid));
+            assert_eq!(first.await.unwrap(), TurnOutcome::Cancelled);
+            for (sid, _) in &waiting {
+                assert!(d.bus.is_active(sid));
+            }
+            for (sid, out) in waiting {
+                assert!(d.bus.cancel_session(&sid));
+                assert_eq!(out.await.unwrap(), TurnOutcome::Cancelled);
+            }
+            assert_eq!(p.call_count(), 4);
+            assert_eq!(d.services.turns.pending_count().await.unwrap(), 0);
+            d.handle.shutdown();
+            d.bus.notify_enqueued();
+            pool.await.unwrap();
+        })
+        .await
+        .expect("un fil lent a bloqué le pool");
+    }
+
+    #[tokio::test]
     async fn the_pool_answers_queued_turns_and_waiters_get_the_outcome() {
         let (_dir, d) = pool_daemon().await;
         let p = Arc::new(MockProvider::new());
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse du pool");
         d.set_provider_override(p.clone());
 
@@ -600,7 +685,6 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        p.reply(r#"{"complexity":"low"}"#);
         assert!(!d.bus.is_active(&sid), "tour fantôme après panique");
         p.reply("réponse après la panique");
         let id = d
@@ -613,7 +697,7 @@ mod tests {
             .expect("la session n'est pas verrouillée")
             .unwrap();
         assert!(matches!(out, TurnOutcome::Answered { .. }), "{out:?}");
-        let expected = s.config.config().runners.count.max(1);
+        let expected = s.config.config().runners.count.max(4);
         assert_eq!(d.tasks.alive("runner-"), expected);
         assert_eq!(d.tasks.snapshot()["tour"].panics, 1);
         assert_eq!(d.status().await.unwrap().runners_alive, expected as u64);
@@ -633,7 +717,6 @@ mod tests {
         let (_dir, d) = pool_daemon().await;
         let s = &d.services;
         let p = Arc::new(MockProvider::new());
-        p.reply(r#"{"complexity":"low"}"#);
         p.reply("réponse qui ne partira pas");
         d.set_provider_override(p.clone());
 

@@ -112,6 +112,7 @@ pub mod method {
     pub const RESTART: &str = "restart";
     pub const PATHS: &str = "paths";
 
+    pub const CHAT_VOICE: &str = "chat.voice";
     pub const CHAT_SEND: &str = "chat.send";
     pub const CHAT_STREAM: &str = "chat.stream";
     pub const CHAT_STOP: &str = "chat.stop";
@@ -186,21 +187,6 @@ pub mod method {
     pub const SKILL_RELOAD: &str = "skill.reload";
     /// Import de skills tierces depuis un dépôt GitHub (issue #146).
     pub const SKILL_INSTALL: &str = "skill.install";
-
-    pub const WF_LIST: &str = "wf.list";
-    pub const WF_SHOW: &str = "wf.show";
-    pub const WF_VALIDATE: &str = "wf.validate";
-    pub const WF_RUN: &str = "wf.run";
-    pub const WF_RUNS: &str = "wf.runs";
-    pub const WF_TRACE: &str = "wf.trace";
-    pub const WF_CONTROL: &str = "wf.control";
-    /// Worktrees des runs (#397) : `op` = `list` ou `prune` (`force` pour les sales).
-    pub const WF_WORKTREES: &str = "wf.worktrees";
-    /// Plan conversationnel d'une session : révisions, empreinte, runs lancés (#191).
-    pub const WF_PLAN_SHOW: &str = "wf.plan.show";
-    /// « Vas-y » : approuve la révision nommée (version et empreinte) et lance son run,
-    /// une seule fois (#191).
-    pub const WF_PLAN_GO: &str = "wf.plan.go";
 
     pub const SCHEDULE_LIST: &str = "schedule.list";
     pub const SCHEDULE_ADD: &str = "schedule.add";
@@ -288,6 +274,7 @@ pub mod method {
         SHUTDOWN,
         RESTART,
         PATHS,
+        CHAT_VOICE,
         CHAT_SEND,
         CHAT_STREAM,
         CHAT_STOP,
@@ -343,16 +330,6 @@ pub mod method {
         SKILL_ROLLBACK,
         SKILL_RELOAD,
         SKILL_INSTALL,
-        WF_LIST,
-        WF_SHOW,
-        WF_VALIDATE,
-        WF_RUN,
-        WF_RUNS,
-        WF_TRACE,
-        WF_CONTROL,
-        WF_WORKTREES,
-        WF_PLAN_SHOW,
-        WF_PLAN_GO,
         SCHEDULE_LIST,
         SCHEDULE_ADD,
         SCHEDULE_RM,
@@ -479,7 +456,6 @@ pub struct StatusReport {
     pub uptime_s: u64,
     pub config_generation: u64,
     pub sessions_active: u64,
-    pub runs_active: u64,
     pub approvals_pending: u64,
     pub mcp_ready: u64,
     pub mcp_total: u64,

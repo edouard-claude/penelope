@@ -101,8 +101,6 @@ fn the_owner_config_resolves_as_before_the_profiles() {
             row("classifier", FLASH, Override),
             // Avant : `models.roles.title`, sinon `fast`.
             row("title", FLASH, Override),
-            // Avant : `chat_default` pour une étape sans modèle ni rôle connu.
-            row("workflow", SOL, Primary),
             row("code", FLASH, Override),
             // Avant : le rôle `compaction` servait la consolidation.
             row("dream", FLASH, Override),
@@ -163,7 +161,6 @@ fn a_codex_profile_sends_everything_to_the_primary() {
             row("chat_default", SOL, Primary),
             row("classifier", SOL, Primary),
             row("title", SOL, Primary),
-            row("workflow", SOL, Primary),
             row("code", SOL, Primary),
             row("dream", SOL, Primary),
             row("memory_review", SOL, Primary),

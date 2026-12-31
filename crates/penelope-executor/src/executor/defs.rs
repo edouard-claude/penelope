@@ -77,10 +77,9 @@ pub fn chat_tool_defs(discovered: &[String]) -> Vec<penelope_llm::ToolDef> {
 }
 
 /// Définitions d'outils offertes au modèle pour une session.
-pub fn tool_defs(in_workflow: bool, with_mcp: bool) -> Vec<penelope_llm::ToolDef> {
+pub fn tool_defs(with_mcp: bool) -> Vec<penelope_llm::ToolDef> {
     let mut v: Vec<penelope_llm::ToolDef> = penelope_tools::all_tools()
         .into_iter()
-        .filter(|t| in_workflow || !t.workflow_only)
         .map(|t| penelope_llm::ToolDef::new(t.name, t.description, t.schema))
         .collect();
     if with_mcp {

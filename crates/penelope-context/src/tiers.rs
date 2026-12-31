@@ -18,9 +18,6 @@ pub use penelope_kernel::journal::{Tile, TileMap};
 use penelope_llm::types::{ChatMessage, Content, Role};
 use serde::{Deserialize, Serialize};
 
-/// Borne de l'index des workflows en T1 (environ 500 tokens).
-pub const WORKFLOWS_INDEX_CHARS: usize = 2_000;
-
 /// Règles du harnais, toujours présentes en T0.
 pub const HARNESS_RULES: &str = "\
 Tu es Pénélope, agent personnel autonome. Règles du harnais, non négociables :
@@ -48,15 +45,11 @@ puis `history_expand` du nœud trouvé rend chaque appel avec ses arguments.
 (modèle qui répond, configuration, coûts, version, batterie, disque), appelle `self_status` \
 au lieu de supposer ; pour changer un réglage à la demande du propriétaire, `config_set`.
 - Le dépôt edouard-claude/penelope est la source de vérité sur toi. Pour toute question sur \
-tes capacités, ton fonctionnement ou tes limites, et avant d'écrire un workflow, une skill ou \
+tes capacités, ton fonctionnement ou tes limites, et avant d'écrire une skill ou \
 un réglage : consulte `self_status` puis `self_docs`, et cite la section utilisée. N'invente \
 jamais une syntaxe, un paramètre ou une fonctionnalité ; si la documentation ne couvre pas le \
 cas, dis-le.
-- Pour un pipeline disponible (déployer, dérouler un backlog, une tâche planifiée), pas de \
-formulaire : complète ses paramètres requis avec tes outils (tracker, forge, mémoire), demande \
-seulement ce qui manque, puis propose-le avec `workflow_plan`, `params` complets et un `brief` \
-(constats, décisions, approche). Le propriétaire lance d'un bouton. Du code à écrire dans un \
-dépôt se fait ici, ou par `/mission` si c'est long, pas par un workflow.
+- Pour une tâche longue, propose une mission avec un objectif, une limite et une preuve.
 - Réponse vocale : `send_voice` seulement sur demande explicite (« en vocal », « lis-moi », « à \
 voix haute ») ou quand le message l'indique après un vocal du propriétaire ; jamais pour du \
 code, un tableau ou une réponse longue : un résumé vocal, le détail en texte.
@@ -183,7 +176,6 @@ pub struct TiersBuilder {
     mcp_servers: Vec<String>,
     /// Outils natifs à la demande (issue #104) : nommés, pas décrits.
     on_demand: Vec<String>,
-    workflows: Vec<(String, String)>,
     /// Une ligne sur la machine et ses binaires (issue #156). En T1 : elle ne change que
     /// si l'inventaire change, sinon le cache de préfixe tombe à chaque tour.
     machine: String,
@@ -225,11 +217,6 @@ impl TiersBuilder {
     /// Outils natifs hors de la liste d'outils, joignables par `tool_call` (issue #104).
     pub fn on_demand(mut self, names: &[&str]) -> Self {
         self.on_demand = names.iter().map(|n| n.to_string()).collect();
-        self
-    }
-    /// Un workflow disponible : identifiant et ligne (rôle, paramètres requis).
-    pub fn workflow(mut self, id: impl Into<String>, line: impl Into<String>) -> Self {
-        self.workflows.push((id.into(), line.into()));
         self
     }
     /// Ce que la machine sait faire : binaires installés, forges connectées, réflexes de
@@ -287,8 +274,6 @@ impl TiersBuilder {
         self.meta_tools.dedup();
         self.mcp_servers.sort();
         self.mcp_servers.dedup();
-        self.workflows.sort();
-        self.workflows.dedup();
 
         let mut index = String::new();
         if !self.meta_tools.is_empty() {
@@ -303,25 +288,6 @@ impl TiersBuilder {
                 index.push_str(&format!("- `{n}` : {d}\n"));
             }
             index.push_str("Charge une skill avec `skill_load(nom)` avant de l'appliquer.\n");
-        }
-        if !self.workflows.is_empty() {
-            index.push_str("\n## Workflows disponibles\n");
-            let mut used = 0;
-            for (id, line) in &self.workflows {
-                let entry = format!("- `{id}` : {line}\n");
-                used += entry.chars().count();
-                if used > WORKFLOWS_INDEX_CHARS {
-                    index.push_str(
-                        "- … (`self_status` section `workflows` pour la liste complète)\n",
-                    );
-                    break;
-                }
-                index.push_str(&entry);
-            }
-            index.push_str(
-                "Quand une demande correspond à un workflow : `workflow_describe` pour le détail, \
-                 `workflow_plan` (avec `params` et `brief`) pour proposer le lancement.\n",
-            );
         }
         if !self.mcp_servers.is_empty() {
             index.push_str("\n## Serveurs MCP connectés\n");

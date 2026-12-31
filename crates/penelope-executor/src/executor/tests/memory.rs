@@ -568,6 +568,17 @@ async fn an_artifact_carries_the_exposure_of_where_it_was_born() {
             .put_artifact(session, run, "text", None, PLANTED)
             .await
             .unwrap();
+        let sources = penelope_vault::turn_trust::artifact_sources(s, &born.id, "s1").await;
+        assert_eq!(!sources.is_empty(), exposed, "{session:?} {run:?}");
+        if session != Some("s1") {
+            let err = x
+                .execute("artifact_read", &json!({"id":born.id}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("source révoquée"));
+            assert!(!err.to_string().contains(PLANTED));
+            continue;
+        }
         let read = x
             .execute("artifact_read", &json!({"id": born.id}))
             .await

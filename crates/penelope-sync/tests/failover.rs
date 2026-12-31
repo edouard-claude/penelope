@@ -320,6 +320,13 @@ fn exercise_companion(d: &Path, url: &str, endpoint: &str) {
     let device = Ed25519KeyPair::from_pkcs8(device.as_ref()).unwrap();
     let key = B64.encode(device.public_key().as_ref());
     std::fs::write(home.join("phone.pub"), &key).unwrap();
+    // Le journal et le worker vérifient le profil voisin avant de publier la présence.
+    std::fs::create_dir_all(d.join("Penelope/config")).unwrap();
+    std::fs::write(
+        d.join("Penelope/config/config.toml"),
+        "[owner]\ntelegram_user_id = 12345\n",
+    )
+    .unwrap();
     std::fs::create_dir_all(d.join("Penelope/state")).unwrap();
     let _socket =
         std::os::unix::net::UnixListener::bind(d.join("Penelope/state/rpc.sock")).unwrap();

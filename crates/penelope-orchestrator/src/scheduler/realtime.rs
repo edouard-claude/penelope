@@ -1,7 +1,7 @@
 //! SQLite is authoritative. Broadcast wakes the single scheduler, never a second consumer.
 use super::*;
 use penelope_kernel::event::Event;
-use penelope_workflow::schedules::event_key;
+use penelope_kernel::schedules::event_key;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 
@@ -75,10 +75,16 @@ async fn pump(
 ) -> anyhow::Result<()> {
     let s = &d.services;
     let mut report = TickReport::default();
+    if penelope_app::vigilance::stopped(s).await {
+        return Ok(());
+    }
     let from = event_cursor(d).await?;
     let to = last_event_id(d).await?;
     let held = s.kv_get(quiet::PUSHED_FROM).await?.is_some();
     for sched in s.schedules.list().await? {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         if d.handle.is_shutting_down() {
             break;
         }

@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod reservation;
 mod retry;
 
 use super::attempts::{Attempts, Partial, failure_cause, stream_cut_message};
@@ -11,6 +12,8 @@ use retry::{Phase, RetryAction, RetryPlan};
 /// Une réponse du modèle, et ce que la requête portait de plus que l'historique.
 pub(crate) struct Called {
     pub response: ChatResponse,
+    pub reservation: Option<String>,
+    pub sent_fingerprint: Option<Fingerprint>,
     /// La requête portait l'indice de contexte `agent.context_hint` (#291).
     pub hinted: bool,
 }
@@ -55,7 +58,40 @@ impl CallFailure {
     }
 }
 
+async fn prepare_call(
+    provider: &dyn Provider,
+    request: &mut ChatRequest,
+    spec: &TurnSpec,
+) -> Result<(Option<f64>, Option<penelope_llm::provider::LocalSlot>), CallFailure> {
+    let ceiling = provider
+        .prepare_chat(request)
+        .await
+        .map_err(|e| CallFailure::plain(e.message))?;
+    // Le tour garde son bail et ses reçus tant que la requête attend sans réservation.
+    let slot = if penelope_llm::admission::SCHEDULED
+        .try_with(|v| *v)
+        .unwrap_or(false)
+    {
+        let start = std::time::Instant::now();
+        let slot = provider.admit_scheduled(request, &spec.cancel).await;
+        super::turn_log::phase("admission", start);
+        slot.map_err(|e| CallFailure::from_llm(&e))?
+    } else {
+        None
+    };
+    Ok((ceiling, slot))
+}
+
 impl AgentLoop {
+    fn retry_plan(&self, spec: &TurnSpec) -> RetryPlan {
+        RetryPlan::new(
+            &spec.model_id,
+            &spec.fallback_models,
+            self.provider.name() == "openrouter",
+            retry_budget(&self.services.config.config(), &spec.model_id),
+        )
+    }
+
     /// Appelle le modèle en diffusant les fragments ; essaie les replis sur panne.
     ///
     /// Chez OpenRouter, les replis partent dans la requête (`models`) : OpenRouter bascule
@@ -71,12 +107,7 @@ impl AgentLoop {
         attempts: &Attempts,
     ) -> anyhow::Result<Result<Called, CallFailure>> {
         let s = &self.services;
-        let mut plan = RetryPlan::new(
-            &spec.model_id,
-            &spec.fallback_models,
-            self.provider.name() == "openrouter",
-            retry_budget(&s.config.config(), &spec.model_id),
-        );
+        let mut plan = self.retry_plan(spec);
 
         loop {
             let model_id = plan.model().to_string();
@@ -85,15 +116,12 @@ impl AgentLoop {
             // `messages`, donc hors historique et hors empreinte.
             let developer_note = context_hint(&s.config.config(), &model_id);
             let hinted = developer_note.is_some();
-            let request = ChatRequest {
+            let mut request = ChatRequest {
                 model: model_id.clone(),
                 messages: fit_modalities(&messages, &s.catalog, &model_id),
                 tools: spec.tools.clone(),
-                tool_choice: match (&tool_choice, spec.tools.is_empty()) {
-                    (_, true) => None,
-                    (Some(forced), false) => Some(*forced),
-                    (None, false) => Some(ToolChoice::Auto),
-                },
+                tool_choice: (!spec.tools.is_empty())
+                    .then_some(tool_choice.unwrap_or(ToolChoice::Auto)),
                 stream: true,
                 session_id: Some(spec.session_id.0.clone()),
                 fallback_models: plan.server_fallbacks(),
@@ -103,35 +131,42 @@ impl AgentLoop {
                 ..Default::default()
             };
 
-            // Machine d'état des appels LLM (§4.3). Les trois clés de l'empreinte sont
-            // calculées sur le corps réellement envoyé : c'est par elles que la requête
-            // se retrouve, le corps n'étant jamais recopié (issue #205).
-            let llm_id = format!("q_{}", penelope_kernel::ids::Ulid::new());
-            let body = serde_json::to_value(&request).unwrap_or(Value::Null);
-            let keys = Fingerprint::of(&request.messages, &request.tools).keys();
-            s.llm_state
-                .plan(
-                    penelope_llm::PlannedCall {
-                        id: &llm_id,
-                        session_id: Some(spec.session_id.as_str()),
-                        run_id: spec.run(),
-                        model: &model_id,
-                        provider: provider.name(),
-                        keys,
-                    },
-                    &body,
-                )
-                .await?;
-            s.llm_state.dispatching(&llm_id).await?;
+            let (ceiling, slot) = match prepare_call(provider.as_ref(), &mut request, spec).await {
+                Ok(pair) => pair,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            let Some((llm_id, reserved)) = self
+                .prepare_attempt(spec, &request, provider.name(), ceiling)
+                .await?
+            else {
+                return Ok(Err(CallFailure::plain(
+                    "appel refusé, arrêt demandé ou budget disponible insuffisant",
+                )));
+            };
             attempts.sent(&llm_id);
 
-            let stream = match provider.chat_stream(request, spec.cancel.clone()).await {
+            let sent_fingerprint =
+                ceiling.map(|_| Fingerprint::of(&request.messages, &request.tools));
+            let started = std::time::Instant::now();
+            let opened = match slot {
+                Some(slot) => slot.stream(spec.cancel.clone()).await,
+                None => provider.chat_stream(request, spec.cancel.clone()).await,
+            };
+            let stream = match opened {
                 Ok(st) => st,
                 Err(e) => {
                     s.llm_state
-                        .failed(&llm_id, &e.to_string(), e.maybe_billed)
+                        .failed(
+                            &llm_id,
+                            &e.to_string(),
+                            reservation::uncertain(&e, reserved),
+                        )
                         .await?;
-                    let action = plan.on_error(&e, Phase::BeforeStream, spec.cancel.is_cancelled());
+                    let action = if ceiling.is_some() {
+                        RetryAction::GiveUp
+                    } else {
+                        plan.on_error(&e, Phase::BeforeStream, spec.cancel.is_cancelled())
+                    };
                     let fell_back = matches!(action, RetryAction::Fallback { .. });
                     let cause = failure_cause(false, fell_back);
                     let attempt = failed_attempt(provider.name(), &model_id, &e, &llm_id, cause);
@@ -199,37 +234,28 @@ impl AgentLoop {
             match collect_stream_observed(stream, &model_id, provider.name(), &s.catalog, &observe)
                 .await
             {
-                Ok(r) => {
-                    s.llm_state.completed(&llm_id).await?;
-                    watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
-                    let requested = penelope_llm::catalog::strip_provider(&model_id);
-                    if !r.model.is_empty() && r.model != requested {
-                        // Repli fait par OpenRouter : on le dit, rien n'est silencieux.
-                        tracing::warn!(
-                            session = %spec.session_id,
-                            requested = %requested,
-                            served = %r.model,
-                            "réponse servie par un modèle de repli"
-                        );
-                        s.events
-                            .append(
-                                TurnEventKind::LlmFallbackUsed
-                                    .draft(json!({"requested": requested, "served": r.model}))
-                                    .session(spec.session_id.as_str()),
-                            )
+                Ok(mut r) => {
+                    if ceiling.is_some() && r.finish == penelope_llm::FinishReason::Cancelled {
+                        s.llm_state
+                            .failed(&llm_id, "flux interrompu après départ", true)
                             .await?;
-                        sink.emit(TurnEvent::Model {
-                            model_id: r.model.clone(),
-                        });
+                    } else {
+                        s.llm_state.completed(&llm_id).await?;
                     }
+                    super::turn_log::phase("inference", started);
+                    provider.observe_chat(&mut r).await;
+                    watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
+                    report_fallback(s, spec, sink, &model_id, &r).await?;
                     return Ok(Ok(Called {
                         response: r,
+                        sent_fingerprint,
+                        reservation: reserved.then_some(llm_id),
                         hinted,
                     }));
                 }
                 Err(e) => {
                     s.llm_state
-                        .failed(&llm_id, &e.to_string(), e.maybe_billed)
+                        .failed(&llm_id, &e.to_string(), e.maybe_billed || reserved)
                         .await?;
                     let shown = shown.load(std::sync::atomic::Ordering::SeqCst);
                     let phase = if shown {
@@ -237,7 +263,11 @@ impl AgentLoop {
                     } else {
                         Phase::InStream
                     };
-                    let action = plan.on_error(&e, phase, spec.cancel.is_cancelled());
+                    let action = if ceiling.is_some() {
+                        RetryAction::GiveUp
+                    } else {
+                        plan.on_error(&e, phase, spec.cancel.is_cancelled())
+                    };
                     let fell_back = matches!(action, RetryAction::Fallback { .. });
                     let cause = failure_cause(true, fell_back);
                     let mut attempt =
@@ -388,6 +418,9 @@ async fn credits_failure(
 /// Budget de tentatives : celui du fournisseur du modèle principal (#313) ;
 /// `providers.codex.request_retries` n'était lu nulle part.
 fn retry_budget(cfg: &penelope_kernel::config::Config, model_id: &str) -> u32 {
+    if cfg.loopback_model(model_id) {
+        return 0;
+    }
     match penelope_llm::catalog::provider_of(model_id) {
         "codex" => cfg.providers.codex.request_retries,
         _ => cfg.providers.openrouter.request_retries,
@@ -510,4 +543,35 @@ fn humanise_llm_error(e: &LlmError) -> String {
         LlmErrorKind::Transient => format!("provider indisponible pour l'instant ({msg})"),
         _ => e.to_string(),
     }
+}
+
+async fn report_fallback(
+    s: &AgentServices,
+    spec: &TurnSpec,
+    sink: &dyn TurnSink,
+    model_id: &str,
+    r: &ChatResponse,
+) -> anyhow::Result<()> {
+    let requested = penelope_llm::catalog::strip_provider(model_id);
+    if !r.model.is_empty() && r.model != requested {
+        // Repli fait par OpenRouter : on le dit, rien n'est silencieux.
+        tracing::warn!(
+            session = %spec.session_id,
+            requested = %requested,
+            served = %r.model,
+            "réponse servie par un modèle de repli"
+        );
+        s.events
+            .append(
+                TurnEventKind::LlmFallbackUsed
+                    .draft(json!({"requested": requested, "served": r.model}))
+                    .session(spec.session_id.as_str()),
+            )
+            .await?;
+        sink.emit(TurnEvent::Model {
+            model_id: r.model.clone(),
+        });
+    }
+
+    Ok(())
 }

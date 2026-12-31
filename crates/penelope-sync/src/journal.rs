@@ -65,6 +65,11 @@ fn options(url: &str) -> Result<async_nats::ConnectOptions> {
 
 impl Journal {
     pub async fn open(init: bool) -> Result<Self> {
+        if let Some(dir) = super::desktop::root() {
+            let raw = std::fs::read_to_string(dir.join("../Penelope/config/config.toml"))?;
+            let (cfg, _) = penelope_kernel::config::Config::read(&raw)?;
+            ensure!(!cfg.offline(), "synchronisation interdite hors ligne");
+        }
         let identity = Identity::load()?;
         let url = required("PENELOPE_NATS_URL")?;
         let key = STANDARD.decode(required("PENELOPE_SYNC_KEY")?)?;

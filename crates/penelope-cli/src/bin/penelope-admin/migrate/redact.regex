@@ -1,0 +1,1 @@
+(?i)(?:-----BEGIN|(?:authorization|cookie|jeton|passwd|clef|identifiants?|credential|client_secret|x-api-key)\s*[:=]|(?:ssh-rsa|ssh-ed25519)\s|bearer\s+\S+|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{12,}|\d{7,}:\S{25,}|-----BEGIN .*PRIVATE|(?:token|password|secret|api.?key|passphrase|mot de passe|clé api)\W{0,12}[\w./+=-]{6,}|://\S+:\S+@|[\w+/=-]{46,})

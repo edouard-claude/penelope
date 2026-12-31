@@ -57,7 +57,7 @@ mod tests {
             async |mission, cmd| {
                 assert_eq!(mission.turns, 1);
                 assert_eq!(cmd, "true");
-                Verdict::Green
+                Verdict::Green(None)
             },
         )
         .await;

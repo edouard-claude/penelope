@@ -8,7 +8,6 @@ use crate::ports::Messenger;
 use crate::ports::ProviderSource;
 use penelope_llm::Provider;
 use penelope_llm::mock::MockProvider;
-use serde_json::Value;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -80,6 +79,16 @@ impl Messenger for RecordingMessenger {
         Ok(())
     }
 
+    async fn send_with_receipt(
+        &self,
+        origin: &Origin,
+        key: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        self.send_text(origin, text).await?;
+        Ok(format!("local:{key}"))
+    }
+
     async fn send_file(&self, _: &Origin, _: &Path, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
@@ -92,28 +101,6 @@ impl Messenger for RecordingMessenger {
     async fn approval_withdrawn(&self, approval_id: &str, why: &str) -> Result<(), String> {
         let row = (approval_id.to_string(), why.to_string());
         self.withdrawn.lock().unwrap().push(row);
-        Ok(())
-    }
-
-    async fn send_question(
-        &self,
-        origin: &Origin,
-        markdown: &str,
-        run_id: &str,
-        visit: &str,
-        choices: &[String],
-        _: bool,
-        form: Option<&Value>,
-    ) -> Result<(), String> {
-        if !self.separate {
-            let text = crate::ports::question_text(markdown, run_id, choices, form);
-            return self.send_text(origin, &text).await;
-        }
-        self.questions.lock().unwrap().push((
-            format!("{run_id}|{visit}"),
-            markdown.to_string(),
-            choices.to_vec(),
-        ));
         Ok(())
     }
 

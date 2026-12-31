@@ -2,6 +2,8 @@
 
 # Pénélope
 
+**V2 en revue, installation séparée.** Suivre la [prise en main](docs/v2/PRISE-EN-MAIN.md), la [migration sélective](docs/v2/MIGRATION.md) et le [retour arrière](docs/v2/ROLLBACK.md). Les binaires Cargo et le compagnon fonctionnent sans Python. Le profil fourni cible un endpoint local compatible MLX. Les [moteurs MLX](docs/v2/QWEN.md) restent facultatifs. Le [routage hybride](docs/v2/PRISE-EN-MAIN.md#inférence) distingue le dialogue OpenRouter avec droits bornés et l’export unique avec aperçu. [Codex via ChatGPT](docs/v2/PRISE-EN-MAIN.md#codex-via-chatgpt) utilise la même boucle, sous réserve d’une connexion OAuth et des droits du compte. Les commandes de distribution, la relève distante et les exemples ci-dessous décrivent la V1.
+
 [![CI](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml/badge.svg)](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/v/release/edouard-claude/penelope?label=version)](https://github.com/edouard-claude/penelope/releases/latest)
 
@@ -13,7 +15,7 @@ une décision, surveiller un travail en cours et te demander ton accord quand un
 
 ## Utiliser Pénélope sur Mac et iPhone
 
-Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et l’éditeur de workflows. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
+Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et le suivi des missions. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
 
 | Tu veux… | Composants à installer |
 | --- | --- |
@@ -38,16 +40,11 @@ doit te le dire. Tu peux lire et corriger sa [mémoire Markdown](docs/install-he
 
 > **14 h** — « Prends le premier ticket, reproduis le bug dans une branche et prépare un correctif avec un test. »
 
-Une [mission de code](docs/decisions/0025-workflows-pipelines-missions-code.md) peut travailler dans
-un répertoire Git isolé, lancer les tests et préparer une PR. Pendant ce temps, tu peux continuer
-à discuter. Tu retrouves le résultat dans la conversation, avec les vérifications effectuées.
+Une [mission](docs/missions.md) peut travailler dans un répertoire Git isolé. Dans la conversation, tu peux suivre son état et lire le résultat des vérifications.
 
 > **17 h** — « Où en est la livraison ? Si elle prend plus de temps que d’habitude, préviens-moi. »
 
-Un [workflow](docs/workflows.md) conserve l’étape atteinte, ses résultats et les délais de relance.
-La [surveillance](docs/install-headless.md#surveillance-et-apprentissage) peut ajuster son seuil
-aux exécutions réussies. Après une coupure, si une action a pu aboutir sans laisser de confirmation,
-Pénélope te demande de trancher avant de la répéter.
+La mission conserve sa progression après une coupure. Quand une action a pu aboutir sans confirmation, Pénélope te demande de trancher avant de la répéter.
 
 ## Ce que tu peux lui confier
 
@@ -57,7 +54,7 @@ Pénélope te demande de trancher avant de la répéter.
 | [Organiser ta journée](docs/install-headless.md#rappels-et-tâches-planifiées) | Lire un calendrier, proposer un déplacement de rendez-vous, attendre ton accord pour le modifier, te rappeler un sujet quand tu en reparles. |
 | [Garder le fil](docs/install-headless.md#mémoire-qui-apprend) | Distinguer un essai d’une préférence, relier les corrections, retirer un souvenir du rappel même après réindexation. Les sauvegardes restent distinctes. |
 | [Repérer une habitude](docs/install-headless.md#surveillance-et-apprentissage) | Proposer une procédure après avoir observé la même suite de consultations réussies dans deux conversations. Tu décides de l’adopter. |
-| [Suivre un projet](docs/workflows.md#workflows-livrés) | Parcourir un backlog GitHub, ClickUp ou Redmine, confier chaque tâche à une mission et s’arrêter si une vérification manque. |
+| [Suivre une mission](docs/missions.md) | Retrouver son état et les limites de la vérification |
 | [Intervenir en cours de route](docs/install-headless.md#jobs-doutils) | Suivre une commande en direct, reprendre la main sur son terminal ou partager le tien en lecture seule. |
 | [Brancher tes outils](docs/mcp.md) | Interroger tes services via MCP, charger des compétences et appliquer tes propres contrôles avec des [hooks](docs/hooks.md). |
 | [Comprendre un résultat](docs/context.md#relire-ce-que-le-modèle-a-lu) | Relire le contexte disponible pour un tour, suivre les appels d’outils et examiner les [coûts](docs/install-headless.md#coûts) par modèle ou par session. |
@@ -70,10 +67,8 @@ fichiers Markdown. Tu choisis séparément où s’exécutent les modèles.
 
 - **Local** — Avec [MLX](docs/install-headless.md#inférence-locale-sur-mac) et `local_only`,
   le service refuse les fournisseurs d’inférence distants. Telegram et les outils connectés utilisent toujours le réseau.
-- **Hybride** — En mode [`balanced`](docs/install-headless.md#routage-hybride-du-chat-10128),
-  le chat choisit entre le Mac et OpenRouter. La commande Telegram `/model` explique le dernier choix.
-  La consolidation de la mémoire reste locale. Un tour envoyé au cloud peut inclure des souvenirs rappelés.
-- **Profils** — Tu peux aussi choisir un modèle par session et utiliser [Codex](docs/install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) selon les règles de ton profil.
+- **Hybride** · En mode [balanced](docs/install-headless.md#routage-hybride-du-chat-10128), MLX reste la cible initiale. Un export requiert un projet autorisé, un tarif vérifié et un accord ponctuel. Seul le texte présenté dans l’aperçu est envoyé.
+- **État** · `penelope session model status` affiche le choix du fil et la file locale. `penelope session model mlx` annule les propositions cloud en attente.
 - **Voix** — [`penelope voice`](docs/install-headless.md#parler-à-pénélope-sur-le-mac) écoute le micro
   et coupe la lecture si tu reprends la parole. La transcription et la synthèse utilisent des services
   locaux. Le texte suit le routage du chat. La synthèse attend la réponse complète. Prévois un casque,

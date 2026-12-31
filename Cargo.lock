@@ -867,6 +867,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -888,6 +894,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -1483,8 +1490,8 @@ dependencies = [
  "penelope-skills",
  "penelope-store",
  "penelope-tools",
- "penelope-workflow",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
@@ -1510,11 +1517,14 @@ version = "1.0.159"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "clap",
  "futures",
+ "getrandom 0.2.17",
  "penelope-agenda-mcp",
  "penelope-agent",
  "penelope-app",
+ "penelope-context",
  "penelope-daemon",
  "penelope-evals",
  "penelope-executor",
@@ -1531,14 +1541,20 @@ dependencies = [
  "penelope-sync",
  "penelope-telegram",
  "penelope-tools",
- "penelope-workflow",
+ "regex",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-tungstenite",
+ "toml",
  "tracing",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -1632,7 +1648,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
  "reqwest",
  "serde",
@@ -1699,8 +1714,8 @@ dependencies = [
  "penelope-telegram",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1732,7 +1747,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
  "reqwest",
  "serde",
@@ -1771,13 +1785,15 @@ dependencies = [
  "penelope-telegram",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1983,7 +1999,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "reqwest",
  "serde",
  "serde_json",
@@ -2001,6 +2016,9 @@ dependencies = [
  "base64",
  "chacha20poly1305",
  "getrandom 0.2.17",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "rustix",
  "serde",
@@ -2063,12 +2081,16 @@ dependencies = [
  "penelope-llm",
  "penelope-observe",
  "penelope-vault",
+ "regex",
  "ring",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "url",
 ]
 
 [[package]]
@@ -2144,29 +2166,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tracing",
-]
-
-[[package]]
-name = "penelope-workflow"
-version = "1.0.159"
-dependencies = [
- "futures",
- "penelope-hitl",
- "penelope-kernel",
- "penelope-llm",
- "penelope-observe",
- "penelope-platform",
- "penelope-store",
- "penelope-tools",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "toml",
  "tracing",
 ]
 
@@ -2745,6 +2744,12 @@ dependencies = [
  "cpufeatures 0.3.1",
  "digest 0.11.3",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
@@ -3404,6 +3409,7 @@ checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "sha1_smol",
  "uuid-rng-internal",
  "wasm-bindgen",
 ]

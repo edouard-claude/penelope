@@ -118,7 +118,7 @@ impl Rpc {
             && a.payload["budget"] == true
             && decision.via == "ui"
             && !penelope_orchestrator::cards::budget_card(
-                &crate::workflow::context_of(&self.daemon),
+                &crate::runtime::context_of(&self.daemon),
                 &a,
                 decision,
             )

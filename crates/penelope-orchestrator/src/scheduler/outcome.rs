@@ -124,14 +124,7 @@ pub(super) async fn missing_deliverable(
         return (!written).then(|| format!("fichier `{}` non écrit", path.trim()));
     }
     if wanted == "run" {
-        let started = s
-            .runs
-            .list(None, 50)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|r| r.started_at >= since);
-        return (!started).then(|| "aucun run lancé".to_string());
+        return Some("aucun run lancé, livrable V1 indisponible".to_string());
     }
     tracing::warn!(livrable = %wanted, "livrable de planification inconnu : ignoré");
     None
@@ -156,6 +149,41 @@ pub async fn may_end_silent(s: &Services, session: &penelope_kernel::session::Se
     )
 }
 
+/// Approval resumes carry a card, not the original delivery contract. Recover
+/// only the matching scheduled session, never a schedule supplied by the card.
+pub async fn scheduled_turn(
+    s: &Services,
+    turn: &penelope_kernel::turn::Turn,
+) -> Option<penelope_kernel::turn::Turn> {
+    match turn.kind {
+        TurnKind::Trigger => return Some(turn.clone()),
+        TurnKind::Resume => {}
+        _ => return None,
+    }
+    let sid = turn.session_id.clone();
+    let id = s
+        .kv_get(&penelope_hitl::policy::schedule_key(&sid))
+        .await
+        .ok()??;
+    let payload:String=s.store.read(move |db| Ok(db.query_row(
+        "SELECT payload FROM turn_queue WHERE session_id=?1 AND kind='trigger' AND json_extract(payload,'$.schedule')=?2 ORDER BY rowid DESC LIMIT 1",
+        [&sid,&id],|row|row.get(0))?)).await.ok()?;
+    let payload: Value = serde_json::from_str(&payload).ok()?;
+    let mut resumed = turn.clone();
+    for key in ["origin", "livrable", "schedule"] {
+        resumed.payload[key] = payload[key].clone();
+    }
+    Some(resumed)
+}
+
+async fn progress(s: &Services, id: &str, turn: &penelope_kernel::turn::Turn, state: &str) {
+    let event=penelope_kernel::event::EventDraft::new("schedule.progress",
+        json!({"schedule":id,"turn":turn.id.as_str(),"state":state,"resumed":turn.kind==TurnKind::Resume})).session(&turn.session_id);
+    if let Err(e) = s.events.append(event).await {
+        tracing::warn!(error=%e,"schedule progress unavailable");
+    }
+}
+
 /// Fin du tour d'un prompt planifié, livrable compris (issue #120) : une exécution qui
 /// répond sans livrer ce qu'elle a promis est un échec, prévenu comme ceux de #39, et
 /// l'état qu'elle a consommé est remis pour que la suivante reprenne les mêmes éléments.
@@ -168,13 +196,21 @@ pub async fn trigger_outcome_of(
 ) {
     use penelope_agent::TurnOutcome;
     if let TurnOutcome::AwaitingApproval { .. } = outcome {
-        return trigger_outcome(d, ports, schedule_id, outcome).await;
+        progress(&d.services, schedule_id, turn, "awaiting_approval").await;
+        return;
     }
     let missing = match outcome {
         TurnOutcome::Answered { .. } => missing_deliverable(d, turn, outcome).await,
         _ => None,
     };
     let delivered = matches!(outcome, TurnOutcome::Answered { .. }) && missing.is_none();
+    progress(
+        &d.services,
+        schedule_id,
+        turn,
+        if delivered { "completed" } else { "failed" },
+    )
+    .await;
     settle_state(d, &turn.session_id, !delivered).await;
     match missing {
         None => trigger_outcome(d, ports, schedule_id, outcome).await,
@@ -279,9 +315,10 @@ pub async fn trigger_outcome(
         TurnOutcome::CallLimit { error } | TurnOutcome::Failed { error } => {
             (Some(format!("erreur du modèle : {error}")), true)
         }
-        TurnOutcome::BudgetExceeded { scope, .. } => {
-            (Some(format!("budget {scope} atteint")), true)
-        }
+        TurnOutcome::BudgetExceeded { scope, .. } => (
+            Some(format!("budget {scope} atteint")),
+            ports.delivery.get().is_none(),
+        ),
         TurnOutcome::Cancelled => (Some("exécution interrompue".to_string()), true),
     };
     match s

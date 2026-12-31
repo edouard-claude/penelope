@@ -20,6 +20,22 @@ pub type ChunkStream = mpsc::Receiver<StreamChunk>;
 pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
 
+    /// Filtre le rendu avant empreinte et réservation. Seul un transport contrôlé
+    /// produit un plafond ferme et interdit les reprises implicites.
+    async fn prepare_chat(&self, _req: &mut ChatRequest) -> Result<Option<f64>> {
+        Ok(None)
+    }
+
+    /// Waiting for an offline slot is not a dispatched request.
+    async fn admit_scheduled(
+        &self,
+        _req: &mut ChatRequest,
+        _cancel: &CancelToken,
+    ) -> Result<Option<LocalSlot>> {
+        Ok(None)
+    }
+    async fn observe_chat(&self, _response: &mut ChatResponse) {}
+
     /// Lance un appel en streaming. Le `Sender` est fermé à la fin du flux.
     async fn chat_stream(
         &self,
@@ -73,6 +89,20 @@ pub trait Provider: Send + Sync {
 pub const SPEECH_MAX_CHARS: usize = 4_000;
 
 /// Synthèse sur un endpoint `/audio/speech` OpenAI-compatible (mlx-audio, Kokoro-FastAPI…).
+async fn read_audio_response(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest_error)? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(LlmError::new(
+                LlmErrorKind::Other,
+                "réponse audio trop longue",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 async fn speak_openai(
     request: reqwest::RequestBuilder,
     model: &str,
@@ -105,11 +135,11 @@ async fn speak_openai(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("json"));
-    let bytes = resp.bytes().await.map_err(map_reqwest_error)?.to_vec();
+    let bytes = read_audio_response(resp, 16 * 1024 * 1024).await?;
     if status >= 400 || is_json {
         return Err(LlmError::from_status(
             status.max(500),
-            &String::from_utf8_lossy(&bytes),
+            "synthèse indisponible",
         ));
     }
     if bytes.is_empty() {
@@ -158,21 +188,17 @@ async fn transcribe_multipart(
         .await
         .map_err(map_reqwest_error)?;
     let status = resp.status().as_u16();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_audio_response(resp, 256 * 1024).await?;
     if status >= 400 {
-        return Err(LlmError::from_status(status, &body));
+        return Err(LlmError::from_status(status, "transcription indisponible"));
     }
-    let v: Value = serde_json::from_str(&body).map_err(|_| {
-        LlmError::new(
-            LlmErrorKind::Other,
-            format!(
-                "réponse de transcription illisible : {}",
-                body.chars().take(200).collect::<String>()
-            ),
-        )
-    })?;
+    let v: Value = serde_json::from_slice(&body)
+        .map_err(|_| LlmError::new(LlmErrorKind::Other, "transcription illisible"))?;
     if v.get("error").is_some() {
-        return Err(LlmError::from_status(status.max(500), &body));
+        return Err(LlmError::from_status(
+            status.max(500),
+            "transcription refusée",
+        ));
     }
     let usage = v.get("usage");
     Ok(Transcription {
@@ -276,21 +302,22 @@ impl ProviderSet {
         {
             return Ok(p.clone());
         }
-        Err("serveur d’inférence sur cette machine indisponible".into())
+        Err("serveur d’inférence sur cette machine indisponible, vérifier providers.local et models.routing.hybrid.local".into())
     }
 
     pub fn get(&self, model_id: &str) -> Option<Arc<dyn Provider>> {
+        if !model_id.split_once(':').is_some_and(|(family, id)| {
+            penelope_kernel::config::is_provider_prefix(family) && !id.is_empty()
+        }) {
+            return None;
+        }
         match crate::catalog::provider_of(model_id) {
             // Un modèle `codex:` ne part **jamais** ailleurs : aucun autre fournisseur ne
             // le sert, et un repli silencieux enverrait `codex:gpt-6-astra` comme nom de
             // modèle à OpenRouter (issue #142). Sans compte connecté, pas de provider :
             // le routeur se replie sur l'alias suivant, en le disant.
             "codex" => self.codex.clone().map(|p| p as Arc<dyn Provider>),
-            "openrouter" => self
-                .openrouter
-                .clone()
-                .map(|p| p as Arc<dyn Provider>)
-                .or_else(|| self.compat.clone().map(|p| p as Arc<dyn Provider>)),
+            "openrouter" => self.openrouter.clone().map(|p| p as Arc<dyn Provider>),
             // Même règle que `Providers::local_endpoint` : l'endpoint supplémentaire qui
             // liste le modèle, sinon `providers.local` (#259). Jamais OpenRouter : un
             // modèle local ne part pas en ligne, il échoue en le disant (#335).

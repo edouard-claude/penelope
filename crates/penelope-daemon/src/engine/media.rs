@@ -110,7 +110,20 @@ impl Transcriber for Core {
             .ok_or_else(|| "aucun modèle pour le rôle `stt`".to_string())?;
         if self.provider_override_active().is_none() {
             cfg.providers.check_local(&model)?;
+            if !cfg.loopback_model(&model) || !cfg.local_only() {
+                return Err("providers.local et local_only requis pour le vocal".into());
+            }
         }
+        let (audio, filename) = if self.provider_override_active().is_none() {
+            (
+                decode(audio)
+                    .await
+                    .map_err(|_| "audio illisible ou trop long (10 min maximum)".to_owned())?,
+                "voice.wav",
+            )
+        } else {
+            (audio, filename)
+        };
         let model = codex_scope::background(&self.services, &model, "transcription").await;
         let provider = self.provider_for(&model).await?;
         let language = Some(cfg.owner.language.clone()).filter(|l| !l.is_empty());
@@ -154,4 +167,134 @@ impl Transcriber for Core {
             .await
             .map(|a| a.text)
     }
+}
+
+/// Seuls les tubes sont accessibles au décodeur. Lire au plus un
+/// échantillon de trop pour rejeter une prise tronquée.
+async fn decode(input: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const MAX: usize = 600 * 32000;
+    anyhow::ensure!(input.len() <= 20 * 1024 * 1024, "audio trop long");
+    let exe = penelope_platform::audio::ffmpeg().ok_or_else(|| anyhow::anyhow!("ffmpeg absent"))?;
+    let mut proc = tokio::process::Command::new(exe)
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "pipe",
+            "-format_whitelist",
+            "ogg,mp3,wav,mov,matroska,webm,flac,aac,caf",
+            "-threads",
+            "1",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = proc.stdout.take().unwrap().take((MAX + 2) as u64);
+    let mut data = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::try_join!(async move { stdin.write_all(&input).await }, async {
+            stdout.read_to_end(&mut data).await
+        })?;
+        anyhow::ensure!(
+            !data.is_empty() && data.len() <= MAX && proc.wait().await?.success(),
+            "décodage refusé"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    Ok(penelope_executor::voice::Wav {
+        data,
+        rate: 16000,
+        channels: 1,
+        format: 1,
+        bits: 16,
+    }
+    .to_bytes())
+}
+
+/// Proposer la carte de confirmation du fil sans donner de pouvoir au micro.
+pub(super) async fn voice_mission(
+    s: &penelope_app::services::Services,
+    turn: &Turn,
+    text: &str,
+    recorded: bool,
+    episode: i64,
+) -> anyhow::Result<Option<TurnOutcome>> {
+    let history = &s.context.history;
+    let draft = penelope_app::voice::mission_goal(text).is_some();
+    if turn.payload["voice"]["live"] == true && (draft || penelope_app::voice::stop_request(text)) {
+        let active = penelope_app::mission::read(s, &turn.session_id)
+            .await?
+            .is_some_and(|m| m.live());
+        let answer = if draft && active {
+            "Une mission est déjà en cours dans ce fil."
+        } else if draft {
+            "Brouillon disponible cinq minutes dans Missions. Vérifie l’objectif et complète la commande de vérification avant de confirmer."
+        } else if active {
+            "Confirme l’arrêt dans Missions, sur la carte du fil. Les actions déjà transmises restent engagées."
+        } else {
+            "Il n’y a aucune mission active dans ce fil."
+        };
+        if !recorded {
+            let tokens = s.context.estimator.text_tokens("default", answer);
+            history
+                .append(
+                    &turn.session_id,
+                    &ChatMessage::assistant(answer),
+                    tokens,
+                    episode,
+                    false,
+                    None,
+                )
+                .await?;
+        }
+        return Ok(Some(TurnOutcome::Answered {
+            text: answer.into(),
+            iterations: 0,
+            cost_usd: 0.0,
+        }));
+    }
+
+    Ok(None)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn voice_decode_converts_pcm_and_refuses_playlists() {
+    if penelope_platform::audio::ffmpeg().is_none() {
+        return;
+    }
+    use penelope_executor::voice::Wav;
+    let input = Wav {
+        data: vec![0; 3200],
+        rate: 8000,
+        channels: 2,
+        format: 1,
+        bits: 16,
+    }
+    .to_bytes();
+    let wav = Wav::parse(&decode(input).await.unwrap()).unwrap();
+    assert!(wav.playable());
+    assert_eq!((wav.rate, wav.channels, wav.data.len()), (16000, 1, 3200));
+    assert!(decode(b"#EXTM3U\nfile:///absent".to_vec()).await.is_err());
 }

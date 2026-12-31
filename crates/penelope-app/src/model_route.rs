@@ -44,22 +44,19 @@ pub async fn route(
     if cfg.local_only() && !cfg.loopback_model(model_id) {
         return Err("mode local_only : modèle distant refusé".into());
     }
-    let fallbacks: Vec<String> = if pinned || cfg.local_only() {
-        Vec::new()
-    } else if let Some(h) = &cfg.models.routing.hybrid {
-        // A cloud failure may return to the Mac. Local failures never escalate silently.
-        if model_id == h.cloud {
-            vec![h.local.clone()]
-        } else {
+    if cfg.models.routing.hybrid.is_some() && !cfg.loopback_model(model_id) {
+        return Err("export hors accord refusé".into());
+    }
+    let fallbacks: Vec<String> =
+        if pinned || cfg.models.routing.hybrid.is_some() || cfg.loopback_model(model_id) {
             Vec::new()
-        }
-    } else {
-        cfg.fallback_labels(alias)
-            .iter()
-            .filter_map(|l| cfg.alias_model(l).map(String::from))
-            .filter(|m| m != model_id)
-            .collect()
-    };
+        } else {
+            cfg.fallback_labels(alias)
+                .iter()
+                .filter_map(|l| cfg.alias_model(l).map(String::from))
+                .filter(|m| m != model_id)
+                .collect()
+        };
     let error = match providers.provider_for(model_id).await {
         Ok(provider) => {
             return Ok(Route {
@@ -99,9 +96,15 @@ pub fn last_model_why_key(session_id: &str) -> String {
 }
 
 pub async fn pin_model(s: &Services, session_id: &str, alias: Option<&str>) -> anyhow::Result<()> {
+    if s.config.config().models.routing.hybrid.is_some() {
+        let choice = alias.map_or_else(|| "Repasse sur MLX".to_string(), |a| format!("alias:{a}"));
+        crate::inference::owner(s, session_id, &choice).await?;
+        return Ok(());
+    }
     if s.config.config().local_only() && alias.is_some() {
         anyhow::bail!("modèle imposé par local_only");
     }
+
     if let Some(a) = alias {
         let cfg = s.config.config();
         if cfg.alias_model(a).is_none() {
@@ -138,19 +141,23 @@ pub async fn session_model_view(s: &Services, session_id: &str) -> anyhow::Resul
         "last_alias": last,
         "last_model": last.as_deref().and_then(model_of),
         "last_boundary": why,
-        "classifier": cfg.models.routing.classifier,
+        "classifier": false,
         "choices": choices,
     });
     if let Some(h) = &cfg.models.routing.hybrid {
         view["hybrid"] = json!(h.mode);
         view["classifier"] = json!(false);
-        view["route_reason"] = json!(s.kv_get(&format!("session.hybrid.{session_id}")).await?);
-        if cfg.local_only() {
-            view["mode"] = json!("local_only");
-            view["pinned"] = Value::Null;
-            view["pinned_model"] = Value::Null;
-            view["choices"] = json!([]);
-        }
+        let status = crate::inference::owner(s, session_id, "Quel modèle utilises-tu ?")
+            .await?
+            .unwrap_or_default();
+        view["route_reason"] = status["resources"]["reason"].clone();
+        view["text"] = status["text"].clone();
+        view["target"] = status["target"].clone();
+        view["last_model"] = status["model"].clone();
+        view["mode"] = json!(h.mode);
+        view["pinned"] = Value::Null;
+        view["pinned_model"] = Value::Null;
+        view["choices"] = json!([]);
     }
     Ok(view)
 }

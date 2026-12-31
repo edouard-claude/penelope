@@ -101,11 +101,12 @@ pub(super) fn checked(m: &mut Mission, request: &Verification, verdict: Verdict)
         Verdict::Interrupted => {
             Next::Finish(State::Stopped, stopped(m, "vérification interrompue"))
         }
-        Verdict::Green => {
+        Verdict::Green(head) => {
+            let at = head.map(|id| format!(" (HEAD {id})")).unwrap_or_default();
             m.red = 0;
             Next::Finish(
                 State::Done,
-                format!("🏁 Mission terminée, `{check}` est vert : {}", m.goal),
+                format!("🏁 Mission terminée, `{check}` est vert{at} : {}", m.goal),
             )
         }
         Verdict::Red(output) => {

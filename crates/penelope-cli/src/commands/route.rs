@@ -114,42 +114,13 @@ pub fn route(cmd: &Command) -> CliResult<(&'static str, Value)> {
             provider,
             logout,
             status,
+            refresh,
         }) => (
             m::MODEL_AUTH,
             json!({
                 "provider": provider,
-                "action": if *logout { "logout" } else if *status { "status" } else { "start" },
+                "action": if *refresh {"refresh"} else if *logout { "logout" } else if *status { "status" } else { "start" },
             }),
-        ),
-
-        Command::Wf(WfCmd::List { refresh }) => (m::WF_LIST, json!({"refresh":refresh})),
-        Command::Wf(WfCmd::Show { id }) => (m::WF_SHOW, json!({"id": id})),
-        Command::Wf(WfCmd::Runs) => (m::WF_RUNS, json!({})),
-        Command::Wf(WfCmd::Trace { run }) => (m::WF_TRACE, json!({"run": run})),
-        Command::Wf(WfCmd::Worktrees { op, force }) => {
-            (m::WF_WORKTREES, json!({"op": op, "force": force}))
-        }
-        Command::Wf(WfCmd::Run { id, params }) => {
-            (m::WF_RUN, json!({"id": id, "params": wf_params(params)?}))
-        }
-        Command::Wf(WfCmd::Control {
-            run,
-            op,
-            choice,
-            input,
-            usd,
-            tokens,
-            cached_tokens,
-            minutes,
-            iterations,
-            chat,
-            topic,
-        }) => (
-            m::WF_CONTROL,
-            json!({"run": run, "op": op, "choice": choice, "input": input,
-                   "usd": usd, "tokens": tokens, "cached_tokens": cached_tokens,
-                   "minutes": minutes, "iterations": iterations,
-                   "chat_id": chat, "topic_id": topic}),
         ),
 
         Command::Vault(VaultCmd::Sync) => (m::VAULT_SYNC, json!({})),
@@ -209,30 +180,6 @@ pub fn route(cmd: &Command) -> CliResult<(&'static str, Value)> {
     })
 }
 
-/// `penelope backup` : l'archive complète, envoyée au fournisseur ; `--local` la garde
-/// ici, `--db` ne prend que la base. Sans `--media`, `backup.include_media` décide (#327).
-/// Les `--param clé=valeur` de `wf run`, chacun pris entier (#344) : le shell a déjà
-/// découpé les arguments, une valeur garde ses espaces (`depot` sous « Application
-/// Support »). Une valeur JSON qui n'est pas une chaîne (`3`, `true`, `[…]`, `{…}`) est
-/// lue comme telle. Le 12/10, ces valeurs recollées puis recoupées à la première espace
-/// ont fait lire une autre liste ClickUp à `backlog`.
-pub(super) fn wf_params(params: &[String]) -> CliResult<Value> {
-    let mut out = serde_json::Map::new();
-    for raw in params {
-        let Some((k, v)) = raw.split_once('=').filter(|(k, _)| !k.trim().is_empty()) else {
-            return Err(CliError::Usage(format!(
-                "`--param {raw}` : attendu `clé=valeur`"
-            )));
-        };
-        let value = serde_json::from_str::<Value>(v)
-            .ok()
-            .filter(|x| !x.is_string())
-            .unwrap_or_else(|| json!(v));
-        out.insert(k.trim().to_string(), value);
-    }
-    Ok(Value::Object(out))
-}
-
 pub(super) fn backup_params(local: bool, db: bool, media: bool) -> Value {
     if db {
         return json!({"snapshot": true});
@@ -267,10 +214,36 @@ fn session_route(cmd: &SessionCmd) -> (&'static str, Value) {
                 },
             }),
         ),
-        SessionCmd::Model { alias, session } => (
-            m::SESSION_MODEL,
-            json!({"alias": alias, "session": session}),
-        ),
+        SessionCmd::Model { alias, session } => {
+            let command = match alias.as_deref() {
+                Some("mlx") => Some("Repasse sur MLX."),
+                Some("dialogue") => Some("Dialogue OpenRouter"),
+                Some("dialogue-once") => Some("OpenRouter pour un tour"),
+                Some("ask") => Some("Demande avant repli"),
+                Some("refuse") => Some("Local sans attente"),
+                Some("auto-tools") => Some("Routage avec outils"),
+                Some("auto-safe") => Some("Routage automatique"),
+                Some("mission-cloud") => Some("Mission OpenRouter"),
+                Some("mission-local") => Some("Mission MLX"),
+                Some("private") => Some("Garde ce projet exclusivement local"),
+                Some("codex") => Some("Passe sur Codex"),
+                Some("codex-once") => Some("Utilise Codex pour cette demande"),
+                Some("mission-codex") => Some("Mission Codex"),
+                Some("openrouter") => Some("Passe sur OpenRouter."),
+                Some("once") => Some("Utilise OpenRouter pour cette demande."),
+                Some("refresh") => Some("Actualiser les modèles OpenRouter"),
+                Some("status") => Some("Quel modèle utilises-tu ?"),
+                Some(a) if penelope_app::inference::parse(a).is_some() => Some(a),
+                _ => None,
+            };
+            (
+                m::SESSION_MODEL,
+                match command {
+                    Some(cmd) => json!({"inference":cmd,"session":session}),
+                    None => json!({"alias":alias,"session":session}),
+                },
+            )
+        }
         SessionCmd::Export { session } => (m::SESSION_EXPORT, json!({"session": session})),
         SessionCmd::Compact { session } => (m::SESSION_COMPACT, json!({"session": session})),
         SessionCmd::Mode { mode, session } => {

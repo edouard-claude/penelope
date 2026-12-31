@@ -9,7 +9,7 @@ mod misc;
 mod remote;
 mod schedules_messaging;
 mod self_tools;
-mod skills_workflows;
+mod skills;
 
 impl NativeToolExecutor {
     /// Exécute un outil natif dont la spécification et les arguments sont validés.
@@ -57,13 +57,10 @@ impl NativeToolExecutor {
             "skill_search" | "skill_load" | "skill_propose" | "skill_patch" => {
                 self.skill_tools(name, args, cancel).await
             }
-            "workflow_list" | "workflow_describe" | "workflow_plan" | "workflow_start"
-            | "workflow_status" | "workflow_control" | "workflow_author" | "sub_agent_spawn" => {
-                self.workflow_tools(name, args, cancel).await
-            }
+            "sub_agent_spawn" => self.delegate(args, cancel).await,
             "job_status" | "job_wait" | "job_cancel" | "job_list" | "read_terminal"
-            | "session_notes" | "session_metadata" | "ask_user" | "step_done" | "return_value"
-            | "image_inspect" | "image_generate" => self.misc_tools(name, args, cancel).await,
+            | "session_notes" | "session_metadata" | "ask_user" | "image_inspect"
+            | "image_generate" => self.misc_tools(name, args, cancel).await,
             other => Err(ToolError::Unknown(other.to_string())),
         }
     }

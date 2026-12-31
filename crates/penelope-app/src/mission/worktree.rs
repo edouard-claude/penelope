@@ -10,17 +10,17 @@ use std::path::{Path, PathBuf};
 /// Dossier des worktrees de missions, relatif au dépôt.
 pub const DIR: &str = ".penelope/worktrees";
 
-/// Le nom court d'une mission : les huit derniers caractères de sa session.
-pub fn short(session_id: &str) -> String {
-    let id: String = session_id
+/// Le nom court d'une mission : les douze derniers caractères de sa génération.
+pub fn short(generation: &str) -> String {
+    let id: String = generation
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
         .to_lowercase();
-    id[id.len().saturating_sub(8)..].to_string()
+    id[id.len().saturating_sub(12)..].to_string()
 }
 
-async fn git(s: &Services, dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) async fn git(s: &Services, dir: &Path, args: &[&str]) -> Result<String, String> {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let out = penelope_tools::shell::exec_argv(
         &s.platform.processes,
@@ -51,7 +51,7 @@ async fn git(s: &Services, dir: &Path, args: &[&str]) -> Result<String, String> 
 pub async fn open(
     s: &Services,
     repo: &Path,
-    session_id: &str,
+    generation: &str,
 ) -> Result<(PathBuf, String), String> {
     let top = git(s, repo, &["rev-parse", "--show-toplevel"]).await?;
     // Le dépôt entier doit être dans un workspace autorisé : un dossier de mission au
@@ -62,7 +62,7 @@ pub async fn open(
             top.trim()
         )
     })?;
-    let name = short(session_id);
+    let name = short(generation);
     let branch = format!("penelope/mission-{name}");
     let git_dir = git(s, &top, &["rev-parse", "--git-common-dir"]).await?;
     exclude_worktrees(s, &top.join(git_dir.trim()));

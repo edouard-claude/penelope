@@ -33,6 +33,7 @@ impl LoopVerdict {
 #[derive(Debug, Clone)]
 pub struct LoopDetector {
     window: VecDeque<(String, String)>,
+    missing: usize,
     repeats_threshold: usize,
     capacity: usize,
     warned: bool,
@@ -52,6 +53,7 @@ impl LoopDetector {
     pub fn new(repeats_threshold: usize) -> Self {
         LoopDetector {
             window: VecDeque::new(),
+            missing: 0,
             repeats_threshold: repeats_threshold.max(2),
             capacity: 40,
             warned: false,
@@ -83,6 +85,41 @@ impl LoopDetector {
             "`{tool}` a été appelé {n} fois avec des arguments invalides. Relis les paramètres \
              attendus avant de réessayer, ou demande au propriétaire."
         ))
+    }
+
+    /// Count failed path probes, even if the spelling or tool changes.
+    pub fn path_failure(&mut self, failed: bool, text: &str) -> LoopVerdict {
+        if !failed {
+            self.missing = 0;
+            return LoopVerdict::Ok;
+        }
+        let message = text.to_lowercase();
+        if ![
+            "no such file or directory",
+            "os error 2)",
+            "fichier introuvable",
+            "fichier absent",
+            "chemin introuvable",
+            "enoent",
+        ]
+        .iter()
+        .any(|needle| message.contains(needle))
+        {
+            return LoopVerdict::Ok;
+        }
+        self.missing += 1;
+        if self.missing < self.repeats_threshold {
+            return LoopVerdict::Ok;
+        }
+        let reason = format!(
+            "{} recherches de fichiers sans résultat. Vérifie le répertoire autorisé et liste son contenu avant de réessayer.",
+            self.missing
+        );
+        if self.missing == self.repeats_threshold {
+            LoopVerdict::Warn(reason)
+        } else {
+            LoopVerdict::Abort(reason)
+        }
     }
 
     /// Empreinte d'un appel : nom plus arguments canoniques.
@@ -158,6 +195,7 @@ impl LoopDetector {
     /// Un nouveau message utilisateur remet le compteur à zéro.
     pub fn reset(&mut self) {
         self.window.clear();
+        self.missing = 0;
         self.warned = false;
         self.invalid.clear();
         self.refused.clear();
@@ -187,6 +225,30 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn path_variants_stop_but_success_resets_the_streak() {
+        let mut d = LoopDetector::default();
+        for path in ["./a", "tmp/a"] {
+            assert_eq!(
+                d.path_failure(true, &format!("{path}: No such file or directory")),
+                LoopVerdict::Ok
+            );
+        }
+        assert!(matches!(
+            d.path_failure(true, "autre: os error 2)"),
+            LoopVerdict::Warn(_)
+        ));
+        assert_eq!(
+            d.path_failure(false, "ENOENT in file body"),
+            LoopVerdict::Ok
+        );
+        for _ in 0..3 {
+            assert!(!d.path_failure(true, "Fichier introuvable").is_abort());
+        }
+        assert!(d.path_failure(true, "ENOENT").is_abort());
+        d.reset();
+        assert_eq!(d.path_failure(true, "ENOENT"), LoopVerdict::Ok);
+    }
     #[test]
     fn identical_calls_warn_then_abort() {
         let mut d = LoopDetector::new(3);

@@ -507,9 +507,7 @@ fn every_native_tool_is_documented() {
             .next()
             .unwrap_or(t.description)
             .trim();
-        let scope = if t.workflow_only {
-            " (dans un workflow)"
-        } else if penelope_tools::is_on_demand(t.name) {
+        let scope = if penelope_tools::is_on_demand(t.name) {
             " (à la demande)"
         } else {
             ""

@@ -20,6 +20,7 @@
 
 mod migrations;
 mod pool;
+pub mod schedules;
 mod vector;
 
 pub use migrations::{MIGRATIONS, Migration, applied_versions, current_version};

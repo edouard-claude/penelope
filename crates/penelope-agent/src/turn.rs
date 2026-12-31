@@ -17,6 +17,17 @@ fn show_refusal(response: &mut penelope_llm::types::ChatResponse) {
     }
 }
 
+impl TurnSpec {
+    /// Une relance et une réponse de sortie de boucle ont la même route.
+    pub(super) async fn project(
+        &self,
+        conv: &dyn Conversation,
+    ) -> anyhow::Result<Vec<ChatMessage>> {
+        conv.request_for_route(&self.model_id, &self.fallback_models)
+            .await
+    }
+}
+
 impl AgentLoop {
     /// Les itérations d'un tour, entre ses bornes (`turn_log`).
     pub(super) async fn run_steps(
@@ -112,7 +123,7 @@ impl AgentLoop {
             // pendant le tour est réclamé et écrit d'abord : la lecture n'a pas d'effet.
             let steers = steering.claim(Checkpoint::BeforeModelCall).await?;
             steering.record(s, spec, conv, &steers).await?;
-            let mut messages = steering.with_merge_note(conv.request_messages().await?);
+            let mut messages = steering.with_merge_note(spec.project(conv).await?);
             // Le tour précédent a été arrêté pendant ses outils : le modèle le sait, par
             // une note après le dernier message utilisateur, hors du préfixe (§3.4).
             if let Some(note) = interruption_note(&messages) {
@@ -137,11 +148,12 @@ impl AgentLoop {
             let previous = s.budget.previous_call(spec.session_id.as_str()).await?;
             let pinned = sticky_upstream(previous.as_ref(), &spec.model_id, s.clock.now_ms());
             let fingerprint = Fingerprint::of(&messages, &spec.tools);
-            let Called { response, hinted } = match self
+            let called = match self
                 .call_model(spec, messages, sink, pinned, None, &attempts)
                 .await?
             {
                 Ok(called) => called,
+                Err(_) if spec.cancel.is_cancelled() => return Ok(TurnOutcome::Cancelled),
                 Err(failure) => {
                     match self
                         .recover(spec, conv, failure, &mut recovery, sent_images)
@@ -153,17 +165,11 @@ impl AgentLoop {
                 }
             };
 
-            cost += response.cost_usd;
-            // Le prompt système rendu devient une ligne, adressée par l'empreinte déjà
-            // calculée (issue #205). L'écriture suit l'appel : elle n'est pas dans la
-            // latence du premier jeton, et son échec ne coûte que le diagnostic.
-            if let Some(prefix) = prefix
-                && let Err(e) = s.snapshots.record(&fingerprint.system_hash, prefix).await
-            {
-                tracing::warn!(error = %e, "instantané du prompt non enregistré");
-            }
-            self.record_usage(spec, previous.as_ref(), &fingerprint, &response, hinted)
+            let fingerprint = called.sent_fingerprint.clone().unwrap_or(fingerprint);
+            let response = self
+                .record_usage(spec, previous.as_ref(), &fingerprint, prefix, called)
                 .await?;
+            cost += response.cost_usd;
 
             // Ce que l'appel dit de lui-même, pour le journal (T5).
             let prov = Provenance {
@@ -334,10 +340,25 @@ impl AgentLoop {
         spec: &TurnSpec,
         previous: Option<&penelope_kernel::budget::PreviousCall>,
         fingerprint: &Fingerprint,
-        response: &penelope_llm::types::ChatResponse,
-        hinted: bool,
-    ) -> anyhow::Result<()> {
+        prefix: Option<&penelope_app::conversation::PromptPrefix>,
+        called: Called,
+    ) -> anyhow::Result<ChatResponse> {
+        let Called {
+            response,
+            hinted,
+            reservation,
+            sent_fingerprint,
+        } = called;
         let s = &self.services;
+        // Le prompt système rendu devient une ligne, adressée par l'empreinte déjà
+        // calculée (issue #205). L'écriture suit l'appel : elle n'est pas dans la
+        // latence du premier jeton, et son échec ne coûte que le diagnostic.
+        if sent_fingerprint.is_none()
+            && let Some(prefix) = prefix
+            && let Err(e) = s.snapshots.record(&fingerprint.system_hash, prefix).await
+        {
+            tracing::warn!(error = %e, "instantané du prompt non enregistré");
+        }
         let miss = miss_cause(
             previous,
             &Observed {
@@ -362,33 +383,36 @@ impl AgentLoop {
             other => other.map(String::from),
         };
         s.budget
-            .record(penelope_kernel::budget::UsageRecord {
-                msg_count: Some(fingerprint.chain.len() as i64),
-                request_hash: fingerprint.request_hash(),
-                system_hash: Some(fingerprint.system_hash.clone()),
-                tools_hash: Some(fingerprint.tools_hash.clone()),
-                miss_cause: miss,
-                session_id: Some(spec.session_id.0.clone()),
-                run_id: spec.run().map(str::to_owned),
-                turn_id: spec.origin().map(str::to_owned),
-                model: response.model.clone(),
-                provider: response.provider.clone(),
-                role: Some("chat".into()),
-                generation_id: (!response.id.is_empty()).then(|| response.id.clone()),
-                upstream: response.upstream.clone(),
-                finish: Some(format!("{:?}", response.finish).to_lowercase()),
-                prompt: response.usage.prompt,
-                completion: response.usage.completion,
-                cached: response.usage.cached,
-                cache_write: response.usage.cache_write,
-                reasoning: response.usage.reasoning,
-                cost_usd: response.cost_usd,
-                estimated: response.cost_estimated,
-                context_hint: hinted,
-                ..Default::default()
-            })
+            .record_call(
+                penelope_kernel::budget::UsageRecord {
+                    msg_count: Some(fingerprint.chain.len() as i64),
+                    request_hash: fingerprint.request_hash(),
+                    system_hash: Some(fingerprint.system_hash.clone()),
+                    tools_hash: Some(fingerprint.tools_hash.clone()),
+                    miss_cause: miss,
+                    session_id: Some(spec.session_id.0.clone()),
+                    run_id: spec.run().map(str::to_owned),
+                    turn_id: spec.origin().map(str::to_owned),
+                    model: response.model.clone(),
+                    provider: response.provider.clone(),
+                    role: Some("chat".into()),
+                    generation_id: (!response.id.is_empty()).then(|| response.id.clone()),
+                    upstream: response.upstream.clone(),
+                    finish: Some(format!("{:?}", response.finish).to_lowercase()),
+                    prompt: response.usage.prompt,
+                    completion: response.usage.completion,
+                    cached: response.usage.cached,
+                    cache_write: response.usage.cache_write,
+                    reasoning: response.usage.reasoning,
+                    cost_usd: response.cost_usd,
+                    estimated: response.cost_estimated,
+                    context_hint: hinted,
+                    ..Default::default()
+                },
+                reservation,
+            )
             .await?;
-        Ok(())
+        Ok(response)
     }
 
     /// Trace d'une réponse sans texte ni appel d'outil : au journal du daemon et dans

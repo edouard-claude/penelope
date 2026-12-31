@@ -44,8 +44,7 @@ pub async fn rpc(s: &Services, m: &str, p: &Value) -> anyhow::Result<Value> {
                 ..Default::default()
             };
             let d = router
-                .hybrid(&cfg, &input, true)
-                .or_else(|| router.route_deterministic(&cfg, &input))
+                .route_deterministic(&cfg, &input)
                 .unwrap_or_else(|| router.default_decision(&cfg));
             Ok(serde_json::to_value(d)?)
         }
@@ -178,26 +177,30 @@ pub async fn list(s: &Services, filter: Option<&str>) -> Value {
     use penelope_kernel::config::Tier;
     let primary = cfg.primary_label();
     let routing = json!({
-        "classifier": cfg.models.routing.classifier,
-        "adaptive": cfg.adaptive_routing(),
-        "default": {"alias": primary, "model": cfg.alias_model(&primary).unwrap_or("?")},
+        "classifier": false,
+        "adaptive": false,
+        "default": {"alias": primary, "model": cfg.models.routing.hybrid.as_ref().map(|h|h.local.as_str()).or_else(||cfg.alias_model(&primary)).unwrap_or("?")},
         "low": tier(Tier::Low),
         "medium": tier(Tier::Medium),
         "high": tier(Tier::High),
         "classifier_model": cfg.role_model("classifier").unwrap_or_else(|| "?".into()),
         "fallback": cfg.models.active().fallback.clone(),
     });
-    let codex = match crate::codex_auth::status(s).ok().flatten() {
-        Some(st) => json!({
-            "connected": st.connected,
-            "plan": st.plan,
-            "account": st.account,
-            "disconnected": st.disconnected,
-            "quota": crate::codex_quota::snapshot(s)
-                .await
-                .map(|q| crate::codex_quota::gauge_line(&q, s.clock.now_ms())),
-        }),
-        None => Value::Null,
+    let codex = if cfg.models.routing.hybrid.is_some() {
+        penelope_app::inference::plan::summary(s)
+    } else {
+        match crate::codex_auth::status(s).ok().flatten() {
+            Some(st) => json!({
+                "connected": st.connected,
+                "plan": st.plan,
+                "account": st.account,
+                "disconnected": st.disconnected,
+                "quota": crate::codex_quota::snapshot(s)
+                    .await
+                    .map(|q| crate::codex_quota::gauge_line(&q, s.clock.now_ms())),
+            }),
+            None => Value::Null,
+        }
     };
     let deviations = penelope_app::model_route::watch(s).recent().await;
     json!({

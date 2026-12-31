@@ -21,6 +21,7 @@ mod incomplete;
 mod judge;
 mod perseverance;
 mod policy;
+mod reservations;
 mod run_loop;
 mod samples;
 mod silent_end;

@@ -10,6 +10,19 @@ impl NativeToolExecutor {
         args: &Value,
         cancel: &penelope_llm::CancelToken,
     ) -> Result<ToolOutcome, ToolError> {
+        let s = &self.services;
+        if !penelope_app::delegation::admit_call(
+            &s.store,
+            &s.budget,
+            &self.env.session_id,
+            self.env.run_id.as_deref(),
+            s.clock.now_ms(),
+            penelope_app::delegation::Caller::tool(self.env.turn_model.is_some()),
+        )
+        .await
+        {
+            return Err(ToolError::Other("autonomie suspendue".into()));
+        }
         let started = std::time::Instant::now();
         let (tool, effective_args) = if name == "tool_call" {
             (
@@ -128,12 +141,6 @@ impl NativeToolExecutor {
                 penelope_tools::validate_args(&target, &inner)?;
                 penelope_tools::git::normalize_clone_url(&str_arg(&inner, "url")?)?;
                 Ok(())
-            }
-            "workflow_start" => {
-                penelope_tools::validate_args(&target, &inner)?;
-                // Depuis un canal, le refus tombe ici, avant toute carte (#302) : le
-                // propriétaire n'approuve plus un appel voué à l'échec.
-                self.channel_start_gate().await
             }
             t if penelope_tools::tool_spec(t).is_some() => penelope_tools::validate_args(t, &inner),
             t if t.starts_with("mcp__") || name == "tool_call" => self

@@ -33,3 +33,4 @@ pub use intents::{Intent, IntentStore};
 pub use provenance::{Origin, Provenance, TurnContamination};
 pub use recall::{CurrentContext, Recall, RecallParams, RecallResult, Snapshots};
 pub use vault::{Level, Practice, When};
+pub mod personal;

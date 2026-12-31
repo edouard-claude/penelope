@@ -457,6 +457,7 @@ impl Provider for CodexProvider {
             cancel,
             self.name().to_string(),
             self.opts.stream_idle,
+            None,
             Box::new(
                 ResponsesAccumulator::new(served, self.quota.clone())
                     .with_quota_sink(self.sink.clone()),
@@ -587,6 +588,7 @@ pub fn codex_error(status: u16, body: &str, headers: &reqwest::header::HeaderMap
 }
 
 mod models;
+pub mod plan;
 mod request;
 mod response;
 pub use models::*;

@@ -3,9 +3,6 @@
 use super::*;
 use penelope_kernel::time::InstantExt as _;
 
-/// Place des accès sur une carte, en caractères : un message en tient 4 096, brief compris.
-const ACCESS_CHARS: usize = 1_500;
-
 impl TelegramGateway {
     // ================================================================ cartes
 
@@ -53,8 +50,9 @@ impl TelegramGateway {
         if a.kind == penelope_hitl::ApprovalKind::MemoryProposal {
             return self.send_memory_card(chat_id, topic_id, a).await;
         }
-        if a.subject == "workflow_start" {
-            return self.send_launch_card(chat_id, topic_id, a).await;
+        if a.subject.starts_with("workflow_") || a.kind == penelope_hitl::ApprovalKind::WorkflowGate
+        {
+            anyhow::bail!("historique V1 en lecture seule")
         }
         if a.kind == penelope_hitl::ApprovalKind::EffectUnknown {
             return self.send_effect_card(chat_id, topic_id, a).await;
@@ -360,157 +358,6 @@ impl TelegramGateway {
                 "text": html,
                 "parse_mode": "HTML",
                 "reply_markup": inline_keyboard(&rendered.buttons),
-                "message_thread_id": topic_id,
-            }),
-        )
-        .await
-    }
-    /// Ce qu'un workflow demandera à faire, pour sa carte de lancement et son écran. Une
-    /// information : aucun bouton ne s'y rattache (#546). Ce que le texte coupe part
-    /// d'abord en entier, en pièce jointe, comme la commande d'une carte (#376).
-    pub(super) async fn access_text(
-        &self,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        wf: Option<&penelope_workflow::Workflow>,
-    ) -> anyhow::Result<String> {
-        use penelope_orchestrator::workflow::{inventory, inventory_summary};
-        let Some(wf) = wf else {
-            return Ok(String::new());
-        };
-        let cx = penelope_daemon::workflow::context_of(&self.daemon);
-        let summary = match inventory(&cx, wf).await {
-            Ok(items) => inventory_summary(&items, ACCESS_CHARS),
-            Err(e) => return Ok(format!("\n\n⚠️ Accès prévus illisibles : {e}")),
-        };
-        if summary.text.is_empty() {
-            return Ok(String::new());
-        }
-        let mut text = format!(
-            "\n\n**Accès prévus** (indicatif, chaque appel est réévalué)\n{}",
-            summary.text
-        );
-        if let Some(whole) = summary.whole {
-            let head = format!("Accès prévus de {}", wf.metadata.id);
-            self.send_long_as_document(chat_id, topic_id, &whole, &head)
-                .await?;
-            text.push_str("\n⚠️ Liste incomplète : les opérations entières sont en pièce jointe.");
-        }
-        Ok(text)
-    }
-    /// Le corps d'une carte, puis les accès prévus et ce qui les suit, dans un seul message :
-    /// c'est le corps qui cède la place. Coupé, il part en entier en pièce jointe.
-    pub(super) async fn body_with_access(
-        &self,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        body: String,
-        access: &str,
-    ) -> anyhow::Result<String> {
-        const NOTE: &str = "\n… [texte coupé, entier en pièce jointe]";
-        let max = super::screens::SCREEN_CHARS;
-        let count = |t: &str| t.chars().count();
-        if count(&body) + count(access) <= max {
-            return Ok(body + access);
-        }
-        self.send_long_as_document(chat_id, topic_id, &body, "Texte entier de la carte")
-            .await?;
-        let room = max.saturating_sub(count(access) + count(NOTE));
-        let kept: String = body.chars().take(room).collect();
-        Ok(format!("{kept}{NOTE}{access}"))
-    }
-    /// Carte de lancement d'un workflow proposé en conversation (issue #35) : workflow,
-    /// paramètres complétés et brief ; « Lancer » ou « Pas encore », sans « Toujours ».
-    async fn send_launch_card(
-        &self,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        a: &ApprovalRequest,
-    ) -> anyhow::Result<()> {
-        let s = &self.daemon.services;
-        let args = &a.payload["arguments"];
-        let id = args["id"].as_str().unwrap_or("?");
-        let workflow = s.workflows.get(id);
-        let access = self
-            .access_text(chat_id, topic_id, workflow.as_ref())
-            .await?;
-        let (name, description) = match workflow {
-            Some(w) => (
-                if w.metadata.name.is_empty() {
-                    id.to_string()
-                } else {
-                    w.metadata.name.clone()
-                },
-                w.metadata
-                    .description
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string(),
-            ),
-            None => (id.to_string(), "Workflow introuvable.".to_string()),
-        };
-        let mut text = format!("▶️ **Lancer « {name} » ?** (`{id}`)");
-        if !description.is_empty() {
-            text.push_str(&format!("\n{description}"));
-        }
-        let params = args["params"].as_object().cloned().unwrap_or_default();
-        if !params.is_empty() {
-            text.push_str("\n\n**Paramètres**");
-            for (k, v) in &params {
-                let v = v
-                    .as_str()
-                    .map(String::from)
-                    .unwrap_or_else(|| v.to_string());
-                let v: String = v.chars().take(200).collect();
-                text.push_str(&format!("\n- `{k}` : {v}"));
-            }
-        }
-        if let Some(brief) = args["brief"]
-            .as_str()
-            .map(str::trim)
-            .filter(|b| !b.is_empty())
-        {
-            let short: String = brief.chars().take(1_200).collect();
-            let more = if brief.chars().count() > 1_200 {
-                "…"
-            } else {
-                ""
-            };
-            text.push_str(&format!("\n\n**Brief**\n{short}{more}"));
-        }
-        let text = self
-            .body_with_access(chat_id, topic_id, text, &access)
-            .await?;
-        let ttl = 24 * 3_600_000;
-        let launch = self
-            .actions
-            .create(k::APPROVE, a.id.as_str(), json!({}), ttl, true)
-            .await?;
-        let later = self
-            .actions
-            .create(
-                k::DENY,
-                a.id.as_str(),
-                json!({"reason": "pas encore : le propriétaire veut continuer la discussion \
-                                  avant de lancer"}),
-                ttl,
-                true,
-            )
-            .await?;
-        let rows = vec![vec![
-            ButtonSpec::callback("▶️ Lancer", &launch.token, ""),
-            ButtonSpec::callback("⏸ Pas encore", &later.token, ""),
-        ]];
-        self.outbox_push(
-            chat_id,
-            topic_id,
-            "sendMessage",
-            json!({
-                "chat_id": chat_id,
-                "text": markdown_to_html(&text),
-                "parse_mode": "HTML",
-                "reply_markup": inline_keyboard(&rows),
                 "message_thread_id": topic_id,
             }),
         )

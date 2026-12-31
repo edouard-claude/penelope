@@ -15,7 +15,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "send_voice",
@@ -38,7 +37,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "send_file",
@@ -48,7 +46,6 @@ pub(super) fn channel() -> Vec<ToolSpec> {
                 json!({"path": {"type":"string"}, "caption": {"type":"string"}}),
                 &["path"],
             ),
-            false,
             false,
             false,
         ),
@@ -77,7 +74,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "mem_get",
@@ -89,7 +85,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "mem_neighbors",
@@ -98,7 +93,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
              entrées de mémoire qui citent un concept (liens `[[slug]]` sortants et entrants).",
             obj(json!({"slug": {"type":"string"}}), &["slug"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -117,7 +111,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
                 }),
                 &["type", "texte"],
             ),
-            false,
             false,
             false,
         ),
@@ -142,14 +135,12 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "mem_forget",
             RiskClass::Destructive,
             "Retire une entrée de mémoire. Toujours soumis à approbation.",
             obj(json!({"uid": {"type":"string"}}), &["uid"]),
-            false,
             false,
             false,
         ),
@@ -165,7 +156,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "intent_list",
@@ -173,7 +163,6 @@ pub(super) fn memory() -> Vec<ToolSpec> {
             "Liste les intentions armées.",
             obj(json!({}), &[]),
             true,
-            false,
             false,
         ),
     ]
@@ -193,7 +182,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "read_terminal",
@@ -210,7 +198,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "job_status",
@@ -219,7 +206,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
              `cancelled`, et son résultat s'il est terminé.",
             obj(json!({"job": {"type":"string"}}), &["job"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -237,7 +223,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "job_cancel",
@@ -247,7 +232,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             obj(json!({"job": {"type":"string"}}), &["job"]),
             false,
             false,
-            false,
         ),
         spec(
             "intent_cancel",
@@ -255,7 +239,6 @@ pub(super) fn jobs() -> Vec<ToolSpec> {
             "Annule une intention.",
             obj(json!({"id": {"type":"string"}}), &["id"]),
             true,
-            false,
             false,
         ),
     ]
@@ -268,9 +251,8 @@ pub(super) fn history() -> Vec<ToolSpec> {
             "history_grep",
             RiskClass::Read,
             "Recherche plein texte dans les messages bruts (texte et appels d'outils : nom, \
-             commande, chemin, requête) et les résumés. Par défaut dans la session en \
-             cours ; `scope: \"all\"` cherche dans toutes les sessions, y compris fermées, \
-             pour retrouver une conversation antérieure. `query` attend des mots-clés, pas \
+             commande, chemin, requête) et les résumés. Seule la session en cours est accessible. \
+             `query` attend des mots-clés, pas \
              une phrase : chaque mot doit apparaître. Chaque extrait donne le titre et la \
              date de sa session.",
             obj(
@@ -282,15 +264,13 @@ pub(super) fn history() -> Vec<ToolSpec> {
                     "scope": {
                         "type":"string",
                         "enum":["session","all"],
-                        "description":"session : la conversation en cours (défaut) ; all : \
-                                       toutes les sessions"
+                        "description":"Les deux valeurs restent limitées à la conversation en cours."
                     },
                     "depth": {"type":"integer","minimum":0,"maximum":10}
                 }),
                 &["query"],
             ),
             true,
-            false,
             false,
         ),
         spec(
@@ -299,7 +279,6 @@ pub(super) fn history() -> Vec<ToolSpec> {
             "Manifeste d'un nœud de résumé : tokens, intervalle, enfants.",
             obj(json!({"node_id": {"type":"string"}}), &["node_id"]),
             true,
-            false,
             false,
         ),
         spec(
@@ -314,12 +293,11 @@ pub(super) fn history() -> Vec<ToolSpec> {
             ),
             true,
             false,
-            false,
         ),
         spec(
             "history_expand_query",
             RiskClass::Read,
-            "Retrouve, dans toutes les sessions y compris fermées, les passages liés à une \
+            "Retrouve, dans cette session, les passages liés à une \
              question en langage naturel : recherche mot significatif par mot significatif, \
              extraits classés par nombre de mots trouvés, avec le titre et la date de leur \
              session. `history_expand` lit ensuite un passage en entier.",
@@ -329,18 +307,16 @@ pub(super) fn history() -> Vec<ToolSpec> {
             ),
             false,
             false,
-            false,
         ),
         spec(
             "artifact_read",
             RiskClass::Read,
             "Lecture paginée d'un artefact ; le curseur n'avance que des octets renvoyés.",
             obj(
-                json!({"id": {"type":"string"}, "cursor": {"type":"integer","minimum":0}}),
+                json!({"id": {"type":"string"}, "sha256":{"type":"string"}, "cursor": {"type":"integer","minimum":0}}),
                 &["id"],
             ),
             true,
-            false,
             false,
         ),
     ]

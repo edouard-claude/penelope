@@ -138,6 +138,9 @@ fn hex(value: &str) -> String {
 /// une session d'appareil ouverte que Pénélope ne sait plus joindre reste utilisable par
 /// quiconque a vu les jetons passer (issue #148).
 pub async fn revoke(s: &Services, g: &Grant) -> bool {
+    if s.config.config().local_only() {
+        return false;
+    }
     let cfg = s.config.config();
     let c = &cfg.providers.codex;
     let Ok(client) = http() else {
@@ -196,6 +199,9 @@ pub struct DeviceLogin {
 
 /// Demande un code d'appareil. Le propriétaire a quinze minutes pour le saisir.
 pub async fn start(s: &Services) -> Result<DeviceLogin, String> {
+    if s.config.config().local_only() {
+        return Err("OAuth distant interdit".into());
+    }
     let cfg = s.config.config();
     let c = &cfg.providers.codex;
     let resp = http()?
@@ -279,6 +285,9 @@ pub async fn wait_pending(s: &Services) -> Result<Grant, String> {
 /// Sonde jusqu'à ce que le propriétaire ait validé le code, puis échange et range les
 /// jetons. Un 403 ou un 404 veut dire « pas encore » ; tout autre statut est fatal.
 pub async fn wait_for(s: &Services, login: &DeviceLogin) -> Result<Grant, String> {
+    if s.config.config().local_only() {
+        return Err("OAuth distant interdit".into());
+    }
     let cfg = s.config.config();
     let c = cfg.providers.codex.clone();
     let client = http()?;
@@ -287,6 +296,9 @@ pub async fn wait_for(s: &Services, login: &DeviceLogin) -> Result<Grant, String
             return Err("code d'appareil expiré : relancer `penelope model auth codex`".into());
         }
         tokio::time::sleep(Duration::from_secs(login.interval_s)).await;
+        if s.config.config().local_only() {
+            return Err("OAuth distant interdit".into());
+        }
         let resp = client
             .post(format!("{}/api/accounts/deviceauth/token", c.issuer))
             .json(&json!({
@@ -319,6 +331,9 @@ pub async fn wait_for(s: &Services, login: &DeviceLogin) -> Result<Grant, String
             ("redirect_uri", format!("{}/deviceauth/callback", c.issuer)),
             ("code_verifier", field("code_verifier")?),
         ];
+        if s.config.config().local_only() {
+            return Err("OAuth distant interdit".into());
+        }
         let resp = client
             .post(format!("{}/oauth/token", c.issuer))
             .form(&form)
@@ -468,7 +483,13 @@ pub const NOT_CONNECTED: &str = "aucun compte ChatGPT connecté : `penelope mode
 /// Rafraîchit le jeton d'accès. Sérialisé : la rotation est à usage unique, deux appels
 /// concurrents déconnecteraient le compte pour de bon.
 pub async fn refresh(s: &Services) -> Result<CodexToken, String> {
+    if s.config.config().local_only() {
+        return Err("OAuth distant interdit".into());
+    }
     let _guard = REFRESH_LOCK.lock().await;
+    if s.config.config().local_only() {
+        return Err("OAuth distant interdit".into());
+    }
     // Sous le verrou : un autre appel a pu rafraîchir pendant l'attente.
     let grant = load(s)?.ok_or(NOT_CONNECTED)?;
     if let Some(why) = &grant.disconnected {
@@ -577,7 +598,8 @@ pub fn status(s: &Services) -> Result<Option<Status>, String> {
 pub async fn logout(s: &Services) -> Result<(), String> {
     let cfg = s.config.config();
     let c = &cfg.providers.codex;
-    if let Ok(Some(g)) = load(s)
+    if !cfg.local_only()
+        && let Ok(Some(g)) = load(s)
         && !g.refresh_token.is_empty()
         && let Ok(client) = http()
     {
@@ -726,7 +748,9 @@ pub async fn refresh_loop(s: Arc<Services>, messenger: Slot<dyn Messenger>) {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        if !s.config.config().providers.codex.enabled {
+        if s.config.config().models.routing.hybrid.is_some()
+            || !s.config.config().providers.codex.enabled
+        {
             continue;
         }
         // Les jauges du plan sont lues à chaque réponse ; l'alerte part d'ici, une fois

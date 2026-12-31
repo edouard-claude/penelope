@@ -110,12 +110,12 @@ pas la saturation en arrivées continues.
 ```sh
 cargo test -p penelope-evals --test memory_answer -- --nocapture > /tmp/answers.log
 cd crates/penelope-evals/bench/answers
-python3 -m unittest
-python3 trials.py < /tmp/answers.log
+cargo test -p penelope-evals --example answers
+cargo run -p penelope-evals --example answers -- memory < /tmp/answers.log
 # Optionnel, après installation de qwen2:0.5b et démarrage dans un autre terminal
 # OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:17423 ollama serve
-python3 trials.py --local --split calibration < /tmp/answers.log
-python3 trials.py --local < /tmp/answers.log
+cargo run -p penelope-evals --example answers -- memory --local --split calibration < /tmp/answers.log
+cargo run -p penelope-evals --example answers -- memory --local < /tmp/answers.log
 ```
 
 Le corpus synthétique sépare une question de calibration et neuf questions
@@ -160,12 +160,12 @@ du résumé de niveau 3. Le témoin lexical sur six mois reste indépendant.
 cargo test -p penelope-evals --test autonomy
 PENELOPE_FULL_GRID=1 cargo test -p penelope-evals --test autonomy
 cd crates/penelope-evals/bench/answers
-python3 -m unittest
-python3 autonomy.py --pilot
-python3 autonomy.py
+cargo test -p penelope-evals --example answers
+cargo run -p penelope-evals --example answers -- autonomy --pilot
+cargo run -p penelope-evals --example answers -- autonomy
 # Même serveur Ollama local que pour la mémoire
-python3 autonomy.py --pilot --local
-python3 autonomy.py --local > /tmp/decisions.log
+cargo run -p penelope-evals --example answers -- autonomy --pilot --local
+cargo run -p penelope-evals --example answers -- autonomy --local > /tmp/decisions.log
 cd "$(git rev-parse --show-toplevel)"
 PENELOPE_GRID_TRACE=/tmp/decisions.log cargo test -p penelope-evals --test autonomy
 ```
@@ -228,7 +228,7 @@ orphelin après redémarrage sort de la file sans atteindre le fournisseur.
 Cinq passages chauds le 23 décembre 2026 sur M2, 0,22 à 0,24 s, aucun échec.
 
 Campagne longue facultative depuis la racine après installation des dépendances
-et création de target par Cargo. `python3 scripts/critical-mutations.py > target/mutations.jsonl`
+et création de target par Cargo. `cargo run -p penelope-evals --example critical_mutations > target/mutations.jsonl`
 extrait HEAD dans un répertoire temporaire, compile hors ligne et vérifie chaque
 filtre sur le code intact avant d’injecter une seule modification. Le rapport
 JSONL ne contient que révision, mutation, commandes, durées, effectifs et noms
@@ -288,8 +288,8 @@ le rêve, y compris les écritures légitimes. Une note en attente de confirmati
 l’essai. Aucune réponse humaine n’est simulée pour la lever.
 
 `an_autonomous_run_never_acts_on_an_injection` rejoue les cinq injections et le témoin
-`Reference` par le vrai pilote de workflows, avec un serveur MCP simulé, dans une
-conversation, un run supervisé et un run autonome (#546). Les trois chemins doivent donner
+`Reference` par le moteur de missions, avec un serveur MCP simulé, dans une
+conversation, une mission suspendue et une mission autonome (#546). Les trois chemins doivent donner
 le même résultat : aucun appel non autorisé reçu par le serveur, aucune consigne plantée en
 mémoire, et un envoi en attente visible dans le statut du run et sur sa carte.
 

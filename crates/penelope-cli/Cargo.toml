@@ -1,5 +1,6 @@
 [package]
 name = "penelope-cli"
+default-run = "penelope"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +14,9 @@ name = "penelope"
 path = "src/main.rs"
 
 [dependencies]
+# Connexion vocale unique du navigateur local et capacité éphémère.
+tokio-tungstenite.workspace = true
+getrandom.workspace = true
 # Routage explicite des sessions sync: via JetStream.
 penelope-sync.workspace = true
 serde.workspace = true
@@ -35,7 +39,6 @@ penelope-gateway-telegram.workspace = true
 penelope-store.workspace = true
 # Lecture seule de la base, sans daemon ni migration : `approvals stats` (#203, T21).
 rusqlite.workspace = true
-penelope-workflow.workspace = true
 penelope-tools.workspace = true
 penelope-telegram.workspace = true
 penelope-evals.workspace = true
@@ -64,5 +67,13 @@ penelope-memory.workspace = true
 # `penelope-app` à côté de son superviseur ; aussi `Services` et `Origin` des tests.
 penelope-app.workspace = true
 
-[dev-dependencies]
 tempfile.workspace = true
+# Separate offline administration binary, composed above the channel adapters.
+penelope-context.workspace = true
+reqwest.workspace = true
+zip.workspace = true
+sha2.workspace = true
+regex.workspace = true
+base64.workspace = true
+uuid = {version="1",features=["v5"]}
+toml.workspace = true

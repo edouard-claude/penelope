@@ -109,7 +109,7 @@ fn is_empty_message(payload: &Value) -> bool {
 /// L'identité du canal ignore le message Telegram lui-même : deux messages du
 /// même chat et du même sujet partagent un tour, mais jamais deux sujets.
 fn origin_key(payload: &Value) -> Option<Value> {
-    if ["retry", "approval_id", "schedule", "job"]
+    if ["retry", "approval_id", "schedule", "job", "voice"]
         .iter()
         .any(|k| payload.get(k).is_some())
         || payload.get("images").is_some_and(|v| !v.is_array())
@@ -352,6 +352,9 @@ impl TurnQueue {
                             "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
                              FROM turn_queue q
                              WHERE q.state = 'pending'
+                               AND NOT (EXISTS(SELECT 1 FROM autonomy_stops) AND
+                                 (q.session_id IN stopped_background OR (q.kind IN ('trigger','nudge') AND
+                                  (q.session_id IN stopped_sessions OR EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*')))))
                                AND NOT EXISTS (SELECT 1 FROM kv WHERE k='turn.followup.' || q.session_id)
                                AND NOT EXISTS (SELECT 1 FROM leases l
                                                WHERE l.resource = 'session:' || q.session_id)
@@ -415,6 +418,8 @@ impl TurnQueue {
                     for (message_id, body, arrived, was_merged) in candidates {
                         let message_payload: Value =
                             serde_json::from_str(&body).unwrap_or(Value::Null);
+                        // Un tour vocal est une frontière, y compris entre deux textes du même fil.
+                        if !was_merged && message_payload.get("voice").is_some() { break; }
                         if !was_merged && origin_key(&message_payload) != Some(key.clone()) {
                             continue;
                         }
@@ -504,6 +509,9 @@ impl TurnQueue {
                 let mut absorbed = Vec::new();
                 for (message_id, body, arrived) in candidates {
                     let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    if payload.get("voice").is_some() {
+                        break;
+                    }
                     if origin_key(&payload) != Some(origin.clone()) {
                         continue;
                     }
@@ -643,14 +651,22 @@ impl TurnQueue {
         );
         Ok(self
             .store
-            .write(move |tx| {
-                Ok(tx.execute(
-                    "UPDATE turn_queue SET state = 'cancelled', finished_at = ?2, last_error = ?3
-                     WHERE session_id = ?1 AND state = 'pending'",
-                    params![sid, now, reason],
-                )?)
-            })
+            .write(move |tx| Self::cancel_pending_in(tx, &sid, &now, &reason))
             .await?)
+    }
+
+    /// Une mission arrête ses tours dans la transaction qui clôt sa génération.
+    pub fn cancel_pending_in(
+        tx: &penelope_store::rusqlite::Transaction<'_>,
+        sid: &str,
+        now: &str,
+        reason: &str,
+    ) -> penelope_store::Result<usize> {
+        Ok(tx.execute(
+            "UPDATE turn_queue SET state = 'cancelled', finished_at = ?2, last_error = ?3
+             WHERE session_id = ?1 AND state = 'pending'",
+            params![sid, now, reason],
+        )?)
     }
 
     /// Annule un tour s'il attend encore d'être réclamé ; un tour déjà parti reste à

@@ -202,7 +202,10 @@ impl Identity {
                         ..
                     } => {}
                     Event::Expired { .. } | Event::Renew { .. } | Event::End { .. }
-                        if state.active.as_ref().is_some_and(|a| a.host == Host::Vps) => {}
+                        if state
+                            .active
+                            .get(event.id())
+                            .is_some_and(|a| a.host == Host::Vps) => {}
                     _ => bail!("origine refusée"),
                 }
                 Ok(Verified {
@@ -333,7 +336,7 @@ mod tests {
             s.apply(3, restored.event).unwrap();
             assert_eq!(s.timeouts[&id], reason);
             assert!(matches!(&s.requests[&id], Event::Ask { text, .. } if text == "brouillon"));
-            assert!(s.pending.is_empty() && s.history.is_empty() && s.active.is_none());
+            assert!(s.pending.is_empty() && s.history.is_empty() && s.active.is_empty());
             assert!(s.apply(4, start).is_err());
         }
     }

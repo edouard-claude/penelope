@@ -208,7 +208,7 @@ impl TelegramGateway {
         };
         let hint = match scope {
             "jour" => "\nLe relèvement vaut pour aujourd'hui seulement.",
-            "run" => "\nLe run reprend après relèvement.",
+            "run" => "",
             _ => "\nLe tour reprend là où il s'est arrêté.",
         };
         let ttl = 24 * 3_600_000;
@@ -263,6 +263,12 @@ impl TelegramGateway {
                 .await;
             return Ok(());
         };
+        if self
+            .nothing_to_approve(&a, chat_id, clicked_topic, message_id)
+            .await?
+        {
+            return Ok(());
+        }
         let (chat_id, topic_id) = self.approval_destination(&a, chat_id, clicked_topic).await;
         let scope = a.payload["scope"].as_str().unwrap_or("session").to_string();
         let spent = a.payload["spent"].as_f64().unwrap_or(0.0);
@@ -282,12 +288,15 @@ impl TelegramGateway {
                 )
                 .await;
         }
+        if scope == "run" && !a.run_id.as_deref().is_some_and(|id| id.starts_with("m_")) {
+            anyhow::bail!("budget historique en lecture seule")
+        }
         let amount = action.args["amount"].as_f64().unwrap_or(5.0);
         let raised = spent.max(limit) + amount;
         match scope.as_str() {
             "jour" => s.budget.raise_daily(raised).await?,
             "run" => {
-                if let Some(run) = a.payload["run_id"].as_str().or(a.run_id.as_deref()) {
+                if let Some(run) = a.run_id.as_deref() {
                     s.budget.raise_run(run, raised).await?;
                 }
             }
@@ -325,22 +334,7 @@ impl TelegramGateway {
                  reprendre.",
                 fmt_usd(raised)
             ),
-            "run" => {
-                if let Some(run) = a.payload["run_id"].as_str().or(a.run_id.as_deref())
-                    && let Err(e) = penelope_orchestrator::workflow::control(
-                        &penelope_daemon::workflow::context_of(d),
-                        run,
-                        &penelope_workflow::Control::Resume,
-                    )
-                    .await
-                {
-                    tracing::debug!(error = %e, "reprise du run après relèvement");
-                }
-                format!(
-                    "💰 Plafond du run relevé à {} $ : il reprend.",
-                    fmt_usd(raised)
-                )
-            }
+            "run" => format!("Plafond de délégation relevé à {} $.", fmt_usd(raised)),
             _ => {
                 if let Some(sid) = a.session_id.as_deref() {
                     let origin = Origin::Telegram {

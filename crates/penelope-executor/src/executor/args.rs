@@ -2,27 +2,6 @@
 
 use super::*;
 
-pub(super) fn new_workflow_plan(
-    id: &str,
-    args: &Value,
-) -> ToolResult<penelope_workflow::plan::PlanDraft> {
-    use penelope_workflow::plan::{Plan, PlanDraft, PlanStep};
-    let goal = str_arg(args, "goal")?;
-    let steps: Vec<PlanStep> = serde_json::from_value(
-        args.get("steps")
-            .cloned()
-            .ok_or_else(|| ToolError::Invalid("steps requis".into()))?,
-    )
-    .map_err(|e| ToolError::Invalid(e.to_string()))?;
-    let plan = Plan::new(goal, steps).map_err(|e| ToolError::Invalid(e.to_string()))?;
-    Ok(PlanDraft {
-        workflow_id: id.into(),
-        params: args.get("params").cloned().unwrap_or(json!({})),
-        brief: args.get("brief").and_then(Value::as_str).map(String::from),
-        plan,
-    })
-}
-
 pub(super) fn str_arg(args: &Value, key: &str) -> ToolResult<String> {
     args.get(key)
         .and_then(|v| v.as_str())

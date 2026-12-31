@@ -23,7 +23,7 @@ use super::*;
 use penelope_kernel::canonical::sha256_hex;
 use penelope_kernel::event::EventDraft;
 use penelope_kernel::hmac::{constant_time_eq, hmac_sha256};
-use penelope_workflow::schedules::{WEBHOOK_PATH_PREFIX, passes_filter};
+use penelope_kernel::schedules::{WEBHOOK_PATH_PREFIX, passes_filter};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -408,6 +408,9 @@ impl Server {
     /// un HMAC ne coûte rien.
     async fn handle(&self, req: &Request, rec: &mut Reception) -> Result<Outcome, Refusal> {
         let s = &self.d.services;
+        if penelope_app::vigilance::stopped(s).await {
+            return Err(Refusal::new(503, "autonomie suspendue"));
+        }
         if req.method != "POST" {
             return Err(Refusal::new(405, "seule la méthode POST déclenche"));
         }
@@ -420,6 +423,9 @@ impl Server {
             .await
             .map_err(|e| Refusal::new(500, format!("planifications illisibles : {e}")))?
             .ok_or_else(|| Refusal::new(404, "hook inconnu ou en pause"))?;
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            return Err(Refusal::new(503, "autonomie suspendue"));
+        }
         rec.schedule = Some(sched.id.clone());
         let secret_ref = sched.spec["secret_ref"].as_str().unwrap_or_default();
         let secret = match s.platform.secrets.get(secret_ref) {

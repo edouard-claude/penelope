@@ -34,7 +34,6 @@ fn verb(family: Option<Family>, name: &str) -> (String, String) {
         (Some(Family::Planning), "time_now") => ("heure", "heures"),
         (Some(Family::Planning), n) if n.starts_with("intent_") => ("intention", "intentions"),
         (Some(Family::Planning), _) => ("planification", "planifications"),
-        (Some(Family::Workflows), _) => ("workflow", "workflows"),
         (Some(Family::Jobs), _) => ("job", "jobs"),
         (Some(Family::SubAgents), _) => ("sous-agent", "sous-agents"),
         (Some(Family::Channel), _) => ("message", "messages"),

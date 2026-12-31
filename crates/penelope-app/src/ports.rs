@@ -226,10 +226,56 @@ pub struct ReloadReport {
     pub invalid: Vec<(String, String)>,
 }
 
+/// Le rang ne fait pas partie de la clé d'idempotence de l'occurrence.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeliveryAttempt {
+    pub effect_id: penelope_kernel::EffectId,
+    pub number: i64,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DeliveryReceipt {
+    pub attempt: DeliveryAttempt,
+    pub receipt: String,
+}
+
 /// Envoi d'un message au propriétaire, par le canal d'origine du tour.
 #[async_trait::async_trait]
 pub trait Messenger: Send + Sync {
     async fn send_text(&self, origin: &Origin, markdown: &str) -> Result<(), String>;
+    /// Livraison avec clé d’occurrence. Un canal sans reçu ne doit rien émettre.
+    async fn send_with_receipt(
+        &self,
+        _origin: &Origin,
+        _key: &str,
+        _text: &str,
+    ) -> Result<String, String> {
+        Err("ce canal ne fournit pas de reçu".into())
+    }
+    /// Les canaux synchrones de la fiche 02 ne savent répondre qu'à
+    /// l'appel en cours. Un canal interrogeable transmet aussi la tentative.
+    async fn send_attempt(
+        &self,
+        origin: &Origin,
+        key: &str,
+        text: &str,
+        attempt: &DeliveryAttempt,
+    ) -> Result<DeliveryReceipt, String> {
+        let receipt = self.send_with_receipt(origin, key, text).await?;
+        Ok(DeliveryReceipt {
+            attempt: attempt.clone(),
+            receipt,
+        })
+    }
+    /// Consultation seule. Une absence de preuve ne vaut jamais permission de renvoi.
+    async fn lookup_receipt(
+        &self,
+        _origin: &Origin,
+        _key: &str,
+        _attempt: &DeliveryAttempt,
+    ) -> Result<Option<DeliveryReceipt>, String> {
+        Err("vérification indisponible".into())
+    }
     async fn send_file(
         &self,
         origin: &Origin,
@@ -244,37 +290,6 @@ pub trait Messenger: Send + Sync {
     /// ses cartes, sans bruit.
     async fn approval_withdrawn(&self, _approval_id: &str, _why: &str) -> Result<(), String> {
         Ok(())
-    }
-    /// Présente le plan et son gate dans le canal d'origine.
-    async fn send_plan_card(
-        &self,
-        origin: &Origin,
-        session: &str,
-        draft: &penelope_workflow::plan::PlanDraft,
-    ) -> Result<(), String> {
-        let _ = session;
-        self.send_text(
-            origin,
-            &format!("Plan v{} : {}", draft.plan.version(), draft.plan.goal()),
-        )
-        .await
-    }
-    /// Question d'une étape `user` : un bouton par choix. Sans boutons, le texte dit
-    /// comment répondre en ligne de commande.
-    #[allow(clippy::too_many_arguments)]
-    async fn send_question(
-        &self,
-        origin: &Origin,
-        markdown: &str,
-        run_id: &str,
-        visit: &str,
-        choices: &[String],
-        wants_input: bool,
-        form: Option<&Value>,
-    ) -> Result<(), String> {
-        let _ = (visit, wants_input);
-        self.send_text(origin, &question_text(markdown, run_id, choices, form))
-            .await
     }
     /// Carte mise à jour sur place (progression d'un run) ; à défaut, un nouveau message.
     async fn upsert_card(&self, origin: &Origin, key: &str, markdown: &str) -> Result<(), String> {
@@ -317,29 +332,25 @@ pub trait Messenger: Send + Sync {
     }
 }
 
-/// Question d'une étape `user` en texte seul, pour les canaux sans boutons.
-pub fn question_text(
-    markdown: &str,
-    run_id: &str,
-    choices: &[String],
-    form: Option<&Value>,
-) -> String {
-    let mut text = markdown.to_string();
-    if !choices.is_empty() {
-        text.push_str(&format!(
-            "\n\nRépondre : `penelope wf control {run_id} answer --choice <{}>`",
-            choices.join("|")
-        ));
-    }
-    if form.is_some() {
-        text.push_str(" `--input '<objet JSON conforme au formulaire>'`");
-    }
-    text
-}
-
 /// Accès aux serveurs MCP vivants.
 #[async_trait::async_trait]
 pub trait McpGateway: Send + Sync {
+    /// Identité issue de la liaison de confiance. Une passerelle qui ne sait
+    /// pas distinguer les comptes refuse la capture sans empêcher la lecture.
+    async fn observation_account(&self, _qualified: &str, _args: &Value) -> Option<String> {
+        None
+    }
+
+    /// Lecture de veille à revalider après la connexion. Aucune relance implicite.
+    async fn watch_read(
+        &self,
+        _qualified: &str,
+        _id: i64,
+        _revision: i64,
+    ) -> Result<Value, String> {
+        Err("lecture épinglée indisponible".into())
+    }
+
     /// Appelle un outil par son nom qualifié `mcp__<serveur>__<outil>`.
     /// `from` : la conversation qui appelle — une élicitation du serveur y revient
     /// plutôt que d'atterrir dans le chat privé (issue #143). Un bloc `image` ou `audio`
@@ -396,20 +407,9 @@ pub struct SubAgentRequest {
     pub max_calls: Option<u32>,
 }
 
-/// Capacités qui dépendent du moteur de workflows et des sous-agents.
+/// Sous-agents, images et calendriers.
 #[async_trait::async_trait]
 pub trait Orchestrator: Send + Sync {
-    /// `brief` : résumé de la conversation qui décide du lancement (issue #35).
-    /// `sources` : sources externes de ce qui le lance, portées par le run dès sa création
-    /// (#542) ; vide s'il n'y en a pas.
-    async fn start_workflow(
-        &self,
-        id: &str,
-        params: Value,
-        brief: Option<&str>,
-        origin: &Origin,
-        sources: &[String],
-    ) -> Result<Value, String>;
     /// `cancel` : le jeton du tour parent. Le sous-agent en reçoit un enfant, pour que
     /// `/stop` l'arrête aussi (issue #57).
     /// `origin` : l'origine du tour parent — le sous-agent en hérite le périmètre du
@@ -433,17 +433,6 @@ pub trait Orchestrator: Send + Sync {
         let _ = (session_id, path, task, question);
         Err("modèle de vision indisponible ici".into())
     }
-    /// Contrôle d'un run (`pause`, `resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`).
-    async fn control_run(&self, run_id: &str, op: &str) -> Result<Value, String> {
-        let _ = (run_id, op);
-        Err("moteur de workflows indisponible".into())
-    }
-    /// État lisible d'un run (#346) : le run, sa consommation, sa place dans sa liste et
-    /// ce qui le retient ; `None` : le run brut suffit (moteur absent).
-    async fn run_status(&self, run_id: &str) -> Option<Result<Value, String>> {
-        let _ = run_id;
-        None
-    }
     /// Vecteur d'une requête de recherche, en temps borné ; `None` : recherche lexicale.
     async fn embed_query(&self, text: &str) -> Option<Vec<f32>> {
         let _ = text;
@@ -453,7 +442,7 @@ pub trait Orchestrator: Send + Sync {
     /// réponse (issue #39).
     async fn schedule_create(
         &self,
-        kind: penelope_workflow::TriggerKind,
+        kind: penelope_kernel::schedules::TriggerKind,
         spec: Value,
         target: Value,
         dedup: Value,

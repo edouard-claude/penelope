@@ -28,6 +28,31 @@ pub(super) fn local(method: &str, params: Value) -> Reply {
     if method == "ui.deposit" {
         return super::deposit::run(&params);
     }
+    if method == "ui.inference" {
+        let sid =
+            super::dispatch::session_for(params["thread"].as_str().unwrap_or_default(), false)?;
+        if params["preview"] == true {
+            return daemon(
+                "session.model",
+                json!({"session":sid,"inference":"Quel modèle utilises-tu ?"}),
+            )
+            .map_err(Failure::message);
+        }
+        let id = params["id"]
+            .as_str()
+            .filter(|id| id.len() == 26 && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .ok_or("Accord absent")?;
+        let verb = match params["approved"].as_bool() {
+            Some(true) => "Autoriser",
+            Some(false) => "Refuser",
+            None => return Err("Choix absent"),
+        };
+        return daemon(
+            "session.model",
+            json!({"session":sid,"inference":format!("{verb} {id}")}),
+        )
+        .map_err(Failure::message);
+    }
     if method == "ui.command" {
         return super::dispatch::run(params);
     }
@@ -342,8 +367,6 @@ fn disposable_settings() {
     };
     for m in [
         "session.list",
-        "wf.runs",
-        "wf.worktrees",
         "schedule.list",
         "config.status",
         "jobs",
@@ -356,11 +379,8 @@ fn disposable_settings() {
     ] {
         run(m, "");
     }
-    let workflows = run("wf.list", "");
-    if let Some(id) = workflows[0]["id"].as_str() {
-        run("wf.show", id);
-        assert!(run("wf.validate", id)["valid"].is_boolean());
-        let schedule = run("schedule.add", &format!("08:15|{id}"));
+    {
+        let schedule = run("schedule.add", "notify|08:15|Rappel");
         let key = schedule["id"].as_str().unwrap();
         for op in ["schedule.pause", "schedule.resume", "schedule.rm"] {
             run(op, key);
@@ -483,7 +503,6 @@ fn phone_read(p: &Value) -> Reply {
             &[
                 "version",
                 "sessions_active",
-                "runs_active",
                 "approvals_pending",
                 "turns_queued",
                 "mcp_ready",
@@ -613,8 +632,13 @@ fn phone_request(mut packet: Value) -> Value {
         };
         restore_maps(&mut params, &current["config"]);
     }
+    let public_status = method == "ui.command" && params["name"] == "inference";
     match local(method, params) {
         Ok(mut data) => {
+            if public_status && data["review"].is_object() {
+                data["review"] = Value::Null;
+                data["pending_review"] = json!(true);
+            }
             match method {
                 "mcp.show" => {
                     subset(&mut data, &["config", "tools"]);
@@ -671,12 +695,11 @@ fn phone_request(mut packet: Value) -> Value {
                         "uptime_s",
                         "config_generation",
                         "sessions_active",
-                        "runs_active",
                     ],
                 ),
                 "mcp.auth" => subset(&mut data, &["server", "url", "authorized"]),
-                "ui.command" | "secret.backend" | "secret.list" | "skill.list" | "usage"
-                | "vault.check" => {}
+                "ui.inference" | "ui.command" | "secret.backend" | "secret.list" | "skill.list"
+                | "usage" | "vault.check" => {}
                 _ => {
                     data =
                         json!({"warnings":data["warnings"].as_array().map(|w|vec![true;w.len()])})
@@ -768,3 +791,24 @@ fn only_a_confirmed_daemon_rejection_allows_credential_cleanup() {
 
 #[cfg(test)]
 mod tests;
+
+/// Transport du journal local V2. Aucune résolution de la synchronisation V1.
+pub fn surface_v2(input: &Value) -> Option<Value> {
+    let root = PathBuf::from(std::env::var_os("PENELOPE_V2_HOME")?);
+    let path = root.with_extension("surface");
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_socket()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != root.metadata().ok()?.uid()
+        || fs::read(root.join(".penelope-v2")).ok()? != b"2\n"
+    {
+        return None;
+    }
+    let mut stream = UnixStream::connect(path).ok()?;
+    let timeout = Some(Duration::from_secs(15));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    serde_json::to_writer(&mut stream, input).ok()?;
+    stream.write_all(b"\n").ok()?;
+    serde_json::from_reader(stream.take(8_388_608)).ok()
+}

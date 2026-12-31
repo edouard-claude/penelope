@@ -18,12 +18,11 @@ pub type Moved<'a> = &'a (dyn Fn(&Origin) -> Option<Origin> + Send + Sync);
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Relocated {
     pub schedules: Vec<String>,
-    pub runs: Vec<String>,
 }
 
 impl Relocated {
     pub fn is_empty(&self) -> bool {
-        self.schedules.is_empty() && self.runs.is_empty()
+        self.schedules.is_empty()
     }
 }
 
@@ -33,6 +32,5 @@ impl Relocated {
 pub async fn relocate(s: &Services, moved: Moved<'_>) -> anyhow::Result<Relocated> {
     Ok(Relocated {
         schedules: crate::scheduler::relocate(s, moved).await?,
-        runs: crate::workflow::relocate(s, moved).await?,
     })
 }

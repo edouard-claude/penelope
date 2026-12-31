@@ -140,7 +140,6 @@ mod tests {
         let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
 
         for text in ["où en es-tu ?", "merci"] {
-            p.reply(r#"{"complexity":"medium"}"#);
             p.reply("Voilà.");
             d.enqueue_message(&sid, text, &Origin::Cli, None)
                 .await

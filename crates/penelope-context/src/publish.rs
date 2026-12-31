@@ -41,7 +41,11 @@ impl ContextEngine {
                 .history
                 .put_artifact(Some(session_id), None, kind, None, full)
                 .await?;
-            let body = externalised_body(&artifact.id, &head, &tail, original_tokens, kind);
+            let body = format!(
+                "{}\n[observation historique sha256 {}]",
+                externalised_body(&artifact.id, &head, &tail, original_tokens, kind),
+                artifact.sha256
+            );
             let new_tokens = self.estimator.text_tokens(model_id, &body);
             self.history
                 .externalise_as(

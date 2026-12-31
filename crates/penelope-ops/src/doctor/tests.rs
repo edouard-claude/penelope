@@ -220,7 +220,6 @@ async fn doctor_covers_the_expected_checks() {
         "audit",
         "clock",
         "effects",
-        "workflows",
         "skills",
         "reasoning_effort",
         "dream_power",

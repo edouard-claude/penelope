@@ -1,0 +1,50 @@
+[owner]
+# Identifiant fictif imposé par le validateur. Aucun jeton ni bot.
+telegram_user_id = 12345
+language = "fr"
+[telegram]
+quiet_hours = ""
+[mcp]
+callback_port = 18277
+[webhooks]
+listen = ""
+[observability]
+runtime_stream_bind = "127.0.0.1:18278"
+[providers.openrouter]
+enabled = false
+[providers.local]
+enabled = true
+base_url = "http://127.0.0.1:18282/v1"
+[providers.extra.audio]
+enabled = true
+kind = "openai_compat"
+base_url = "http://127.0.0.1:18283/v1"
+models = ["whisper-small-mlx", "Voxtral-4B-TTS-2603-mlx-4bit"]
+[models.routing.hybrid]
+mode = "local_only"
+local = "local:default_model"
+[models.routing.hybrid.resources]
+slots = 1
+backend_slots = 1
+output_tokens = 768
+[models.aliases]
+main = "local:default_model"
+fast = "local:default_model"
+reasoning = "local:default_model"
+summarizer = "local:default_model"
+embedding = "local:embedding"
+vision = "local:vision"
+image = "local:image"
+stt = "local:whisper-small-mlx"
+tts = "local:Voxtral-4B-TTS-2603-mlx-4bit"
+[voice]
+stt = "stt"
+tts = "tts"
+tts_voice = "fr_female"
+speed_percent = 100
+max_chars = 480
+response = "match_input"
+reply_in_kind = true
+retain_input = false
+endpoint_ms = 320
+partial_ms = 0

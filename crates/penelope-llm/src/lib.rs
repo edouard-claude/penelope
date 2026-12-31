@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod admission;
 pub mod attachment;
 pub mod cache;
 pub mod catalog;
@@ -9,6 +10,7 @@ pub mod codex;
 pub mod json_scan;
 pub mod mock;
 pub mod provider;
+pub mod render;
 pub mod router;
 pub mod sse;
 pub mod state;
@@ -21,9 +23,7 @@ pub use provider::{
     CancelToken, ChunkStream, OpenAiCompatProvider, OpenRouterProvider, Provider, ProviderSet,
     collect_stream, collect_stream_observed,
 };
-pub use router::{
-    Classification, Complexity, Decision, RouteInput, RouteReason, Router, StickyModel,
-};
+pub use router::{Decision, RouteInput, RouteReason, Router, StickyModel};
 pub use state::{LlmState, LlmStateMachine, PlannedCall, RequestKeys, UnknownSendPolicy};
 pub use tokens::{TokenEstimator, UsageAnchor, UsageState, transcript_fingerprint};
 pub use types::{
@@ -34,6 +34,24 @@ pub use types::{
 /// Silence toléré pendant un flux, lu dans la configuration (issue #51).
 fn idle_of(raw: &str) -> std::time::Duration {
     penelope_kernel::config::parse_duration(raw).unwrap_or(crate::provider::DEFAULT_STREAM_IDLE)
+}
+
+/// Le jeu ordinaire ne contient aucun transport cloud, même en mode équilibré.
+pub fn build_local_providers(
+    cfg: &penelope_kernel::config::Config,
+    secrets: &dyn penelope_platform::SecretStore,
+    catalog: Catalog,
+) -> Result<ProviderSet> {
+    let mut local = cfg.clone();
+    local.providers.openrouter.enabled = false;
+    local.providers.codex.enabled = false;
+    local.providers.local.enabled &=
+        penelope_kernel::config::loopback_url(&local.providers.local.base_url);
+    local
+        .providers
+        .extra
+        .retain(|_, e| penelope_kernel::config::loopback_url(&e.base_url));
+    build_providers(&local, secrets, catalog, None)
 }
 
 /// Construit l'ensemble des providers à partir de la configuration, secrets résolus.
@@ -163,7 +181,7 @@ pub struct CodexAccess {
 
 /// Préférences de provider OpenRouter (`provider`). Seuls les écarts au comportement
 /// par défaut sont envoyés ; sans écart, pas d'objet du tout.
-fn routing_value(r: &penelope_kernel::config::OpenRouterRouting) -> serde_json::Value {
+pub fn routing_value(r: &penelope_kernel::config::OpenRouterRouting) -> serde_json::Value {
     use serde_json::{Value, json};
     let list = |v: &[String]| Value::Array(v.iter().map(|s| json!(s)).collect());
     let mut v = serde_json::Map::new();

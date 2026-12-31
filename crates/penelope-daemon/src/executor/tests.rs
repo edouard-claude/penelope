@@ -22,7 +22,6 @@ async fn executor() -> (tempfile::TempDir, NativeToolExecutor) {
         run_id: None,
         origin: Origin::Cli,
         workspaces: vec![],
-        in_workflow: false,
         turn_model: None,
     };
     (dir, NativeToolExecutor::new(s, env))

@@ -25,6 +25,10 @@
 use crate::bus::Origin;
 use crate::outcome::TurnOutcome;
 use crate::services::Services;
+use penelope_store::{
+    kv_get, kv_set,
+    rusqlite::{Connection, Transaction},
+};
 use serde::{Deserialize, Serialize};
 
 /// Mot de fin d'une mission réussie, dans la réponse du modèle.
@@ -146,15 +150,61 @@ pub struct Mission {
 }
 
 impl Mission {
-    /// Rangée par son run (#456) : à ne pas confondre avec l'attente qu'elle rend
+    pub(crate) fn running(
+        session_id: &str,
+        generation: String,
+        goal: String,
+        origin: &Origin,
+        started_ms: i64,
+        deadline_ms: i64,
+    ) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            generation,
+            goal,
+            started_ms,
+            deadline_ms,
+            origin: origin.to_value(),
+            state: State::Running,
+            check: None,
+            cwd: None,
+            hook: None,
+            budget_usd: 0.0,
+            turns: 0,
+            idle: 0,
+            failures: 0,
+            red: 0,
+            note: String::new(),
+            repo: None,
+            branch: None,
+            host: None,
+            hold: None,
+        }
+    }
+
+    /// Suspendue explicitement (#456) : à ne pas confondre avec l'attente qu'elle rend
     /// d'elle-même au propriétaire.
     pub fn parked(&self) -> bool {
         self.state == State::Waiting && self.hold.is_some()
     }
 
-    /// Pas finie : en cours, ou rangée en attendant son run.
+    /// Pas finie : en cours, ou suspendue explicitement.
     pub fn live(&self) -> bool {
         self.state == State::Running || self.parked()
+    }
+
+    /// Une réception déléguée ne possède aucun tour de conversation.
+    pub fn owns_turn(&self) -> bool {
+        self.live()
+            && !self
+                .hold
+                .as_ref()
+                .is_some_and(|h| h.by.starts_with("watch:"))
+    }
+
+    /// Identité publique stable, indépendante de l'ordre des fils et du temps de lecture.
+    pub fn public_id(&self) -> Option<String> {
+        crate::delegation::public_id(&self.session_id, &self.generation)
     }
 
     pub fn origin(&self) -> Origin {
@@ -167,7 +217,7 @@ impl Mission {
         let mut out = format!(
             "Mission {} : {}\nTours : {} · dépensé {:.2} $ sur {:.2} $ · {} h {:02} min",
             if self.parked() {
-                "en attente de son run"
+                "en pause"
             } else {
                 self.state.as_str()
             },
@@ -178,6 +228,9 @@ impl Mission {
             minutes / 60,
             minutes % 60
         );
+        if let Some(id) = self.public_id() {
+            out.push_str(&format!("\nIdentifiant : {id}"));
+        }
         if let Some(c) = &self.check {
             out.push_str(&format!("\nVérification : `{c}`"));
         }
@@ -192,41 +245,61 @@ pub fn key(session_id: &str) -> String {
     format!("mission.{session_id}")
 }
 
+pub(crate) fn current(conn: &Connection, sid: &str) -> penelope_store::Result<Option<Mission>> {
+    Ok(kv_get(conn, &key(sid))?
+        .map(|raw| serde_json::from_str(&raw))
+        .transpose()?)
+}
+
+pub(crate) fn save_in(tx: &Transaction<'_>, m: &Mission) -> penelope_store::Result<()> {
+    kv_set(tx, &key(&m.session_id), &serde_json::to_string(m)?)
+}
+
 pub async fn load(s: &Services, session_id: &str) -> Option<Mission> {
-    let raw = s.kv_get(&key(session_id)).await.ok()??;
-    serde_json::from_str(&raw).ok()
+    read(s, session_id).await.ok().flatten()
+}
+
+pub async fn read(s: &Services, session_id: &str) -> penelope_store::Result<Option<Mission>> {
+    let sid = session_id.to_owned();
+    s.store.read(move |conn| current(conn, &sid)).await
 }
 
 pub async fn save(s: &Services, m: &Mission) -> anyhow::Result<()> {
-    s.kv_set(&key(&m.session_id), &serde_json::to_string(m)?)
-        .await
+    let m = m.clone();
+    Ok(s.store.write(move |tx| save_in(tx, &m)).await?)
 }
 
 /// Écrit `m` si la mission enregistrée n'est pas finie ; sinon rend faux sans rien écrire.
 /// Toute transition d'une mission lancée passe par ici (#455) : entre la lecture de l'état
 /// et son écriture, il y a une vérification de vingt minutes ou une compaction, et l'arrêt
 /// écrit pendant ce temps ne doit pas être recouvert par l'état d'avant. La demande
-/// d'attente d'un run (#456) appartient à `hold` : posée entre-temps, un tour qui continue
+/// de suspension (#456) appartient à `hold` : posée entre-temps, un tour qui continue
 /// la garde, une fin l'efface.
 async fn advance(s: &Services, m: &mut Mission) -> anyhow::Result<bool> {
-    let (k, mut next) = (key(&m.session_id), m.clone());
+    let mut next = m.clone();
+    let now = s.clock.now_rfc3339();
     let written = s
         .store
         .write(move |tx| {
-            let Some(stored) = penelope_store::kv_get(tx, &k)?
-                .and_then(|raw| serde_json::from_str::<Mission>(&raw).ok())
+            let Some(stored) = current(tx, &next.session_id)?
                 .filter(|m| m.live() && m.generation == next.generation)
             else {
                 return Ok(None);
             };
             if next.state == State::Stopped {
+                penelope_kernel::turn::TurnQueue::cancel_pending_in(
+                    tx,
+                    &next.session_id,
+                    &now,
+                    "mission arrêtée par le propriétaire",
+                )?;
                 tx.execute(
                     "DELETE FROM kv WHERE k=?1",
                     [continuation::slot(&next.session_id)],
                 )?;
             }
             next.hold = stored.hold.filter(|_| next.state == State::Running);
-            penelope_store::kv_set(tx, &k, &serde_json::to_string(&next)?)?;
+            save_in(tx, &next)?;
             Ok(Some(next))
         })
         .await?;
@@ -260,9 +333,15 @@ pub async fn start(
     req: Request,
     origin: &Origin,
 ) -> anyhow::Result<(Mission, String)> {
+    if let Some(session) = s.sessions.get(session_id).await? {
+        anyhow::ensure!(
+            session.kind != penelope_kernel::session::SessionKind::WorkflowRun,
+            "historique V1, lecture seule"
+        );
+    }
     let goal = req.goal.trim().to_string();
     anyhow::ensure!(!goal.is_empty(), "une mission demande un objectif");
-    if let Some(m) = load(s, session_id).await
+    if let Some(m) = read(s, session_id).await?
         && m.live()
     {
         anyhow::bail!("une mission est déjà en cours dans cette session : `mission stop` d'abord");
@@ -320,11 +399,12 @@ pub async fn start(
                 .into_owned(),
         ),
     };
+    let generation = penelope_kernel::ids::Ulid::new().to_string();
     // Un worktree à soi (#397) : la mission travaille sur sa branche, le dépôt d'origine
     // reste tel quel pour une autre mission ou pour le propriétaire.
     let (cwd, repo, branch) = match (&cwd, req.worktree) {
         (Some(repo), true) => {
-            let (path, branch) = worktree::open(s, std::path::Path::new(repo), session_id)
+            let (path, branch) = worktree::open(s, std::path::Path::new(repo), &generation)
                 .await
                 .map_err(|e| anyhow::anyhow!("worktree de la mission : {e}"))?;
             (
@@ -339,9 +419,6 @@ pub async fn start(
     let now = s.clock.now_ms();
     let hours = req.hours.filter(|h| *h > 0.0).unwrap_or(DEFAULT_HOURS);
     let m = Mission {
-        generation: penelope_kernel::ids::Ulid::new().to_string(),
-        session_id: session_id.to_string(),
-        goal,
         check: req.check.filter(|c| !c.trim().is_empty()),
         cwd,
         hook: req.hook.filter(|c| !c.trim().is_empty()),
@@ -349,21 +426,38 @@ pub async fn start(
             .budget_usd
             .filter(|b| *b > 0.0)
             .unwrap_or(DEFAULT_BUDGET_USD),
-        started_ms: now,
-        deadline_ms: now + (hours * 3_600_000.0) as i64,
-        origin: origin.to_value(),
-        state: State::Running,
-        turns: 0,
-        idle: 0,
-        failures: 0,
-        red: 0,
-        note: String::new(),
         repo,
         branch,
         host,
-        hold: None,
+        ..Mission::running(
+            session_id,
+            generation,
+            goal,
+            origin,
+            now,
+            now + (hours * 3_600_000.0) as i64,
+        )
     };
-    save(s, &m).await?;
+    // Deux créations concurrentes peuvent avoir observé la même session libre.
+    let candidate = m.clone();
+    let admitted = s
+        .store
+        .write(move |tx| {
+            if current(tx, &candidate.session_id)?.is_some_and(|m| m.live()) {
+                return Ok(false);
+            }
+            save_in(tx, &candidate)?;
+            Ok(true)
+        })
+        .await?;
+    if !admitted {
+        if let (Some(repo), Some(path)) = (&m.repo, &m.cwd) {
+            worktree::release(s, std::path::Path::new(repo), std::path::Path::new(path))
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
+        anyhow::bail!("une mission est déjà en cours dans cette session");
+    }
     if m.host.is_none()
         && let Some(d) = m.cwd.as_deref().and_then(|c| dir_of(s, c))
     {
@@ -434,32 +528,70 @@ pub fn parse_request(text: &str) -> Result<Request, String> {
 
 /// Arrête la mission d'une session ; rend son état final.
 pub async fn stop(s: &Services, session_id: &str) -> anyhow::Result<Mission> {
-    let mut m = load(s, session_id)
+    stop_expected(s, session_id, None)
         .await
+        .map(|(mission, _)| mission)
+}
+
+// La confirmation d’une ancienne carte ne doit jamais interrompre le tour suivant.
+pub async fn stop_expected(
+    s: &Services,
+    session_id: &str,
+    id: Option<&str>,
+) -> anyhow::Result<(Mission, bool)> {
+    let mut m = read(s, session_id)
+        .await?
         .ok_or_else(|| anyhow::anyhow!("aucune mission dans cette session"))?;
+    anyhow::ensure!(
+        id.is_none() || m.public_id().as_deref() == id,
+        "mission remplacée, actualise le fil"
+    );
     if m.live() {
         m.state = State::Stopped;
         m.note = "arrêtée par le propriétaire".into();
         if !advance(s, &mut m).await? {
             // Finie entre-temps (verdict vert, budget) : c'est cet état-là qui est vrai.
-            return load(s, session_id)
-                .await
-                .ok_or_else(|| anyhow::anyhow!("mission illisible"));
+            let current = read(s, session_id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("mission illisible"))?;
+            anyhow::ensure!(m.generation == current.generation, "mission remplacée");
+            return Ok((current, false));
         }
         // La vérification en cours meurt avec la mission : son verdict ne relance rien.
         check::interrupt(s, &m);
+        if let Some(parent) = m.public_id() {
+            let sid = session_id.to_owned();
+            let jobs = s.store.read(move |c| {
+                let mut st=c.prepare("SELECT id FROM tool_jobs WHERE session_id=? AND run_id=? AND state IN ('working','input_required')")?;
+                Ok(st.query_map([sid,parent],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
+            }).await?;
+            for job in jobs {
+                s.jobs.cancel(&job);
+            }
+        }
         finished(s, &m).await;
+        return Ok((m, true));
     }
-    Ok(m)
+    Ok((m, false))
 }
 
 /// Bloque la mission en cours d'une session (#384 : un hook demande l'avis du
 /// propriétaire alors que personne ne répond aux cartes). Sans mission en cours, rien.
 pub async fn block(s: &Services, session_id: &str, reason: &str) -> anyhow::Result<()> {
-    let Some(mut m) = load(s, session_id).await else {
+    block_expected(s, session_id, None, reason).await
+}
+
+/// Un hook tardif ne peut bloquer la mission suivante.
+pub async fn block_expected(
+    s: &Services,
+    session_id: &str,
+    id: Option<&str>,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let Some(mut m) = read(s, session_id).await? else {
         return Ok(());
     };
-    if m.state != State::Running {
+    if m.state != State::Running || (id.is_some() && m.public_id().as_deref() != id) {
         return Ok(());
     }
     m.state = State::Blocked;
@@ -688,6 +820,7 @@ pub async fn rpc(
         let mut public = json!(mission);
         if let Some(fields) = public.as_object_mut() {
             fields.remove("generation");
+            fields.insert("id".into(), json!(mission.public_id()));
         }
         json!({
             "session": sid, "mission": public, "spent_usd": spent,
@@ -713,18 +846,26 @@ pub async fn rpc(
                 .await?;
             Ok(view(&mission, s.budget.spent_session(sid).await?))
         }
-        m::MISSION_STATUS => match load(s, sid).await {
+        m::MISSION_STATUS => match read(s, sid).await? {
             Some(mission) => Ok(view(&mission, s.budget.spent_session(sid).await?)),
             None => Ok(json!({"session": sid, "mission": null,
                 "text": "Aucune mission dans cette session."})),
         },
         m::MISSION_STOP => {
-            let mission = stop(s, sid).await?;
-            // Le tour en cours et la relance déjà en file s'arrêtent avec elle.
-            bus.cancel_session(sid);
-            s.turns
-                .cancel_pending(sid, "mission arrêtée par le propriétaire")
-                .await?;
+            let expected = p
+                .get("mission_id")
+                .map(|v| {
+                    v.as_str()
+                        .ok_or_else(|| anyhow::anyhow!("identifiant invalide"))
+                })
+                .transpose()?;
+            // Capturer uniquement le tour présent avant l'arrêt. Un successeur peut
+            // démarrer pendant la publication du bilan.
+            let active = bus.active_turns().into_iter().find(|t| t.session_id == sid);
+            let (mission, changed) = stop_expected(s, sid, expected).await?;
+            if changed && let Some(turn) = active {
+                bus.cancel_turn(sid, &turn.turn_id);
+            }
             Ok(view(&mission, s.budget.spent_session(sid).await?))
         }
         other => Err(anyhow::anyhow!("méthode inconnue : {other}")),
@@ -779,7 +920,7 @@ async fn event(s: &Services, m: &Mission, kind: &str) {
     let draft = penelope_kernel::event::EventDraft::new(
         kind,
         serde_json::json!({
-            "goal": m.goal, "state": m.state, "turns": m.turns, "note": m.note,
+            "mission_id":m.public_id(), "goal": m.goal, "state": m.state, "turns": m.turns, "note": m.note,
             "check": m.check, "budget_usd": m.budget_usd,
         }),
     )
@@ -793,6 +934,7 @@ pub mod check;
 pub mod continuation;
 pub mod hold;
 pub mod relay;
+pub(crate) mod scheduled;
 pub mod worktree;
 pub use check::{Verdict, remote_request, run_check, run_check_remote};
 pub use hold::{Held, Hold, Relaunch, hold, release};

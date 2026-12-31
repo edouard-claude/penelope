@@ -21,6 +21,7 @@ macro_rules! methods {
 }
 methods! {
     Approvals => ("ui.approvals","decisions","Consulter les demandes de ce fil sur le Mac"),
+    Inference => ("ui.inference","decisions","Vérifier ou décider cet envoi au modèle distant"),
     Decide => ("ui.decide","decisions","Confirmer cette décision sur le Mac"),
     Deposit => ("ui.deposit","deposits","Joindre ce fichier sur ton Mac"),
     Lookup => ("ui.mcp.lookup","mcp","Analyser cette adresse MCP depuis le Mac"),
@@ -101,6 +102,7 @@ fn grants_are_independent() {
     assert!(permitted(&e));
     for (m, k) in [
         ("ui.decide", "decisions"),
+        ("ui.inference", "decisions"),
         ("ui.approvals", "decisions"),
         ("ui.mcp.url", "mcp"),
         ("ui.deposit", "deposits"),

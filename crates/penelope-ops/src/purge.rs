@@ -724,6 +724,9 @@ pub async fn reredact_outbox(s: &Services) -> anyhow::Result<usize> {
 }
 
 pub async fn retention_tick(s: &Services) -> anyhow::Result<()> {
+    // Un conflit de projection ne doit pas empêcher la rétention des autres
+    // fichiers. Conserver son erreur jusqu'au point de validation de la passe.
+    let personal = s.personal().purge().await;
     // Même avec une rétention quotidienne déjà passée, reprendre une purge interrompue.
     if !recent_attempt(s, "purge.retry", RETRY_MS).await? {
         let pending = s
@@ -749,6 +752,7 @@ pub async fn retention_tick(s: &Services) -> anyhow::Result<()> {
         || (s.kv_get("retention.partial").await?.is_none()
             && recent_attempt(s, "retention.last", 86_400_000).await?)
     {
+        personal?;
         return Ok(());
     }
     let now = s.clock.now_ms().to_string();
@@ -764,6 +768,7 @@ pub async fn retention_tick(s: &Services) -> anyhow::Result<()> {
     })
     .await??;
     retention(s).await?;
+    personal?;
     let end = s.clock.now_ms().to_string();
     s.store
         .write(move |tx| {

@@ -196,7 +196,7 @@ pub async fn ingest(
     let slug = unique_slug(&vault, &doc::slugify(name));
     let file = format!("{}/{slug}.md", doc::SOURCES_DIR);
 
-    let digest = match summarise(
+    let mut digest = match summarise(
         d,
         name,
         extracted.format,
@@ -213,6 +213,9 @@ pub async fn ingest(
             Summary::default()
         }
     };
+    if canal == "youtube" {
+        digest.facts.clear();
+    }
     let (summary, proposals) = (digest.summary.clone(), digest.facts.clone());
 
     // L'original, immuable, rejoint `attachments/` avant la fiche qui l'embarque.
@@ -356,7 +359,10 @@ fn reload(vault: &Path, slug: &str, name: &str) -> Option<Ingested> {
     let fm = penelope_kernel::frontmatter::parse(&raw).ok()?;
     let summary = fm.body.find(doc::SUMMARY_HEADER).map(|start| {
         let rest = &fm.body[start + doc::SUMMARY_HEADER.len()..];
-        let end = rest.find(doc::CONTENT_HEADER).unwrap_or(rest.len());
+        let end = rest
+            .find(doc::ORIGINAL_HEADER)
+            .or_else(|| rest.find(doc::CONTENT_HEADER))
+            .unwrap_or(rest.len());
         rest[..end].trim().to_string()
     });
     Some(Ingested {
@@ -381,6 +387,38 @@ fn reload(vault: &Path, slug: &str, name: &str) -> Option<Ingested> {
 
 /// Résumé et propositions de mémoire, par le modèle du rôle `memory_review`.
 async fn summarise(
+    d: &Context,
+    name: &str,
+    format: &str,
+    pages: Option<usize>,
+    text: &str,
+    session_id: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<Summary, String> {
+    // Réduire les documents longs par passages, sans ignorer la fin.
+    if text.chars().count() <= SUMMARY_INPUT_CHARS {
+        return summarise_part(d, name, format, pages, text, session_id, cancel).await;
+    }
+    let mut notes = Vec::new();
+    for part in doc::passages(text, SUMMARY_INPUT_CHARS) {
+        if cancel.is_cancelled() {
+            return Err("Lecture interrompue".into());
+        }
+        let digest = summarise_part(d, name, format, pages, &part, session_id, cancel).await?;
+        let summary = digest.summary.ok_or("Résumé partiel absent")?;
+        notes.push(summary.chars().take(1200).collect::<String>());
+    }
+    let combined = notes.join("\n\n");
+    if combined.len() >= text.len() {
+        return Err("Réduction impossible".into());
+    }
+    Box::pin(summarise(
+        d, name, format, pages, &combined, session_id, cancel,
+    ))
+    .await
+}
+
+async fn summarise_part(
     d: &Context,
     name: &str,
     format: &str,

@@ -39,7 +39,6 @@ async fn a_scheduled_run_may_end_silent_unless_it_owes_a_message() {
     for (livrable, expected) in [
         (None, true),
         (Some("fichier:veille/etat.json"), true),
-        (Some("run"), true),
         (Some("message"), false),
         (Some(" message "), false),
     ] {
@@ -51,6 +50,28 @@ async fn a_scheduled_run_may_end_silent_unless_it_owes_a_message() {
             "livrable {livrable:?}"
         );
     }
+}
+
+/// Une promesse de graphe V1 ne peut plus autoriser un tir silencieux.
+#[tokio::test]
+async fn a_retired_deliverable_never_queues_a_silent_turn() {
+    let (d, clock, _rec) = harness().await;
+    let s = &d.services;
+    assert!(
+        s.schedules
+            .create(
+                TriggerKind::Interval,
+                json!({"every_ms": 3_600_000}),
+                json!({"type":"prompt","prompt":"Regarde","livrable":"run"}),
+                json!({}),
+            )
+            .await
+            .is_err()
+    );
+    assert!(s.schedules.list().await.unwrap().is_empty());
+    clock.advance_ms(3_600_500);
+    tick(&d, &d.scheduler()).await.unwrap();
+    assert!(s.turns.claim("t").await.unwrap().is_none());
 }
 
 /// Dans une conversation, quelqu'un attend : la réponse vide y reste un raté, relancé.

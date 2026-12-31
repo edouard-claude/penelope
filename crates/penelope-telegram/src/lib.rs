@@ -399,7 +399,27 @@ fn classify_callback(cb: &Value, update_id: i64, access: &Access) -> Incoming {
 }
 
 fn is_forwarded(msg: &Value) -> bool {
-    msg.get("forward_origin").is_some() || msg.get("forward_from").is_some()
+    [
+        "forward_origin",
+        "forward_from",
+        "forward_from_chat",
+        "forward_sender_name",
+        "forward_date",
+        "via_bot",
+        "external_reply",
+        "quote",
+    ]
+    .iter()
+    .any(|key| msg.get(key).is_some())
+        || msg["is_automatic_forward"] == true
+        || msg["entities"].as_array().is_some_and(|entities| {
+            entities.iter().any(|e| {
+                matches!(
+                    e["type"].as_str(),
+                    Some("blockquote" | "expandable_blockquote" | "code" | "pre")
+                )
+            })
+        })
 }
 
 /// Photo, document, vocal ou audio : les médias que le canal sait lire.
@@ -624,7 +644,8 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         .get("reply_to_message")
         .and_then(|r| r.get("message_id"))
         .and_then(|v| v.as_i64());
-    let forwarded = is_forwarded(msg);
+    // Le droit de parler dans un groupe ne prouve pas l’identité du propriétaire.
+    let forwarded = is_forwarded(msg) || anonymous_admin || sender_chat.is_some();
     let replied = replied_of(msg);
 
     if looks_like_oauth_callback(&text) {
@@ -641,7 +662,9 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         };
     }
 
-    if let Some((command, args)) = parse_command(&text) {
+    if let Some((command, args)) = parse_command(&text)
+        && !(matches!(command.as_str(), "model" | "models") && (forwarded || replied.is_some()))
+    {
         return Incoming::Command {
             update_id,
             chat_id,

@@ -40,6 +40,7 @@ impl OpenAiCompatProvider {
         let builder = if penelope_kernel::config::loopback_url(&base_url) {
             builder
                 .no_proxy()
+                .retry(reqwest::retry::never())
                 .redirect(reqwest::redirect::Policy::none())
         } else {
             builder
@@ -176,6 +177,14 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn embed(&self, model: &str, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(
+                inputs.iter().map(|s| s.len() as u64).sum(),
+                &CancelToken::default(),
+            )
+            .await?;
         let mut req = self.http.post(format!("{}/embeddings", self.base_url));
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
@@ -190,6 +199,11 @@ impl Provider for OpenAiCompatProvider {
         filename: &str,
         language: Option<&str>,
     ) -> Result<Transcription> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(0, &CancelToken::default())
+            .await?;
         let mut request = self
             .http
             .post(format!("{}/audio/transcriptions", self.base_url));
@@ -200,6 +214,11 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn speak(&self, model: &str, input: &str, voice: &str, format: &str) -> Result<Vec<u8>> {
+        let _permit = self
+            .catalog
+            .admission
+            .acquire(input.len() as u64, &CancelToken::default())
+            .await?;
         let mut request = self.http.post(format!("{}/audio/speech", self.base_url));
         if !self.api_key.is_empty() {
             request = request.bearer_auth(&self.api_key);
@@ -207,35 +226,151 @@ impl Provider for OpenAiCompatProvider {
         speak_openai(request, model, input, voice, format).await
     }
 
-    async fn chat_stream(&self, req: ChatRequest, cancel: CancelToken) -> Result<ChunkStream> {
+    async fn admit_scheduled(
+        &self,
+        req: &mut ChatRequest,
+        cancel: &CancelToken,
+    ) -> Result<Option<LocalSlot>> {
+        if !penelope_kernel::config::loopback_url(&self.base_url) {
+            return Ok(None);
+        }
+        self.slot(req, cancel, true).await.map(Some)
+    }
+
+    async fn chat_stream(&self, mut req: ChatRequest, cancel: CancelToken) -> Result<ChunkStream> {
+        self.slot(&mut req, &cancel, false)
+            .await?
+            .stream(cancel)
+            .await
+    }
+
+    async fn fetch_models(&self) -> Result<Vec<ModelInfo>> {
+        self.models().await
+    }
+}
+
+pub struct LocalSlot {
+    provider: OpenAiCompatProvider,
+    permit: crate::admission::Permit,
+    body: Value,
+    tools: Vec<String>,
+}
+impl LocalSlot {
+    pub async fn stream(self, cancel: CancelToken) -> Result<ChunkStream> {
+        if cancel.is_cancelled() {
+            return Err(LlmError::new(
+                LlmErrorKind::Cancelled,
+                "annulé avant émission",
+            ));
+        }
+        self.provider
+            .send_local(self.body, self.tools, self.permit, cancel)
+            .await
+    }
+}
+impl OpenAiCompatProvider {
+    async fn slot(
+        &self,
+        req: &mut ChatRequest,
+        cancel: &CancelToken,
+        scheduled: bool,
+    ) -> Result<LocalSlot> {
+        use std::time::Duration;
+        let gate = &self.catalog.admission;
+        let (body, mut manifest) = crate::render::render(req, self.window, &gate.resources());
+        if cancel.is_cancelled() {
+            return Err(LlmError::new(
+                LlmErrorKind::Cancelled,
+                "annulé avant admission",
+            ));
+        }
+        if self.base_url == "http://127.0.0.1:18282/v1"
+            && std::env::var("PENELOPE_MLX_COUNT").as_deref() == Ok("1")
+            && manifest.estimated_input <= 4 * 1024 * 1024
+            && let Some(n) = self.input_tokens(&body).await
+        {
+            manifest.estimated_input = n;
+            manifest.input_source = "mlx_template";
+        }
+        gate.rendered(req.session_id.as_deref(), &manifest);
+        crate::render::check(&manifest)
+            .inspect_err(|_| gate.failed(crate::admission::Reason::ContextTooLarge))?;
+        let limit = Duration::from_secs(if scheduled { 1800 } else { 60 });
+        let permit = gate.wait(manifest.total(), cancel, limit).await?;
+        let tools = req.tools.iter().map(|t| t.name.clone()).collect();
+        Ok(LocalSlot {
+            provider: self.clone(),
+            permit,
+            body,
+            tools,
+        })
+    }
+
+    async fn input_tokens(&self, body: &Value) -> Option<u64> {
+        let response = self
+            .http
+            .post(format!("{}/penelope/token-count", self.base_url))
+            .timeout(std::time::Duration::from_secs(8))
+            .json(body)
+            .send()
+            .await
+            .ok()?;
+        if response.status() != reqwest::StatusCode::OK || response.content_length()? > 32 {
+            return None;
+        }
+        let n = response.text().await.ok()?.parse::<u64>().ok()?;
+        (n > 0).then_some(n)
+    }
+    async fn send_local(
+        &self,
+        body: Value,
+        tools: Vec<String>,
+        permit: crate::admission::Permit,
+        cancel: CancelToken,
+    ) -> Result<ChunkStream> {
+        use crate::admission::Reason;
+        let gate = &self.catalog.admission;
         let url = format!("{}/chat/completions", self.base_url);
         let mut r = self
             .http
             .post(&url)
             .header("Accept", "text/event-stream")
-            .json(&to_openai_body(&req));
+            .json(&body);
         if !self.api_key.is_empty() {
             r = r.bearer_auth(&self.api_key);
         }
-        let started = std::time::Instant::now();
-        let resp = r.send().await.map_err(map_reqwest_error)?;
-        if resp.status().is_success() {
-            self.catalog.observe_local(&req.model, started.elapsed());
+        let sending = r.send();
+        tokio::pin!(sending);
+        let resp = loop {
+            tokio::select! {
+                response = &mut sending => break response,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                    if cancel.is_cancelled() {
+                        return Err(LlmError::new(LlmErrorKind::Cancelled, "annulé avant les en-têtes MLX"));
+                    }
+                }
+            }
+        }
+            .map_err(map_reqwest_error)
+            .inspect_err(|_| gate.failed(Reason::LocalUnavailable))?;
+        if !resp.status().is_success() {
+            gate.failed(Reason::LocalUnavailable);
         }
         // Un serveur local laisse en texte les appels des modèles dont il ne connaît pas
         // le format (Llama 3.2 sous mlx_lm.server) : ils sont relus (#259).
-        let tools = req.tools.iter().map(|t| t.name.clone()).collect();
+
         stream_from_response(
             resp,
             cancel,
             self.label.clone(),
             self.stream_idle,
+            Some(permit),
             Box::new(StreamAccumulator::new().with_text_tool_calls(tools)),
         )
         .await
     }
 
-    async fn fetch_models(&self) -> Result<Vec<ModelInfo>> {
+    async fn models(&self) -> Result<Vec<ModelInfo>> {
         let url = format!("{}/models", self.base_url);
         let mut r = self.http.get(&url);
         if !self.api_key.is_empty() {

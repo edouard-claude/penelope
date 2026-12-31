@@ -7,7 +7,7 @@ accessible sur plusieurs canaux ou une procédure que l’agent a apprise en tra
 |---|---|---|---|
 | Parler à l’agent | Telegram, terminal et micro du Mac avec interruption de la lecture | Passerelle multicanal, interface web et [mode vocal Talk](https://docs.openclaw.ai/nodes/talk) | Terminal interactif et messageries dont Telegram, Discord et Slack |
 | Retrouver une décision | [Versions liées et citations datées](install-headless.md#mémoire-qui-apprend) par projet, si la source a été conservée | [Notes quotidiennes et mémoire durable](https://docs.openclaw.ai/concepts/memory) dans l’espace de travail | Mémoire du profil et recherche dans les sessions passées avec résumé |
-| Répéter un travail | [Workflows avec points de reprise](workflows.md#reprise), étapes d’approbation et alertes de retard | [Tâches planifiées](https://docs.openclaw.ai/automation/cron-jobs), hooks et webhooks | Tâches planifiées avec livraison du résultat sur le canal choisi |
+| Répéter un travail | [Missions](missions.md) et planifications | [Tâches planifiées](https://docs.openclaw.ai/automation/cron-jobs), hooks et webhooks | Tâches planifiées avec livraison du résultat sur le canal choisi |
 | Apprendre une méthode | Propose une suite de lectures observée dans plusieurs sessions, à valider | Compétences réutilisables chargées à la demande | Création et amélioration autonomes de compétences au fil des tâches |
 
 ## Comment choisir

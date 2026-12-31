@@ -80,11 +80,7 @@ pub fn options(d: &Value) -> Vec<(String, String, String)> {
     }
     out
 }
-pub const LIMITS: [(&str, &str); 3] = [
-    ("max_usd_per_million", "Plafond en $ / million de tokens"),
-    ("local_chars", "Seuil local en caractères"),
-    ("local_ms", "Délai local en ms"),
-];
+pub const LIMITS: [(&str, &str); 1] = [("max_usd_per_million", "Plafond en $ / million de tokens")];
 fn limit_value(key: &str, s: &str) -> Option<Value> {
     let n = if key == "max_usd_per_million" {
         json!(s.replace(',', ".").parse::<f64>().ok()?)
@@ -163,7 +159,7 @@ pub const MODES: [(&str, &str, &str); 2] = [
     (
         "balanced",
         "Hybride",
-        "Les demandes peuvent être envoyées au fournisseur distant.",
+        "MLX par défaut. Chaque export demande un accord ponctuel.",
     ),
 ];
 pub fn modes(d: &Value) -> impl Iterator<Item = (&'static str, &'static str, &'static str, bool)> {
@@ -230,7 +226,8 @@ pub fn cloud_id(id: &str) -> String {
 }
 #[test]
 fn disallow_incompatible_route() {
-    let d = json!({"cloud_enabled":true,"hybrid":{"cloud":"openrouter:mock","local_chars":1,"local_ms":1,"max_usd_per_million":1}});
+    let d =
+        json!({"cloud_enabled":true,"hybrid":{"cloud":"openrouter:mock","max_usd_per_million":1}});
     assert!(
         Target("hybrid.mode")
             .prepare(&Value::Null, "local_only", "balanced")
@@ -246,7 +243,11 @@ fn disallow_incompatible_route() {
             .prepare(&d, "", "openrouter:test")
             .is_none()
     );
-    assert!(Target("hybrid.local_ms").prepare(&d, "", "0").is_none());
+    assert!(
+        Target("hybrid.max_usd_per_million")
+            .prepare(&d, "", "0")
+            .is_none()
+    );
 }
 #[test]
 fn targets_and_display() {

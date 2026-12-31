@@ -110,7 +110,6 @@ penelope-skills   = { path = "crates/penelope-skills", version = "1.0.159" }
 penelope-tools    = { path = "crates/penelope-tools", version = "1.0.159" }
 penelope-hitl     = { path = "crates/penelope-hitl", version = "1.0.159" }
 penelope-telegram = { path = "crates/penelope-telegram", version = "1.0.159" }
-penelope-workflow = { path = "crates/penelope-workflow", version = "1.0.159" }
 penelope-app      = { path = "crates/penelope-app", version = "1.0.159" }
 penelope-agent    = { path = "crates/penelope-agent", version = "1.0.159" }
 penelope-mcp-host = { path = "crates/penelope-mcp-host", version = "1.0.159" }

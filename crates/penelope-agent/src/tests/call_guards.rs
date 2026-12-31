@@ -181,14 +181,14 @@ async fn a_nested_call_that_asks_is_refused_without_a_card() {
     assert_eq!(e.calls.load(Ordering::SeqCst), 0);
 }
 
-/// Exécuteur dont le précontrôle refuse `workflow_start`, comme le gate « vas-y » d'un
+/// Exécuteur dont le précontrôle refuse `schedule_create`, comme le gate « vas-y » d'un
 /// canal (#302).
 struct GateExecutor;
 
 #[async_trait::async_trait]
 impl ToolExecutor for GateExecutor {
     async fn precheck(&self, name: &str, _args: &Value) -> Result<(), penelope_tools::ToolError> {
-        if name == "workflow_start" {
+        if name == "schedule_create" {
             return Err(penelope_tools::ToolError::Denied(
                 "le plan v1 est déjà lancé : run `r_plan_1`, en pause".into(),
             ));
@@ -215,17 +215,17 @@ async fn a_second_executor_refusal_in_a_turn_halts_it_with_the_state() {
     let args = json!({"id": "build-verify"});
     p.push(Scripted::ToolCalls(
         String::new(),
-        vec![call("c1", "workflow_start", args.clone())],
+        vec![call("c1", "schedule_create", args.clone())],
     ));
     p.push(Scripted::ToolCalls(
         String::new(),
-        vec![call("c2", "workflow_start", args.clone())],
+        vec![call("c2", "schedule_create", args.clone())],
     ));
     p.reply("jamais appelé");
     let conv = MemoryConversation::new("Tu es Pénélope.", "lance-le");
     let mut spec = request(&sid);
     spec.tools = vec![ToolDef::new(
-        "workflow_start",
+        "schedule_create",
         "lancer",
         json!({"type":"object"}),
     )];
@@ -268,5 +268,5 @@ async fn a_second_executor_refusal_in_a_turn_halts_it_with_the_state() {
         .await
         .unwrap();
     assert_eq!(halted.len(), 1);
-    assert_eq!(halted[0].payload["tool"], "workflow_start");
+    assert_eq!(halted[0].payload["tool"], "schedule_create");
 }

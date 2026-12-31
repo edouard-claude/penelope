@@ -195,7 +195,8 @@ impl AgentLoop {
         let s = &self.services;
         let mode = s.config.config().approval.judge;
         let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-        if mode == JudgeMode::Off
+        if self.voice
+            || mode == JudgeMode::Off
             || !s.judge.present()
             || command.trim().is_empty()
             || !eligible(info, verdict, args)

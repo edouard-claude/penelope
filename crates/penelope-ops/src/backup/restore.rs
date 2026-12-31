@@ -2,7 +2,7 @@
 //!
 //! ```text
 //!  archive ─► déchiffrée en mémoire ─► tar (entrée standard) ─► dossier de travail
-//!     base, vault (à SON chemin), config, skills, workflows, gabarits, mcp.d,
+//!     base, vault (à SON chemin), config, skills, gabarits, mcp.d,
 //!     workspace, mcp-data, médias ─► leur place, l'existant mis de côté
 //!     secrets ─► seconde couche ouverte ─► magasin (trousseau), phrase de passe comprise
 //!  dossier de travail ─► effacé, succès ou échec
@@ -30,7 +30,6 @@ fn plan(root: &Path, dirs: &dyn Directories) -> Vec<(String, PathBuf)> {
         ("config.toml", dirs.config_file()),
         ("vault", vault),
         ("skills", dirs.skills()),
-        ("workflows", data.join("workflows")),
         ("templates", data.join("templates")),
         ("mcp.d", data.join("mcp.d")),
         ("workspace", data.join("workspace")),

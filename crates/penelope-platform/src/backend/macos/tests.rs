@@ -150,29 +150,22 @@ fn seatbelt_closes_unix_sockets_on_this_mac() {
     let sock = dir.path().join("s.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let profile = Profile::mcp_stdio(dir.path().join("data"), Vec::new());
-    let python = |code: String| {
-        let w = sandbox_wrapper(
-            &profile,
-            Path::new("/usr/bin/python3"),
-            &["-c".into(), code],
-        )
-        .unwrap();
+    let fixture = faithful_security(dir.path());
+    let probe = |args: &[String]| {
+        let w = sandbox_wrapper(&profile, &fixture, args).unwrap();
         std::process::Command::new(&w.program)
             .args(&w.args)
             .output()
             .unwrap()
     };
-    let connect = python(format!(
-        "import socket;s=socket.socket(socket.AF_UNIX);s.connect({:?})",
-        sock.to_string_lossy()
-    ));
+    let connect = probe(&["connect".into(), sock.to_string_lossy().into_owned()]);
     assert!(!connect.status.success());
     assert!(
         String::from_utf8_lossy(&connect.stderr).contains("Operation not permitted"),
         "{}",
         String::from_utf8_lossy(&connect.stderr)
     );
-    let dns = python("import socket;socket.getaddrinfo('localhost', 80)".into());
+    let dns = probe(&["dns".into()]);
     assert!(
         dns.status.success(),
         "{}",
@@ -222,51 +215,19 @@ fn a_failing_security_never_leaks_the_value_into_the_error() {
 /// la machine. Un double de test qui ment sur le point qui compte ne prouve rien.
 #[cfg(unix)]
 fn faithful_security(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let store = dir.join("items");
-    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(dir.join("items")).unwrap();
     let fake = dir.join("faux-security");
-    // `-i` lit la ligne `add-generic-password … -X <hex>` sur l'entrée standard.
-    let script = format!(
-        r#"#!/usr/bin/env python3
-import os, re, sys
-STORE = {store:?}
-def path(service):
-    return os.path.join(STORE, service.replace("/", "_"))
-args = sys.argv[1:]
-if args[:1] == ["-i"]:
-    args = sys.stdin.readline().split()
-cmd = args[0] if args else ""
-def opt(flag):
-    return args[args.index(flag) + 1] if flag in args else ""
-service = opt("-s")
-if cmd == "add-generic-password":
-    open(path(service), "wb").write(bytes.fromhex(opt("-X")))
-    sys.exit(0)
-if cmd == "find-generic-password":
-    try:
-        raw = open(path(service), "rb").read()
-    except FileNotFoundError:
-        sys.stderr.write("could not be found\n"); sys.exit(44)
-    # Le vrai `security` : en clair si imprimable, sinon en hexadécimal.
-    try:
-        text = raw.decode("utf-8")
-        printable = all(c == "\n" or c == "\t" or ord(c) >= 32 for c in text)
-    except UnicodeDecodeError:
-        printable = False
-    sys.stdout.write(text if printable else raw.hex())
-    sys.exit(0)
-if cmd == "delete-generic-password":
-    try:
-        os.remove(path(service)); sys.exit(0)
-    except FileNotFoundError:
-        sys.exit(44)
-sys.exit(1)
-"#,
-        store = store.to_string_lossy()
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/security.rs");
+    assert!(
+        std::process::Command::new("rustc")
+            .arg("--edition=2024")
+            .arg(source)
+            .arg("-o")
+            .arg(&fake)
+            .status()
+            .unwrap()
+            .success()
     );
-    std::fs::write(&fake, script).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     fake
 }
 
@@ -469,4 +430,42 @@ fn inventory_serializes_concurrent_updates() {
     assert_eq!(store.list().unwrap(), ["a", "b", "c"]);
     std::fs::remove_file(&store.index).unwrap();
     assert!(store.list().is_err());
+}
+
+#[test]
+fn full_shell_respects_network_and_private_files() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("private");
+    std::fs::write(&secret, "test").unwrap();
+    let run = |network: bool, program: &str, args: &[String]| {
+        let mut profile = Profile::full().with_network(network);
+        profile.deny_read.push(secret.clone());
+        assert!(profile.enforced());
+        let wrapped = sandbox_wrapper(&profile, Path::new(program), args).unwrap();
+        std::process::Command::new(wrapped.program)
+            .args(wrapped.args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let args = [
+        "-z".into(),
+        "-w".into(),
+        "1".into(),
+        "127.0.0.1".into(),
+        port,
+    ];
+    assert!(!run(false, "/usr/bin/nc", &args));
+    assert!(run(true, "/usr/bin/nc", &args));
+    for network in [false, true] {
+        assert!(!run(
+            network,
+            "/bin/cat",
+            &[secret.to_string_lossy().into_owned()]
+        ));
+        assert!(run(network, "/bin/echo", &["test".into()]));
+    }
 }

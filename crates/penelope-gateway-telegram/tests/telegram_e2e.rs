@@ -208,8 +208,7 @@ async fn ca_14_2_a_telegram_message_gets_an_answer_and_a_ledger_entry() {
     let p = Arc::new(MockProvider::new());
     let t = MockTransport::new();
 
-    // Le modèle : classement du message, un appel d'outil sans risque, puis le texte final.
-    p.reply(r#"{"complexity":"low"}"#);
+    // Le modèle : un appel d'outil sans risque, puis le texte final.
     p.push(Scripted::ToolCalls(
         String::new(),
         vec![call("c1", "time_now", json!({}))],
@@ -241,11 +240,7 @@ async fn ca_14_2_a_telegram_message_gets_an_answer_and_a_ledger_entry() {
     assert_eq!(session.tg_chat_id, Some(OWNER));
     let session_id = session.id.to_string();
 
-    assert_eq!(
-        p.call_count(),
-        3,
-        "classifieur, appel d'outil, réponse finale"
-    );
+    assert_eq!(p.call_count(), 2, "appel d'outil, réponse finale");
     let first = world(s, &session_id).await;
     assert_world(&first, &session_id);
     assert_eq!(s.turns.pending_count().await.unwrap(), 0);
@@ -282,7 +277,7 @@ async fn ca_14_2_a_telegram_message_gets_an_answer_and_a_ledger_entry() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(s.turns.pending_count().await.unwrap(), 0);
     assert_eq!(life.g.flush_outbox().await.unwrap(), 0);
-    assert_eq!(p.call_count(), 3, "aucun nouvel appel au modèle");
+    assert_eq!(p.call_count(), 2, "aucun nouvel appel au modèle");
     assert_eq!(sent_texts(&t).await.len(), 1, "aucun nouvel envoi");
     let after = world(s, &session_id).await;
     assert_world(&after, &session_id);

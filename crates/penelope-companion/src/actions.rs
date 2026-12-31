@@ -24,7 +24,6 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("consommation", "usage"),
     ("approbations", "approvals"),
     ("diagnostic", "doctor"),
-    ("workflows", "wf"),
     ("rappel", "recall"),
 ];
 fn canonical(key: &str) -> &str {
@@ -58,8 +57,6 @@ fn field(key: &str) -> Option<&'static str> {
         "budget" => "Plafond en USD, off ou vide pour consulter",
         "mode" => "ask, reads, auto ou default",
         "mission" => "Objectif --check commande, status ou stop",
-        "run" => "Identifiant du workflow suivi de paramètres clé=valeur",
-        "resume" => "Identifiant de l’exécution",
         "appris" => "Nombre de jours",
         "accueil" => "profil, outils, style ou limites",
         "pratique" | "oublie" => "Identifiant de mémoire (UID)",

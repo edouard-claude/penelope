@@ -213,7 +213,7 @@ impl Book {
         for id in s.order.iter().rev() {
             if let Some(d) = self.drafts.get(id) {
                 let mut d = d.clone();
-                if s.pending.front() == Some(id) && s.active.is_some() {
+                if s.active.contains_key(id) {
                     d["state"] = json!("started")
                 }
                 drafts.push(d);

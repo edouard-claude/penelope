@@ -11,7 +11,7 @@ pub fn request(method: &str, params: Value) -> Value {
         // garde sa propre durée de validité et ne peut jamais être rejoué.
         match Method::parse(method) {
             Some(Method::Read | Method::Approvals) => 37_000,
-            Some(Method::Decide) => 48_000,
+            Some(Method::Decide | Method::Inference) => 48_000,
             _ => 25_000,
         }
     };
@@ -24,7 +24,12 @@ pub fn decode(method: &str, mut out: Value) -> Reply {
     }
     let method = Method::parse(method);
     Err(match out["error"].as_str() {
-        Some("denied") if matches!(method, Some(Method::Approvals | Method::Decide)) => {
+        Some("denied")
+            if matches!(
+                method,
+                Some(Method::Approvals | Method::Decide | Method::Inference)
+            ) =>
+        {
             "Sur le Mac, ouvre Pénélope → Accès iPhone et coche « Approbations avec Face ID ». Puis réessaie ici."
         }
         Some("stale") => "Demande déjà traitée, retirée ou expirée. Actualise la carte.",
@@ -34,7 +39,7 @@ pub fn decode(method: &str, mut out: Value) -> Reply {
         Some("timeout") if method == Some(Method::Approvals) => {
             "Consultation interrompue. Touche « Consulter avec Face ID » pour réessayer."
         }
-        Some("timeout") if method == Some(Method::Decide) => {
+        Some("timeout") if matches!(method, Some(Method::Decide | Method::Inference)) => {
             "Décision non confirmée. Aucun renvoi automatique."
         }
         Some("timeout") if method == Some(Method::Read) => {

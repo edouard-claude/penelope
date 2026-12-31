@@ -199,27 +199,6 @@ pub async fn run_with(s: &Services, daemon: Vec<DoctorCheck>) -> Vec<DoctorCheck
         )
     });
 
-    // Workflows et templates invalides.
-    let wf_errors = s.workflows.errors();
-    checks.push(if wf_errors.is_empty() {
-        DoctorCheck::ok(
-            "workflows",
-            "Workflows",
-            format!("{} chargés", s.workflows.ids().len()),
-        )
-    } else {
-        DoctorCheck::fail(
-            "workflows",
-            "Workflows",
-            wf_errors
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join(" ; "),
-            Some("penelope wf validate <fichier>".into()),
-        )
-    });
-
     let skill_errors = s.skills.errors();
     checks.push(if skill_errors.is_empty() {
         DoctorCheck::ok(

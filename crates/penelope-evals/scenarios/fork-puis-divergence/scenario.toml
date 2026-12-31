@@ -1,7 +1,7 @@
 name = "fork-puis-divergence"
 description = """Fork puis divergence : après un échange, `/fork` duplique la session ; le message
 suivant part dans le fork, dont l'historique s'allonge, pendant que l'original ne bouge
-pas. Routage normal : le fork n'a pas d'alias collant, le classifieur est rappelé."""
+pas. Le fork ne reprend aucune préférence implicite."""
 
 [[steps]]
 kind = "message"

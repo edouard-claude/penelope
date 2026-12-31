@@ -36,8 +36,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Binaires cherchés sur toutes les machines, dans l'ordre où ils sortiront dans la ligne
 /// système. L'ordre est figé : c'est lui qui rend la ligne stable d'un tour à l'autre.
 pub const KNOWN: &[&str] = &[
-    "gh", "glab", "git", "docker", "yt-dlp", "ffmpeg", "brew", "node", "npx", "python3", "uvx",
-    "go", "cargo", "jq", "rg", "make", "ssh",
+    "gh", "glab", "git", "docker", "ffmpeg", "brew", "node", "npx", "go", "cargo", "jq", "rg",
+    "make", "ssh",
 ];
 
 /// Réflexes de routage : ce qu'il faut lancer au lieu de `curl` ou `http_fetch`. La règle
@@ -46,7 +46,6 @@ pub const KNOWN: &[&str] = &[
 const REFLEX: &[(&str, &str)] = &[
     ("gh", "GitHub (github.com, api.github.com) → `gh api …`"),
     ("glab", "GitLab → `glab`"),
-    ("yt-dlp", "YouTube et vidéos → `yt-dlp`"),
     ("docker", "images et conteneurs → `docker`"),
 ];
 
