@@ -136,12 +136,7 @@ impl AgentLoop {
         //    approbation arrête la liste (ceux d'avant partent quand même).
         let mut steps: Vec<Step> = Vec::new();
         let mut terminal: Option<Terminal> = None;
-        let mut cx = GuardContext {
-            agent: self,
-            spec,
-            execute,
-            detector: &mut *detector,
-        };
+        let mut cx = self.guards(spec, execute, detector);
         for mut call in pending {
             // `cd <workspace> && grep …` devient `grep …` dans ce répertoire (#123).
             if let Some(args) = execute.normalise_call(&call.name, &call.arguments) {
@@ -170,6 +165,8 @@ impl AgentLoop {
         // 2. Exécution et résultats, dans l'ordre des appels. Des lectures consécutives
         //    partent ensemble, par quatre ; toute autre chose attend qu'elles aient fini et
         //    forme une barrière (issue #85).
+        let tool_start = std::time::Instant::now();
+        let mut stalled = None;
         let mut recorded = 0usize;
         let mut nudge = nudge;
         let mut steps = steps.into_iter().peekable();
@@ -230,7 +227,8 @@ impl AgentLoop {
                         outcomes.extend(futures::future::join_all(running).await);
                     }
                     for ((call, info, id), outcome) in batch.iter().zip(outcomes) {
-                        let outcome = outcome?;
+                        let mut outcome = outcome?;
+                        note_path_failure(detector, call, &mut outcome, &mut stalled);
                         shown.note(execute, &outcome.value);
                         self.finish_call(spec, conv, sink, call, info, id, outcome, &mut nudge)
                             .await?;
@@ -249,6 +247,7 @@ impl AgentLoop {
                         args: penelope_observe::redact_json(&call.arguments),
                     });
                     let mut outcome = self.run_effect(spec, execute, &call, &info, &id).await?;
+                    note_path_failure(detector, &call, &mut outcome, &mut stalled);
                     if let Some(note) = note {
                         outcome.text = format!("{note}\n\n{}", outcome.text);
                     }
@@ -336,7 +335,47 @@ impl AgentLoop {
                 return Ok(Pending::Halt { answer });
             }
         }
+        super::turn_log::phase("tools", tool_start);
+        self.finish_pending(spec, conv, recorded, stalled).await
+    }
+
+    fn guards<'a>(
+        &'a self,
+        spec: &'a TurnSpec,
+        execute: &'a (dyn ToolExecutor + Send + Sync),
+        detector: &'a mut LoopDetector,
+    ) -> GuardContext<'a> {
+        GuardContext {
+            agent: self,
+            spec,
+            execute,
+            detector,
+        }
+    }
+
+    async fn finish_pending(
+        &self,
+        spec: &TurnSpec,
+        conv: &dyn Conversation,
+        recorded: usize,
+        stalled: Option<(String, String)>,
+    ) -> anyhow::Result<Pending> {
+        let s = &self.services;
         conv.admit_tool_results(recorded).await?;
+        if let Some((tool, report)) = stalled {
+            s.events
+                .append(
+                    TurnEventKind::LoopAborted
+                        .draft(json!({"report":report}))
+                        .session(spec.session_id.as_str()),
+                )
+                .await?;
+            return Ok(Pending::Loop {
+                tool,
+                report,
+                last_result: None,
+            });
+        }
         Ok(Pending::Resolved)
     }
 
@@ -883,7 +922,24 @@ pub fn effect_kind(tool: &str) -> EffectKind {
     }
 }
 
-/// Vrai si les arguments portent une référence `{"$file_base64": …}` (#310).
+fn note_path_failure(
+    detector: &mut LoopDetector,
+    call: &ToolCall,
+    result: &mut ToolOutcome,
+    stop: &mut Option<(String, String)>,
+) {
+    use penelope_tools::loops::LoopVerdict;
+    if !result.is_error {
+        *stop = None;
+    }
+    match detector.path_failure(result.is_error, &result.text) {
+        LoopVerdict::Ok => {}
+        LoopVerdict::Warn(reason) => result.text.push_str(&format!("\n{reason}")),
+        LoopVerdict::Abort(reason) => *stop = Some((call.name.clone(), reason)),
+    }
+}
+
+/// Check file references nested in the call (#310).
 fn carries_file(args: &Value) -> bool {
     match args {
         Value::Object(o) => o.contains_key("$file_base64") || o.values().any(carries_file),

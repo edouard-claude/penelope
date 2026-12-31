@@ -5,6 +5,7 @@ use penelope_store::rusqlite::{OptionalExtension, TransactionBehavior, types::Va
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+mod audit;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -330,6 +331,13 @@ pub fn run(source: &Path, root: &Path, apply: Option<(PathBuf, PathBuf)>) -> Res
             && !src.prepare("pragma foreign_key_check")?.exists([])?
     );
     let path = root.join(DB);
+    let report = audit::compare(
+        &src,
+        &read_database(&path)?,
+        source.parent().context("source")?,
+        &root.join("data"),
+    )?;
+    eprintln!("{report}");
     ensure!(path.metadata()?.nlink() == 1);
     let counts = if let Some((archive, key)) = apply {
         snapshot::create(root, &archive, &key)?;

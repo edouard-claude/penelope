@@ -5,9 +5,9 @@ use serde::Serialize;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Reason {
@@ -263,7 +263,7 @@ impl Drop for Permit {
         self.gate.0.notify.notify_waiters();
     }
 }
-tokio::task_local! {pub static INTERACTIVE:bool;}
+tokio::task_local! {pub static INTERACTIVE:bool; pub static SCHEDULED:bool;}
 impl Admission {
     pub fn configure(&self, r: Resources, dir: Option<PathBuf>) {
         let mut st = self.0.state.lock().unwrap();
@@ -314,6 +314,14 @@ impl Admission {
         self.0.state.lock().unwrap().sample = sample;
     }
     pub(crate) async fn acquire(&self, tokens: u64, cancel: &CancelToken) -> Result<Permit> {
+        self.wait(tokens, cancel, Duration::from_secs(60)).await
+    }
+    pub(crate) async fn wait(
+        &self,
+        tokens: u64,
+        cancel: &CancelToken,
+        limit: Duration,
+    ) -> Result<Permit> {
         let since = Instant::now();
         let id = {
             let mut s = self.0.state.lock().unwrap();
@@ -353,7 +361,7 @@ impl Admission {
             if decide(Target::Mlx, reason, Export::Forbidden, false) == Decision::RunLocal {
                 return Ok(permit);
             }
-            if since.elapsed() >= Duration::from_secs(60) {
+            if since.elapsed() >= limit {
                 return Err(LlmError::new(
                     LlmErrorKind::Other,
                     format!("MLX en attente ({reason:?}), réessayer ou annuler"),
@@ -488,6 +496,38 @@ mod tests {
         assert_eq!(a.status()["active_tokens"], 50);
         drop((x, y));
         assert_eq!(a.status()["active_tokens"], 0);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn scheduled_wait_survives_a_slow_slot_and_cancels_without_leaking() {
+        let a = Admission::default();
+        let c = CancelToken::default();
+        let p = a.acquire(1, &c).await.unwrap();
+        let limit = Duration::from_secs(1800);
+        let mut next = Box::pin(a.wait(2, &c, limit));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(75), &mut next)
+                .await
+                .is_err()
+        );
+        assert_eq!(a.status()["queue"], 1);
+        drop(p);
+        let granted = tokio::time::timeout(Duration::from_secs(1), next)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.status()["active"], 1);
+        assert!(a.status()["wait_ms"].as_u64().unwrap() >= 75000);
+        let mut last = Box::pin(a.wait(2, &c, limit));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut last)
+                .await
+                .is_err()
+        );
+        c.cancel();
+        assert!(last.await.is_err());
+        drop(granted);
+        assert_eq!(a.status()["queue"], 0);
+        assert_eq!(a.status()["active"], 0);
     }
     #[tokio::test]
     async fn drop_and_cancel_release_every_slot() {

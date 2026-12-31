@@ -58,7 +58,40 @@ impl CallFailure {
     }
 }
 
+async fn prepare_call(
+    provider: &dyn Provider,
+    request: &mut ChatRequest,
+    spec: &TurnSpec,
+) -> Result<(Option<f64>, Option<penelope_llm::provider::LocalSlot>), CallFailure> {
+    let ceiling = provider
+        .prepare_chat(request)
+        .await
+        .map_err(|e| CallFailure::plain(e.message))?;
+    // Le tour garde son bail et ses reçus tant que la requête attend sans réservation.
+    let slot = if penelope_llm::admission::SCHEDULED
+        .try_with(|v| *v)
+        .unwrap_or(false)
+    {
+        let start = std::time::Instant::now();
+        let slot = provider.admit_scheduled(request, &spec.cancel).await;
+        super::turn_log::phase("admission", start);
+        slot.map_err(|e| CallFailure::from_llm(&e))?
+    } else {
+        None
+    };
+    Ok((ceiling, slot))
+}
+
 impl AgentLoop {
+    fn retry_plan(&self, spec: &TurnSpec) -> RetryPlan {
+        RetryPlan::new(
+            &spec.model_id,
+            &spec.fallback_models,
+            self.provider.name() == "openrouter",
+            retry_budget(&self.services.config.config(), &spec.model_id),
+        )
+    }
+
     /// Appelle le modèle en diffusant les fragments ; essaie les replis sur panne.
     ///
     /// Chez OpenRouter, les replis partent dans la requête (`models`) : OpenRouter bascule
@@ -74,12 +107,7 @@ impl AgentLoop {
         attempts: &Attempts,
     ) -> anyhow::Result<Result<Called, CallFailure>> {
         let s = &self.services;
-        let mut plan = RetryPlan::new(
-            &spec.model_id,
-            &spec.fallback_models,
-            self.provider.name() == "openrouter",
-            retry_budget(&s.config.config(), &spec.model_id),
-        );
+        let mut plan = self.retry_plan(spec);
 
         loop {
             let model_id = plan.model().to_string();
@@ -92,11 +120,8 @@ impl AgentLoop {
                 model: model_id.clone(),
                 messages: fit_modalities(&messages, &s.catalog, &model_id),
                 tools: spec.tools.clone(),
-                tool_choice: match (&tool_choice, spec.tools.is_empty()) {
-                    (_, true) => None,
-                    (Some(forced), false) => Some(*forced),
-                    (None, false) => Some(ToolChoice::Auto),
-                },
+                tool_choice: (!spec.tools.is_empty())
+                    .then_some(tool_choice.unwrap_or(ToolChoice::Auto)),
                 stream: true,
                 session_id: Some(spec.session_id.0.clone()),
                 fallback_models: plan.server_fallbacks(),
@@ -106,9 +131,9 @@ impl AgentLoop {
                 ..Default::default()
             };
 
-            let ceiling = match provider.prepare_chat(&mut request).await {
-                Ok(v) => v,
-                Err(e) => return Ok(Err(CallFailure::plain(e.message))),
+            let (ceiling, slot) = match prepare_call(provider.as_ref(), &mut request, spec).await {
+                Ok(pair) => pair,
+                Err(failure) => return Ok(Err(failure)),
             };
             let Some((llm_id, reserved)) = self
                 .prepare_attempt(spec, &request, provider.name(), ceiling)
@@ -122,7 +147,12 @@ impl AgentLoop {
 
             let sent_fingerprint =
                 ceiling.map(|_| Fingerprint::of(&request.messages, &request.tools));
-            let stream = match provider.chat_stream(request, spec.cancel.clone()).await {
+            let started = std::time::Instant::now();
+            let opened = match slot {
+                Some(slot) => slot.stream(spec.cancel.clone()).await,
+                None => provider.chat_stream(request, spec.cancel.clone()).await,
+            };
+            let stream = match opened {
                 Ok(st) => st,
                 Err(e) => {
                     s.llm_state
@@ -212,6 +242,7 @@ impl AgentLoop {
                     } else {
                         s.llm_state.completed(&llm_id).await?;
                     }
+                    super::turn_log::phase("inference", started);
                     provider.observe_chat(&mut r).await;
                     watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
                     report_fallback(s, spec, sink, &model_id, &r).await?;

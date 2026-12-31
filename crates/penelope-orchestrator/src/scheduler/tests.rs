@@ -81,6 +81,79 @@ async fn a_dated_reminder_fires_once_then_is_done() {
     assert_eq!(rec.texts().len(), 1, "un rappel unique ne revient pas");
 }
 
+#[tokio::test]
+async fn scheduled_approval_resumes_the_original_contract_once_after_recovery() {
+    use penelope_agent::TurnOutcome;
+    let (d, clock, rec) = harness().await;
+    let s = &d.services;
+    let origin = Origin::Telegram {
+        chat_id: 42,
+        topic_id: None,
+        message_id: None,
+    };
+    let sched=s.schedules.create(TriggerKind::Interval,json!({"every_ms":3600000}),
+        json!({"type":"prompt","prompt":"test","origin":origin.to_value(),"livrable":"message"}),json!({})).await.unwrap();
+    clock.advance_ms(3600500);
+    tick(&d, &d.scheduler()).await.unwrap();
+    let first = s.turns.claim("t").await.unwrap().unwrap();
+    s.turns.recover_on_boot().await.unwrap();
+    let trigger = s.turns.claim("t2").await.unwrap().unwrap();
+    assert_eq!(first.id, trigger.id);
+    s.turns.complete(&trigger).await.unwrap();
+    trigger_outcome_of(
+        &d,
+        &d.scheduler(),
+        &sched.id,
+        &TurnOutcome::AwaitingApproval {
+            approval_id: "test".into(),
+        },
+        &trigger,
+    )
+    .await;
+    assert_eq!(s.schedules.get(&sched.id).await.unwrap().unwrap().runs, 0);
+    assert!(rec.sent().is_empty());
+    s.turns
+        .enqueue(
+            &trigger.session_id,
+            TurnKind::Resume,
+            json!({"approval_id":"test"}),
+            Some("resume:test".into()),
+            5,
+        )
+        .await
+        .unwrap();
+    let t = s.turns.claim("t3").await.unwrap().unwrap();
+    let resumed = scheduled_turn(s, &t).await.unwrap();
+    assert_eq!(resumed.payload["livrable"], "message");
+    s.turns.complete(&t).await.unwrap();
+    trigger_outcome_of(
+        &d,
+        &d.scheduler(),
+        &sched.id,
+        &TurnOutcome::Answered {
+            text: "ok".into(),
+            iterations: 1,
+            cost_usd: 0.,
+        },
+        &resumed,
+    )
+    .await;
+    assert_eq!(s.schedules.get(&sched.id).await.unwrap().unwrap().runs, 1);
+    let events = s
+        .events
+        .range(0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "schedule.progress")
+        .map(|e| e.payload)
+        .collect::<Vec<_>>();
+    assert_eq!(events[0]["state"], "awaiting_approval");
+    assert_eq!(events[1]["state"], "completed");
+    assert_eq!(events[1]["resumed"], true);
+    assert!(s.turns.claim("t4").await.unwrap().is_none());
+}
+
 /// #120 : un prompt qui déclare un message pour livrable et répond sans rien envoyer
 /// est un échec prévenu, et son état « déjà vu » est remis ; le même tour avec message
 /// compte et valide l'état ; sans livrable déclaré, rien ne change.

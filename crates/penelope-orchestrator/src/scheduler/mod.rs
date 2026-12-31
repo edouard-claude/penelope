@@ -416,7 +416,8 @@ pub use origin::{destination, due_today, listing, place_name, relocate, retarget
 use origin::{due_today_dated, target_origin};
 use outcome::{cancelled_triggers, save_state};
 pub use outcome::{
-    final_already_sent, may_end_silent, repeats, trigger_outcome, trigger_outcome_of,
+    final_already_sent, may_end_silent, repeats, scheduled_turn, trigger_outcome,
+    trigger_outcome_of,
 };
 use quiet::Batch;
 use templating::{items_lines, substitute, tool_payload};

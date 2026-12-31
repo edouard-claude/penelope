@@ -91,7 +91,13 @@ impl SessionConversation {
     fn params(&self) -> CompactionParams {
         let cfg = self.services.config.config();
         let window = self.services.catalog.window_of(&self.model_id);
-        CompactionParams::from_config(&cfg, window, &self.model_id)
+        let mut params = CompactionParams::from_config(&cfg, window, &self.model_id);
+        if penelope_llm::catalog::provider_of(&self.model_id) == "local" {
+            // Reserve room for the tool catalogue, history and subsequent pages.
+            let page = (window / 16).clamp(512, 8192);
+            params.large_payload_tokens = params.tool_group_budget().min(page).max(1);
+        }
+        params
     }
 
     /// Le cache de préfixe explicite (`cache_control`) ne vaut que pour Anthropic.
@@ -181,7 +187,7 @@ impl Conversation for SessionConversation {
         // la tête, la queue et le moyen de relire le reste (§5.4).
         if message.role == Role::Tool {
             let params = self.params();
-            if tokens > params.large_payload_tokens {
+            if tokens > params.tool_group_budget() {
                 s.context
                     .admit_tool_group(
                         &self.session_id,

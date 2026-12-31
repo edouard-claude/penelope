@@ -15,6 +15,10 @@ La première commande simule sur copie. La seconde exige une nouvelle sauvegarde
 
 La reprise concerne le texte admissible des conversations, les projets et la mémoire active avec provenance. Un fil scellé reçoit une suite distincte. Un oubli empêche la réimportation du souvenir. Les historiques d’effets, règles, approbations, tâches et missions restent des aperçus suspendus. Les pièces jointes de la V1 restent dans la sauvegarde source. Les droits, les secrets, les connecteurs et les identités de canaux exigent une reprise séparée. Ne jamais utiliser un aperçu pour autoriser ou rejouer une action.
 
+Avant la bascule, vérifier le rapport JSON sur la sortie d’erreur. Il compare les identifiants des tâches actives, des connecteurs et des règles non révoquées. Pour chaque tâche qui déclare un fichier `etat`, il contrôle la liaison et la présence du fichier dans les deux espaces de travail. Une empreinte identifie la tâche sans exposer la consigne ni le chemin. Les états `missing_or_unreadable`, `redirected_or_special` et `outside_workspace` nécessitent une vérification locale. Après correction, répéter la simulation. Ce rapport ne vérifie pas le contenu des fichiers ni l’équivalence fonctionnelle de chaque règle.
+
+Sur le MBP actif, seul le connecteur explicitement autorisé dans `sandbox.allow_keychain_for` reçoit le répertoire du compte macOS comme HOME par défaut. Les autres processus gardent le répertoire isolé. Vérifier Mailbridge avec une lecture de l’état des boîtes dans la session graphique qui possède le trousseau.
+
 ## Remplacer une ancienne V2
 
 Vérifier versions, agents, empreintes, identité du bot, curseurs, files, reçus et connecteurs. [Sauvegarder et vérifier une restauration](ROLLBACK.md). Conserver hors exécution les définitions launchd, les anciens binaires et la configuration privée. Préparer les moteurs optionnels et vérifier `bin/penelope-admin service check`. Une empreinte réseau différente interdit le démarrage du profil complet. Garder le daemon attesté jusqu’à validation de son remplaçant.

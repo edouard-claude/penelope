@@ -35,6 +35,42 @@ if sys.argv[1] == "mlx":
 
     server.APIHandler.handle_chat_completions = passive
 
+    # mlx-lm 0.31 exposes tokenization only inside its response generator.
+    import json
+    from threading import Lock
+
+    count_lock = Lock()
+    post = server.APIHandler.do_POST
+
+    def counted(self):
+        if self.path != "/v1/penelope/token-count":
+            return post(self)
+        self.close_connection = True
+        if self.headers.get("Origin") or self.headers.get_content_type() != "application/json":
+            return self.send_error(403)
+        try:
+            self.connection.settimeout(8)
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 4 * 1024 * 1024:
+                return self.send_error(413)
+            self.body = json.loads(self.rfile.read(size))
+            self.max_tokens, self.stream = 768, False
+            generator = self.response_generator
+            with count_lock:
+                tokenizer = generator.model_provider.tokenizer
+                if tokenizer is None:
+                    return self.send_error(503)
+                tokens, *_ = generator._tokenize(tokenizer, passive(self), self)
+                result = str(len(tokens)).encode()
+        except Exception:
+            return self.send_error(400)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(result)))
+        self.end_headers()
+        self.wfile.write(result)
+
+    server.APIHandler.do_POST = counted
+
     model = sys.argv[2]
     sys.argv = [
         "mlx_lm.server",

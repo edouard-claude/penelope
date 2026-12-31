@@ -14,7 +14,9 @@ Les variantes doivent déjà être installées dans models sous leur nom exact. 
 
 ## Budget de contexte
 
-Le profil de coexistence utilise 40 960 pour `providers.local.context_window`. Un profil 9B peut être qualifié séparément à 98 304. Réduire cette valeur à 40 960 avant de revenir au modèle 1,7B. Le 1,7B déclare 40 960 positions et les deux 9B en déclarent 262 144. La V2 borne prudemment l’entrée par la taille en octets du JSON complet, puis ajoute la sortie réservée et une marge. Le contrôle intervient avant l’appel à MLX. Il ne mesure ni les jetons effectivement traités ni la charge processeur. L’augmentation de la limite ne rejoue aucun tour.
+Le profil de coexistence utilise 40 960 pour `providers.local.context_window`. Un profil 9B peut être qualifié séparément à 98 304. Réduire cette valeur à 40 960 avant de revenir au modèle 1,7B. Le 1,7B déclare 40 960 positions et les deux 9B en déclarent 262 144. Quand le modèle est chargé, le profil local demande à l’adaptateur MLX de compter le prompt complet, outils et gabarit compris (`input_source=mlx_template`). Si le comptage est indisponible, la V2 utilise la taille en octets du JSON complet (`json_bytes`). Dans les deux cas, elle ajoute la sortie réservée et la marge avant admission. Elle refait le calcul après compactage. Les gros résultats restent accessibles par pages avec `artifact_read`.
+
+Un tour planifié peut attendre jusqu’à 30 minutes avant la réservation de l’appel local. Le tour conserve son bail pendant cette attente. Les requêtes interactives gardent leur délai de 60 secondes. L’histogramme `penelope_schedule_phase_seconds` sépare l’attente, l’inférence, les outils et le temps total. L’événement `schedule.progress` indique si une tâche attend une approbation, a abouti ou a échoué. Le champ `resumed` identifie une reprise.
 
 ## Adaptateur facultatif
 

@@ -1,5 +1,5 @@
 use super::*;
-const ADAPTER_SHA256: &str = "a1e6af42d39b3d3f4bdbef317e2fef2928de2a6bd0a3dbc79a1600213d788a11";
+const ADAPTER_SHA256: &str = "edfad17ef65cdec9ce788de6eba5404a715d520ddce95d06257c567de64ad8f3";
 const LEGACY: [(&str, &str); 3] = [
     ("standard", "Qwen3.5-9B-4bit"),
     ("small", "Qwen3-1.7B-4bit"),

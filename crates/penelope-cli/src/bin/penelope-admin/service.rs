@@ -159,6 +159,10 @@ impl Installation {
         if job != "daemon" {
             return Ok(env);
         }
+        if self.base.join("runtime/mlx").is_file() {
+            models::arguments(self, "mlx")?;
+            env["PENELOPE_MLX_COUNT"] = json!("1");
+        }
         env["PENELOPE_SECRETS"] = json!("file");
         env["PENELOPE_MASTER_KEY_FILE"] = json!(base.join("master"));
         let restricted = "git_push,workflow_start,workflow_control,read_terminal";
@@ -172,6 +176,7 @@ impl Installation {
             "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:{home}/.local/bin:{home}/go/bin:{home}/.cargo/bin"
         ));
         env["npm_config_offline"] = json!("true");
+        env["PENELOPE_KEYCHAIN_HOME"] = json!(self.home);
         let parity = base.join("parity.json");
         if !parity.try_exists()? {
             return Ok(env);

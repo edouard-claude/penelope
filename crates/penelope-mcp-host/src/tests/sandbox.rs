@@ -183,6 +183,16 @@ async fn only_a_declared_server_reaches_the_keychain() {
     let keychain = "(global-name \"com.apple.SecurityServer\")";
     let ssh = s.platform.dirs.expand("~/.ssh");
 
+    let account = dir.path().canonicalize().unwrap();
+    for name in ["mailbridge", "other"] {
+        let cfg = server(name);
+        let mut spec = stdio_spec(s.platform.dirs.as_ref(), &cfg);
+        crate::connector::keychain_home(&s, &cfg, &mut spec, &account);
+        assert_eq!(spec.env.contains_key("HOME"), name == "mailbridge");
+        spec.env.insert("HOME".into(), "explicit".into());
+        crate::connector::keychain_home(&s, &cfg, &mut spec, &account);
+        assert_eq!(spec.env["HOME"], "explicit");
+    }
     let declared = stdio_profile(&s, &server("mailbridge")).unwrap();
     assert!(declared.enforced(), "le bac à sable reste imposé");
     assert_eq!(declared.kind, penelope_platform::ProfileKind::McpStdio);

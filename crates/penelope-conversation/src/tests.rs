@@ -670,3 +670,31 @@ async fn personal_question_sourced_only_on_local_route() {
             .any(|msg| msg.text().contains("14h37"))
     );
 }
+
+#[tokio::test]
+async fn local_large_tool_result_can_be_paged_after_reopening() {
+    let (_d, s) = services().await;
+    let sid = session(&s).await;
+    let tiers = build_tiers(&s, "lecture", &[], None).await;
+    let conv = SessionConversation::new(s.clone(), &sid, "local:default_model", tiers, 0);
+    let text = "a".repeat(85897);
+    conv.record(&ChatMessage::tool_result("c", "fs_read", &text), false)
+        .await
+        .unwrap();
+    drop(conv);
+    let entries = s.context.history.load(&sid, 0).await.unwrap();
+    let result = entries
+        .iter()
+        .find(|e| e.message.role == Role::Tool)
+        .unwrap();
+    assert!(result.message.text().contains("artifact_read"));
+    let id = result.artifact_id.as_ref().unwrap();
+    let (tail, _, _) = s
+        .context
+        .history
+        .read_artifact(id, 85890, 32)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tail, "aaaaaaa");
+}

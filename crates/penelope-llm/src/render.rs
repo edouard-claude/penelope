@@ -13,6 +13,7 @@ pub struct Block {
 pub struct Manifest {
     pub blocks: Vec<Block>,
     pub estimated_input: u64,
+    pub input_source: &'static str,
     pub output: u64,
     pub margin: u64,
     pub window: u64,
@@ -39,6 +40,7 @@ pub fn measure(body: &Value, window: u64, margin: u64) -> Manifest {
     }
     Manifest {
         blocks,
+        input_source: "json_bytes",
         estimated_input: serde_json::to_vec(body).expect("JSON").len() as u64,
         output: body["max_tokens"].as_u64().unwrap_or(0),
         margin,
@@ -46,26 +48,50 @@ pub fn measure(body: &Value, window: u64, margin: u64) -> Manifest {
     }
 }
 pub fn prepare(req: &mut ChatRequest, window: u64, r: &Resources) -> Result<(Value, Manifest)> {
+    let (body, manifest) = render(req, window, r);
+    check(&manifest)?;
+    Ok((body, manifest))
+}
+pub(crate) fn render(req: &mut ChatRequest, window: u64, r: &Resources) -> (Value, Manifest) {
     req.tools.sort_by(|a, b| a.name.cmp(&b.name));
     req.max_tokens.get_or_insert(r.output_tokens);
     let body = crate::provider::to_openai_body(req);
     let manifest = measure(&body, window, r.margin_tokens);
+    (body, manifest)
+}
+pub(crate) fn check(manifest: &Manifest) -> Result<()> {
+    let window = manifest.window;
     if manifest.total() > window {
         return Err(LlmError::new(
             LlmErrorKind::ContextLength,
             format!(
-                "ContextTooLarge : estimation {} avec sortie et marge, fenêtre {window}",
-                manifest.total()
+                "ContextTooLarge : estimation {} avec sortie et marge, fenêtre {window} ({})",
+                manifest.total(),
+                manifest.input_source
             ),
         ));
     }
-    Ok((body, manifest))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{CancelToken, Catalog, ChatMessage, OpenAiCompatProvider, Provider, StreamChunk};
+    #[test]
+    fn local_counts_distinguish_byte_overestimate_and_real_overflow() {
+        let mut m = measure(
+            &serde_json::json!({"messages":[{"role":"user","content":"a".repeat(85897)}],"max_tokens":768}),
+            26119,
+            1024,
+        );
+        assert!(check(&m).is_err());
+        m.estimated_input = 24327;
+        m.input_source = "mlx_template";
+        assert!(check(&m).is_ok());
+        m.window -= 1;
+        assert!(check(&m).is_err());
+    }
     #[tokio::test]
     #[ignore = "MLX déjà lancé, modèle et fenêtre explicitement choisis"]
     async fn v2_mlx_bench() {

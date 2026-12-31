@@ -6,7 +6,7 @@
 use crate::runtime::Daemon;
 use penelope_agent::TurnOutcome;
 use penelope_app::bus::Origin;
-use penelope_app::engine::input::{Input, Source};
+use penelope_app::engine::input::Input;
 use penelope_kernel::turn::Turn;
 use std::sync::Arc;
 use std::time::Duration;
@@ -205,11 +205,15 @@ async fn run_and_deliver(
     // Une panique pendant le tour ne tue ni le runner ni le verrou de session : le tour
     // échoue, le propriétaire le sait, le bail est rendu (#84).
     penelope_app::tasks::install_panic_hook();
+    let trigger = penelope_orchestrator::scheduler::scheduled_turn(&daemon.services, turn).await;
     let outcome = {
         use futures::FutureExt;
-        match std::panic::AssertUnwindSafe(daemon.run_input(turn, input, binding))
-            .catch_unwind()
-            .await
+        match std::panic::AssertUnwindSafe(
+            penelope_llm::admission::SCHEDULED
+                .scope(trigger.is_some(), daemon.run_input(turn, input, binding)),
+        )
+        .catch_unwind()
+        .await
         {
             Ok(o) => o,
             Err(payload) => {
@@ -258,8 +262,10 @@ async fn run_and_deliver(
     }
     // Prompt planifié : l'exécution compte à la fin de son tour, un échec prévient
     // (issue #39).
-    let scheduled = matches!(input.source, Source::Trigger(_));
-    if let Source::Trigger(schedule) = input.source {
+    let scheduled = trigger.is_some();
+    if let Some(turn) = &trigger
+        && let Some(schedule) = turn.payload["schedule"].as_str()
+    {
         let ports = daemon.slots.scheduler();
         let cx = crate::runtime::context_of(&daemon.core);
         penelope_orchestrator::scheduler::trigger_outcome_of(&cx, &ports, schedule, &outcome, turn)
@@ -269,6 +275,12 @@ async fn run_and_deliver(
     // Tour planifié : la réponse finale est le livrable, livrée une fois ; si l'agent a
     // déjà envoyé le même contenu pendant le tour, elle ne repart pas (issue #133). Le
     // livrable a été évalué avant, sur ce qui est réellement parti.
+    // The scheduler already owns the failure card and its retry controls.
+    let notified = scheduled
+        && matches!(
+            outcome,
+            TurnOutcome::CallLimit { .. } | TurnOutcome::Failed { .. }
+        );
     let repeated = scheduled
         && matches!(&outcome, TurnOutcome::Answered { text, .. }
             if penelope_orchestrator::scheduler::final_already_sent(&daemon.services, &turn.session_id, text).await);
@@ -298,7 +310,7 @@ async fn run_and_deliver(
         && penelope_app::mission::absorbs(&daemon.services, &turn.session_id, &outcome).await;
     // Une exécution planifiée qui n'a rien à dire ne livre rien (#467).
     let silent = matches!(&outcome, TurnOutcome::Answered { text, .. } if text.trim().is_empty());
-    if !repeated && !burst_card_sent && !absorbed && !silent {
+    if !notified && !repeated && !burst_card_sent && !absorbed && !silent {
         daemon.deliver(turn, &origin, &outcome).await;
     }
     daemon

@@ -26,6 +26,14 @@ pub trait Provider: Send + Sync {
         Ok(None)
     }
 
+    /// Waiting for an offline slot is not a dispatched request.
+    async fn admit_scheduled(
+        &self,
+        _req: &mut ChatRequest,
+        _cancel: &CancelToken,
+    ) -> Result<Option<LocalSlot>> {
+        Ok(None)
+    }
     async fn observe_chat(&self, _response: &mut ChatResponse) {}
 
     /// Lance un appel en streaming. Le `Sender` est fermé à la fin du flux.
