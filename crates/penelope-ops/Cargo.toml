@@ -59,16 +59,8 @@ penelope-skills.workspace = true
 # `penelope-context` écrit ces tables (épopée #208, T16).
 penelope-context.workspace = true
 
-# Offline administration only. Reuse Cargo CLI, private staging and archive formats.
-clap.workspace = true
-tempfile.workspace = true
-zip.workspace = true
-flate2.workspace = true
-regex.workspace = true
-# Preserve the UUIDv5 thread mapping of imported profiles.
-uuid = {version="1",features=["v5"]}
-toml.workspace = true
 [dev-dependencies]
+tempfile.workspace = true
 # Cartes d'approbation posées par le test du contrôle du juge (#203).
 penelope-hitl.workspace = true
 # Doubles du superviseur MCP pour le test d'import Hermes (hors règle de dépendance).

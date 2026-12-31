@@ -165,7 +165,7 @@ impl Import<'_> {
                     .exists([session])?
                 {
                     if !self.children.contains_key(session) {
-                        let child = format!("s_0{}", &key[..25].to_uppercase());
+                        let child = format!("s_0{}", key[..25].to_uppercase());
                         db.execute("insert into sessions(id,kind,title,created_at,updated_at,parent_id) values(?,'chat','Suite V1',?,?,?)",(&child,time,time,session))?;
                         self.record(
                             "sessions",
