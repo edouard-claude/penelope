@@ -27,6 +27,7 @@ pub mod process;
 pub mod sandbox;
 pub mod secrets;
 pub mod service;
+pub mod session;
 pub mod terminal;
 pub mod watcher;
 

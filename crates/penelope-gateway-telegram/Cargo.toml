@@ -14,6 +14,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Isolated local token bridge. Use the existing HTTP stack, URL parser and SHA-256.
+reqwest.workspace = true
+url.workspace = true
+sha2.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
@@ -64,8 +69,6 @@ penelope-mcp-host.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-# Motif des champs JSON relus par `no_bubble_ever_shows_null`.
-regex.workspace = true
 # Transport en boucle locale des serveurs MCP simulés.
 penelope-mcp.workspace = true
 # Catalogue des outils natifs : chacun doit avoir sa famille dans la trace (#222).
