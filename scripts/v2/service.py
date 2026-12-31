@@ -22,6 +22,76 @@ BIN = B / "bin/penelope-v2"
 DOMAIN = f"gui/{os.getuid()}"
 manifest = B / "activated.json"
 active = manifest.is_file()
+rights = B / "parity.json"
+
+
+def exclusions():
+    restricted = "git_push,workflow_start,workflow_control,read_terminal"
+    if not active or not rights.exists():
+        return "shell_exec,config_set,git_clone," + restricted
+    if (
+        rights.resolve() != rights
+        or rights.stat().st_mode & 0o077
+        or json.loads(rights.read_text()).get("profile")
+        not in ("workspace-write", "full")
+    ):
+        raise RuntimeError("Reprise des permissions non vérifiée")
+    report = json.loads(rights.read_text())
+    sb = tomllib.loads((R / "config/config.toml").read_text())["sandbox"]
+    if (
+        sb.get("default_profile") != report["profile"]
+        or sb.get("shell_network") is not False
+    ):
+        raise RuntimeError("Confinement du shell requis")
+    if report["profile"] == "full":
+        with BIN.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != report.get(
+                "network_guard"
+            ):
+                raise RuntimeError("Binaire de contrôle réseau non vérifié")
+    return restricted
+
+
+def shell_environment():
+    if (
+        not active
+        or not rights.exists()
+        or json.loads(rights.read_text())["profile"] != "full"
+    ):
+        return {}
+    # La session du Mac est réservée au shell. Seules les sondes de
+    # disponibilité du daemon utilisent également le chemin de la CLI.
+    private = [
+        V,
+        Path(str(V) + "Sync"),
+        B / "master",
+        B / "backups",
+        B / "telegram",
+        B / "logs",
+        B / "tmp/parity07",
+        B / "bin",
+        B / "service.py",
+        B / "whatsapp.sparsebundle",
+        rights,
+        R / "config",
+        R / "state",
+        R / "data/mcp-data",
+        R / "data/mcp.d",
+        R / "data/hooks.d",
+        R / "data/secrets.enc",
+        R / "data/penelope.db",
+        R / "data/penelope.db-wal",
+        R / "data/penelope.db-shm",
+    ]
+    if any(os.pathsep in str(p) for p in private):
+        raise RuntimeError("Chemin ambigu")
+    return {
+        "PENELOPE_SHELL_HOME": str(H),
+        "PENELOPE_SHELL_PROTECT": os.pathsep.join(map(str, private)),
+        "GH_CONFIG_DIR": str(H / ".config/gh"),
+    }
+
+
 bot = (B / "telegram/enabled").is_file()
 jobs = (
     ["mlx", "audio", "telegram", "daemon", "surface"]
@@ -269,9 +339,8 @@ def start(job):
             values["PENELOPE_MLX_TOOLS"] = "1"
         if active and job == "daemon":
             values["PATH"] += f":{H}/.local/bin:{H}/go/bin:{H}/.cargo/bin"
-            values["PENELOPE_DISABLED_TOOLS"] = (
-                "shell_exec,config_set,git_push,git_clone,workflow_start,workflow_control,read_terminal"
-            )
+            values["PENELOPE_DISABLED_TOOLS"] = exclusions()
+            values.update(shell_environment())
             values["npm_config_offline"] = "true"
         if job == "telegram":
             # Le trousseau de la session GUI doit rester accessible au seul pont.

@@ -1,4 +1,4 @@
-"""Transfert GUI des seuls secrets référencés par les connecteurs du MBP."""
+"""Transfert GUI des secrets référencés et, sur demande, du coffre personnel."""
 
 import json
 import os
@@ -59,7 +59,11 @@ def main():
     have = set(rpc("secret.list"))
     durable = set(sys.argv[1:])
     stats = {}
-    for key in sorted(set(required(service.V))):
+    keys = set(required(service.V))
+    if "--personal" in durable:
+        names = json.loads((service.V / "secret-names.json").read_text())
+        keys.update(k for k in names if k.startswith(("ci.", "secret-")))
+    for key in sorted(keys):
         if key in have:
             stats[key] = "présent"
             continue
@@ -108,4 +112,8 @@ if __name__ == "__main__":
         subprocess.SubprocessError,
     ) as error:
         report = {"error": type(error).__name__}
+    if "--personal" in sys.argv:
+        from collections import Counter
+
+        report = dict(Counter(report.values()))
     Path(__file__).with_suffix(".result").write_text(json.dumps(report))

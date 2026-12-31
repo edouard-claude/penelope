@@ -13,7 +13,7 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
-def run(*args, password=False):
+def run(*args, password=False, purpose=b"whatsapp"):
     key = None
     if password:
         path = B / "master"
@@ -24,7 +24,7 @@ def run(*args, password=False):
         master = path.read_bytes()
         require(len(master) == 32, "Clé inattendue")
         key = (
-            hmac.digest(master, b"penelope-v2/volume/whatsapp/v1", "sha256")
+            hmac.digest(master, b"penelope-v2/volume/" + purpose + b"/v1", "sha256")
             .hex()
             .encode()
             + b"\0"

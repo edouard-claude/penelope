@@ -30,6 +30,6 @@ La portée reste sur le MBP dans ~/.local/penelope-v2/telegram/captions.json, av
 
 ## Profil actif du MBP
 
-La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Le catalogue natif écarte le shell, la lecture du terminal, la modification de configuration, le clonage, le push et le lancement ou contrôle des workflows. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
+La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Depuis le rapprochement du 31 décembre, le propriétaire a activé le shell local en profil full sur le MBP. Le réseau reste soumis aux autorisations par appel. Le push natif, la lecture du terminal et le moteur de workflows V1 restent hors catalogue. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
 
 Les autorisations de compte se renouvellent depuis la fiche du serveur dans le menu MCP de Telegram, bouton « 🔐 Autoriser ». Après retour du fournisseur, suivre la carte du bot. Utiliser une conversation privée. Le service X reste désactivé. La session WhatsApp a été transférée sur le MBP dans un volume chiffré distinct. Aucun secret ne doit être partagé dans une conversation.

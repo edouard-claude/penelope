@@ -43,7 +43,7 @@ export CARGO_TARGET_DIR="$base/build"
 cargo build --locked --offline -p penelope-cli -p penelope-companion --features penelope-companion/host
 cp "$CARGO_TARGET_DIR/debug/penelope" "$base/bin/penelope-v2"
 cp "$CARGO_TARGET_DIR/debug/penelope-companion" "$base/bin/"
-cp scripts/v2/{service.py,surface.py,migrate.py,import.sql,migration,wifi.py,models.py,qwen.py,captions.py,telegram.py,transfer.py} "$base/"
+cp scripts/v2/{service.py,surface.py,migrate.py,import.sql,migration,wifi.py,models.py,qwen.py,captions.py,telegram.py,transfer.py,credentials.py,volume.py,port.py,parity.py,preserve.py,finish.py,cli_probe.py,youtube.md} "$base/"
 chmod 700 "$base"/{service.py,wifi.py,migration,transfer.py}
 swiftc scripts/v2/pair.swift -o "$base/bin/pair-v2"
 "$base/bin/penelope-v2" --home "$root" v2-init --json

@@ -508,7 +508,11 @@ fn profiles_follow_the_configuration() {
         penelope_platform::ProfileKind::WorkspaceWrite
     );
     assert!(profile_for("workspace-write", ws, true).allow_network);
-    assert!(!profile_for("full", ws, false).enforced());
+    assert_eq!(
+        profile_for("full", ws, false).enforced(),
+        cfg!(target_os = "macos")
+    );
+    assert!(!profile_for("full", ws, true).enforced());
 }
 
 #[tokio::test]

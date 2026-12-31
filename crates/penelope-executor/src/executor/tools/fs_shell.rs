@@ -251,7 +251,28 @@ impl NativeToolExecutor {
                 let mut roots = self.workspaces();
                 roots.push(penelope_app::helpers::vault_dir(s));
                 profile.hide = penelope_tools::hide::regexes(&roots, &cfg.sandbox.hide);
-                let shell = shell_override(&cfg.tools.shell);
+                // Le profil du compte est spécifique au shell local. Les
+                // connecteurs et le daemon gardent leur HOME isolé.
+                let mut shell = shell_override(&cfg.tools.shell);
+                if remote.is_none()
+                    && cfg.sandbox.default_profile == "full"
+                    && let Some(home) = std::env::var_os("PENELOPE_SHELL_HOME")
+                {
+                    let paths = std::env::var_os("PENELOPE_SHELL_PROTECT")
+                        .ok_or_else(|| ToolError::Denied("Profil du compte incomplet".into()))?;
+                    profile.deny_read = std::env::split_paths(&paths).collect();
+                    if !std::path::Path::new(&home).is_absolute()
+                        || profile.deny_read.is_empty()
+                        || profile.deny_read.iter().any(|p| !p.is_absolute())
+                    {
+                        return Err(ToolError::Denied("Chemin de profil invalide".into()));
+                    }
+                    let (program, args) =
+                        shell.unwrap_or_else(penelope_platform::process::default_shell);
+                    let mut prefix = vec![format!("HOME={}", home.to_string_lossy()), program];
+                    prefix.extend(args);
+                    shell = Some(("/usr/bin/env".into(), prefix));
+                }
                 // Secrets collés demandés par l'appel (#352) : lus au magasin, caviardés,
                 // passés en variables ; la commande n'en écrit que le nom.
                 let wanted = penelope_tools::secret_env::requested(args)?;

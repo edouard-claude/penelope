@@ -1,4 +1,20 @@
-# Telegram sur le MacBook Pro
+# Migration du profil local V2
+
+## Contrôle d’une reprise active
+
+La copie passive des historiques laisse les effets suspendus. Après autorisation du transfert actif, arrêt de V1 et reprise du canal, des connecteurs, du coffre et des tâches, exécuter `./migration complete` dans le dossier d’installation privé V2. Sur un profil déjà repris, cette commande vérifie la reprise sans rejouer le transfert. `./migration check` et `./migration audit` contrôlent le profil actif. Une sortie 2 signale une dépendance CLI non validée. Une exception signale une vérification impossible ou un conflit. Conserver la liste des écarts même si les contrôles passent.
+
+Avant une reprise, utiliser `credentials.py --personal` dans la session graphique autorisée pour les secrets personnels et CI en complément des connecteurs. Les clés déjà présentes sont conservées. Les références des services propres au profil, du canal, du stockage distant et des services désactivés sont traitées séparément. Ne jamais copier les valeurs dans un fichier de configuration. La V2 exige son propre fournisseur de sauvegarde.
+
+Le script `preserve.py` conserve une image chiffrée de la source arrêtée dans `backups/heritage`. Garder aussi la clé maître V2. Les fichiers ordinaires sont vérifiés par empreinte. Les liens sont décrits sans être suivis. La copie SQLite intègre le WAL par l’API de sauvegarde et passe le contrôle d’intégrité. Les exécutions passées, les messages techniques et les données retirées restent consultables hors exécution dans la copie. Ne jamais restaurer une ancienne file d’envoi sur un consommateur actif.
+
+Le rapprochement refuse une table ou une racine inconnue, un conflit de compétence, un secret non classé ou une tâche qui change de destination. Il compare la portée et les arguments des autorisations, les sessions des deux côtés et les contrats MCP. Une autorisation révoquée ou liée à un autre fil ne se réactive pas. Les droits de publication exclus du transfert restent inactifs. Les changements de contrat attendent une nouvelle décision. Le moteur de workflows V1 a été retiré de V2. Ses définitions sont conservées, sans lancement.
+
+Le profil initial garde le shell fermé. La reprise des autorisations active le profil workspace-write. Le passage au compte macOS nécessite l’accord du propriétaire, un binaire signé et vérifié avec filtrage réseau et un profil local explicite. La commande de déploiement est `python3.14 -B finish.py account CHEMIN_ABSOLU_DU_BINAIRE SHA256_VALIDÉ` depuis le dossier privé des scripts préparés. Elle sauvegarde le lanceur, la configuration et le binaire avant l’arrêt. Sur le MBP, seul le shell local reçoit le dossier personnel. Le profil full donne un large accès aux fichiers et au trousseau. La V1, la clé maître et plusieurs répertoires internes restent protégés. Le contrôle par empreinte refuse un remplacement de binaire non validé. Pour une mise à jour, valider à nouveau le filtrage avant de modifier l’empreinte.
+
+Les commandes `gh` et `glab` sont testées en lecture dans la session graphique, avec le profil réseau approuvé. La sonde utilise la route Tailscale privée du propriétaire si elle est configurée dans `telegram/cli-route.json`. Ce fichier contient l’hôte GitLab, le nœud et le chemin de la socket. Aucune de ces valeurs ne figure dans la revue. Une vérification depuis SSH seul peut échouer faute d’accès au trousseau. Vérifier d’abord la session graphique avant de redemander une autorisation Cloudflare.
+
+## Telegram sur le MacBook Pro
 
 Le transfert est réservé au profil local V2 du MBP, après accord pour suspendre le daemon V1 et ses tâches. L’installation seule ne l’active jamais. La V1 demeure installée. La V2 reprend le bot par interrogation longue, avec le propriétaire, les conversations autorisées, les fils actifs et le curseur de la V1. La migration des historiques reste une opération distincte.
 
@@ -30,7 +46,7 @@ La portée reste sur le MBP dans ~/.local/penelope-v2/telegram/captions.json, av
 
 ## Profil actif du MBP
 
-La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Le catalogue natif écarte le shell, la lecture du terminal, la modification de configuration, le clonage, le push et le lancement ou contrôle des workflows. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
+La sélection de modèle reste locale. Le modèle standard est Qwen3.5 9B 4 bits. Le profil autorise les outils MLX seulement après transfert exclusif. Depuis le rapprochement du 31 décembre, le propriétaire a activé le shell local en profil full sur le MBP. Le réseau reste soumis aux autorisations par appel. Le push natif, la lecture du terminal et le moteur de workflows V1 restent hors catalogue. Un retour au modèle 1,7B nécessite de réduire le contexte à 40 960.
 
 Les autorisations de compte se renouvellent depuis la fiche du serveur dans le menu MCP de Telegram, bouton « 🔐 Autoriser ». Après retour du fournisseur, suivre la carte du bot. Utiliser une conversation privée. Le service X reste désactivé. La session WhatsApp a été transférée sur le MBP dans un volume chiffré distinct. Aucun secret ne doit être partagé dans une conversation.
 

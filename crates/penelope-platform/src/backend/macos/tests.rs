@@ -470,3 +470,41 @@ fn inventory_serializes_concurrent_updates() {
     std::fs::remove_file(&store.index).unwrap();
     assert!(store.list().is_err());
 }
+
+#[test]
+fn full_shell_respects_network_and_private_files() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("private");
+    std::fs::write(&secret, "test").unwrap();
+    let run = |network: bool, program: &str, args: &[String]| {
+        let mut profile = Profile::full().with_network(network);
+        profile.deny_read.push(secret.clone());
+        assert!(profile.enforced());
+        let wrapped = sandbox_wrapper(&profile, Path::new(program), args).unwrap();
+        std::process::Command::new(wrapped.program)
+            .args(wrapped.args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let args = [
+        "-z".into(),
+        "-w".into(),
+        "1".into(),
+        "127.0.0.1".into(),
+        port,
+    ];
+    assert!(!run(false, "/usr/bin/nc", &args));
+    assert!(run(true, "/usr/bin/nc", &args));
+    for network in [false, true] {
+        assert!(!run(
+            network,
+            "/bin/cat",
+            &[secret.to_string_lossy().into_owned()]
+        ));
+        assert!(run(network, "/bin/echo", &["test".into()]));
+    }
+}
