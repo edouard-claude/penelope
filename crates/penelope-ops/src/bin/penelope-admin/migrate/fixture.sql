@@ -1,0 +1,22 @@
+    create table schema_migrations(version);
+    insert into schema_migrations values ('0032_memory_evidence');
+    create table schedules(id,kind,spec,target,state,last_run,next_run,runs);
+    insert into schedules values ('daily','cron','08:00 Europe/Paris','notify','active','2020','2021',1),
+      ('paused','watch_file','UTC','notify','paused',null,null,0);
+    create table kv(k,v);
+    insert into kv values('mission.example','{"state":"running"}');
+    create table effects(id,kind,state,attempts,created_at,updated_at);
+    insert into effects values ('one','notify','completed',1,'2021','2021'),('two','send','unknown',1,'2021','2021');
+    create table workflow_runs(id,state,started_at,finished_at);
+    create table mcp_servers(name,transport,state,tool_count,calls);
+    create table approval_requests(id,kind,risk,state,created_at,decided_at);
+    create table policies(id,scope,decision,created_at,hits,revoked_at);
+    create table skills(name,version,body_hash,updated_at,valid);
+    create table sessions(id,kind,title,created_at,updated_at,parent_id,state,closed_at,tg_topic_id);
+    insert into sessions values ('s_01234567890123456789012345','chat','Test','2021','2021',null,'active',null,null);
+    create table messages(session_id,seq,role,content,sealed,compacted,tokens_est,ts,episode);
+    insert into messages select id,1,'user','{"blocks":[{"type":"text","text":"Test"}]}',0,0,1,'2021',0 from sessions;
+    create table mem_entries(uid,statut,retired_at,projet,text,slug);
+    insert into mem_entries values ('test','active',null,null,'Projet lundi','abc'),('deleted','active',1,null,'oublié','xyz');
+    create table mem_provenance(uid,observed_at,session_id,origin,supersedes_uid);
+    insert into mem_provenance select uid,'2021-01-01T00:00:00Z',null,'agent',null from mem_entries;

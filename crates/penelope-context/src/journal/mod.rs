@@ -11,6 +11,7 @@
 //! ce que le modèle a lu.
 
 mod build;
+pub mod legacy;
 mod payload;
 #[cfg(test)]
 mod tests;

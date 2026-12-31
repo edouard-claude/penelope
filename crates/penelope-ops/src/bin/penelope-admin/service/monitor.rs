@@ -57,12 +57,12 @@ async fn sample(app: &Installation, now: i64) -> Result<Value> {
                 3,
             )
             .await
-            {
-                let out = String::from_utf8_lossy(&bytes);
-                let mut fields = out.split_whitespace();
-                svc["rss_kib"] = json!(fields.next().and_then(|s| s.parse::<u64>().ok()));
-                svc["cpu_pct"] = json!(fields.next().and_then(|s| s.parse::<f64>().ok()));
-            }
+        {
+            let out = String::from_utf8_lossy(&bytes);
+            let mut fields = out.split_whitespace();
+            svc["rss_kib"] = json!(fields.next().and_then(|s| s.parse::<u64>().ok()));
+            svc["cpu_pct"] = json!(fields.next().and_then(|s| s.parse::<f64>().ok()));
+        }
         if svc["ready"] != true {
             errors.push(job)
         }

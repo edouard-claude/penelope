@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+mod migrate;
 mod service;
 mod snapshot;
 mod surface;
@@ -19,6 +20,15 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Reconcile an offline V1 database. Dry run unless an encrypted backup is requested.
+    Migrate {
+        source: PathBuf,
+        profile: PathBuf,
+        #[arg(long, requires = "key")]
+        apply: Option<PathBuf>,
+        #[arg(long, requires = "apply")]
+        key: Option<PathBuf>,
+    },
     Service {
         operation: String,
         targets: Vec<String>,
@@ -90,6 +100,12 @@ fn integrity(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Args::parse().action {
+        Action::Migrate {
+            source,
+            profile,
+            apply,
+            key,
+        } => migrate::run(&source, &profile, apply.zip(key))?,
         Action::Service { operation, targets } => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
