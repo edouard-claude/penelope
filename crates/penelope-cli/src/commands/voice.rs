@@ -66,7 +66,7 @@ impl Audio {
         let (cfg, _) =
             penelope_kernel::Config::read(&std::fs::read_to_string(platform.dirs.config_file())?)?;
         cfg.validate_local_voice()?;
-        anyhow::ensure!(cfg.local_only(), "la voix exige local_only ou offline");
+        anyhow::ensure!(cfg.local_audio(), "STT et TTS locaux requis");
         let requested = if let Some(thread) = web_thread {
             Some(transport::bind_thread(&home, &socket, thread).await?)
         } else if args.duplex {

@@ -68,8 +68,10 @@ impl TelegramGateway {
         if let Some(mode) = view["hybrid"].as_str() {
             for (label, cmd) in [
                 ("MLX", "Repasse sur MLX."),
-                ("OpenRouter", "Passe sur OpenRouter."),
-                ("Une demande", "Utilise OpenRouter pour cette demande."),
+                ("Dialogue OpenRouter", "Dialogue OpenRouter"),
+                ("Auto", "Routage automatique"),
+                ("Export avec aperçu", "Passe sur OpenRouter."),
+                ("Un seul export", "Utilise OpenRouter pour cette demande."),
             ] {
                 if mode != "balanced" && label != "MLX" {
                     continue;

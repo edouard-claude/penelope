@@ -150,6 +150,24 @@ def denied():
     ]
 
 
+def inference_allowed(cfg):
+    hybrid = cfg["models"]["routing"]["hybrid"]
+    cloud = cfg["providers"]["openrouter"]
+    if hybrid["mode"] in ("local_only", "offline"):
+        return not cloud["enabled"]
+    return (
+        active
+        and hybrid["mode"] == "balanced"
+        and cloud["enabled"] is True
+        and cloud.get("base_url", "https://openrouter.ai/api/v1").rstrip("/")
+        == "https://openrouter.ai/api/v1"
+        and hybrid.get("cloud", "").startswith("openrouter:")
+        and hybrid.get("max_usd_per_million", 0) > 0
+        and bool(hybrid.get("export_projects"))
+        and not cfg["providers"].get("codex", {}).get("enabled", False)
+    )
+
+
 def guard():
     if (
         R.resolve() != R
@@ -182,8 +200,7 @@ def guard():
             raise RuntimeError("Définitions MCP modifiées")
     cfg = tomllib.loads((R / "config/config.toml").read_text())
     if (
-        cfg["models"]["routing"]["hybrid"]["mode"] != "local_only"
-        or cfg["providers"]["openrouter"]["enabled"]
+        not inference_allowed(cfg)
         or cfg["webhooks"]["listen"]
         or cfg["providers"]["local"]["base_url"] != "http://127.0.0.1:18282/v1"
         or cfg["providers"]["extra"]["audio"]["base_url"] != "http://127.0.0.1:18283/v1"

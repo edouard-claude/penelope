@@ -6,7 +6,7 @@ La [distribution standard](../install-headless.md) concerne V1. Pour évaluer V2
 
 Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Homebrew, Python 3.14, Rust 1.98, Xcode, dx, caches Cargo et archive WebRTC déjà disponibles. Prévoir plus de 60 Gio libres. Les environnements mlx-lm et mlx-audio et les instantanés du [profil Qwen](QWEN.md), de transcription et de synthèse doivent exister. Vérifier la liste exacte dans le script avant toute exécution. Cette recette crée une application signée localement et une clé privée distincte. Elle ne remplace aucune installation et ne lance aucun service. En cas d'interruption, examiner les destinations partielles avant toute reprise.
 
-Le profil d’exemple est local uniquement. Le moteur hybride générique peut aussi préparer un envoi OpenRouter autonome, sous conditions et après accord explicite. Le lanceur de coexistence l’interdit. Les réglages Codex ne branchent aucun transport conversationnel dans le daemon V2.
+Le profil d’exemple est local uniquement. Le lanceur passif reste confiné. Sur un profil actif, le [dialogue hybride](#inférence) exige une configuration explicite. Les réglages Codex ne branchent aucun transport conversationnel dans le daemon V2.
 
 ## Démarrage passif
 
@@ -28,7 +28,7 @@ Le statut doit indiquer le profil ci-dessus et quatre services prêts. Le marque
 2. Dans un fil existant, saisir `/projet :créer Atelier`, puis `/projet :liste` et `/projet :lier IDENTIFIANT`. Utiliser `/projet :détacher` pour quitter le projet. Examiner `/projet :chercher Atelier`, `/projet :candidats` et la provenance avant de confirmer un souvenir.
 3. Utiliser Missions puis Nouvelle mission ou préparer `/mission Vérifier le projet --check cargo test`. Relire le contrôle avant confirmation. `/mission status` et `/mission stop` concernent le fil. Garder l’autonomie arrêtée en coexistence. Aucun rappel importé ne doit sonner.
 4. Consulter les approbations et l’Inbox. `/projet :veille liste`, `/projet :veille inbox` et `/projet :veille stop` permettent d’inspecter et de suspendre. Pour arrêter aussi tout travail local, fermer les interfaces et arrêter les services.
-5. Dans les réglages des modèles, conserver le routage local et les alias sur `local:default_model`. Le [sélecteur local](QWEN.md) agit sur tous les fils. Une sélection par message est refusée. Le Web et le téléphone donnent accès au dialogue et à un sous-ensemble des commandes.
+5. Dans les réglages des modèles, conserver le routage local et les alias sur `local:default_model`. Le [sélecteur local](QWEN.md) agit sur tous les fils. Un alias local du fil choisit un endpoint déjà configuré, sans charger un autre modèle. Le Web et le téléphone donnent accès au dialogue et à un sous-ensemble des commandes.
 
 ## Voix et iPhone
 
@@ -53,3 +53,62 @@ Lancer une ligne à la fois. Les journaux peuvent contenir des données privées
 ```
 
 `disable` décharge les jobs temporaires. Aucun LaunchAgent de connexion n’est installé. Pour revenir à V1, fermer aussi l’accès Wi-Fi, quitter Voix et Pénélope V2, puis ouvrir Pénélope habituelle. Aucun transfert de compte n’est nécessaire.
+
+## Inférence
+
+Le profil livré conserve MLX, ses créneaux et les alias Qwen. Les modes `local_only` et `offline` interdisent le catalogue réseau et le dialogue distant. Les connecteurs gardent leur propre politique. Le lanceur passif reste local. Une mise à jour ne crée aucun droit.
+
+Pour un essai ultérieur avec le binaire et le lanceur de cette révision, partir d’un profil actif de test. Conserver ses tables de ressources, ses alias, les protections réseau et ses limites de dépense. Utiliser le magasin du profil avec `penelope --home "$r" secret set openrouter_api_key`. Remplacer les deux tables dans `config/config.toml`, adapter le modèle aux deux endroits, le projet, le fil, la date et le plafond. Une clé ne doit jamais figurer en clair dans le fichier. Recharger la configuration via `penelope --home "$r" config reload` et vérifier le statut. L’ancien lanceur installé refuse encore le profil hybride. Aucune réinstallation des données ou des modèles n’est nécessaire.
+
+```toml
+# Fragment pour un profil actif de test. Remplacer les tables correspondantes.
+# Modèle fictif et droit expiré. Définir une échéance UTC en millisecondes.
+[providers.openrouter]
+enabled = true
+api_key = "${SECRET:openrouter_api_key}"
+base_url = "https://openrouter.ai/api/v1"
+
+[models.routing.hybrid]
+mode = "balanced"
+local = "local:default_model"
+cloud = "openrouter:vendor/model"
+max_usd_per_million = 5.0
+export_projects = ["personal"]
+prefer_cloud = false
+
+[[models.routing.hybrid.grants]]
+project = "personal"
+model = "openrouter:vendor/model"
+endpoint = "https://openrouter.ai/api/v1"
+session = "SESSION_DE_TEST"
+expires_ms = 1
+max_call_usd = 0.30
+history = true
+tools = []
+results = []
+transcripts = false
+children = false
+autonomous = false
+fallback = false
+```
+
+Dans un fil, utiliser `penelope --home "$r" session model status --session "$sid"`. Remplacer `status` par l’une des valeurs suivantes. Les commandes textuelles fonctionnent aussi sur le canal propriétaire. Le sélecteur Mac et iPhone appairé expose les choix courants.
+
+| Choix | Portée |
+|---|---|
+| `refresh` | GET public manuel du catalogue sans authentification. Les prix expirent après une heure. |
+| `mlx`, `alias:main` | Retour local et attente MLX, ou alias de conversation sur la boucle locale. |
+| `dialogue`, `dialogue-once` | Dialogue OpenRouter pour le fil ou le prochain message écrit. Le choix seul ne donne aucun droit. |
+| `openrouter`, `once` | Export réduit pour chaque message ou le prochain. Relire puis autoriser le devis unique sous 120 secondes. |
+| `mission-cloud`, `mission-local` | Objectif de la mission active, lié à son identifiant. Le distant exige `autonomous`. |
+| `auto-safe` | MLX en premier. Sur saturation, contexte estimé trop grand ou échec de sonde locale, repli avant départ si `fallback` et droit valide. Sinon voie locale. |
+| `auto-tools` | Pour un travail outillé, exiger les capacités déclarées et, si repli, des outils explicitement autorisés. |
+| `ask`, `refuse` | Sur le même constat, proposer un choix explicite ou arrêter avant envoi. Renvoyer la demande après sélection. |
+| `private` | Verrou local persistant pour le projet. Le choix d’un fournisseur ne le lève pas. |
+| `codex` | Signale l’indisponibilité sans remplacer l’abonnement par une API payante. |
+
+Un droit appartient au profil propriétaire. Omettre `session` étend le droit au projet. Ajouter `mission` pour le borner à un identifiant. Les droits qui se chevauchent sont refusés. Retirer le droit et recharger pour le révoquer. Revenir sur MLX invalide les choix distants du fil. Une requête partie reste potentiellement facturable. Aucun rejeu automatique du dialogue distant. La réservation commune couvre la fenêtre entière en entrée et le maximum de sortie. Un coût absent est compté au plafond. Une réponse perdue appelle un rapprochement manuel.
+
+Le dialogue transmet le texte direct et, si `history`, uniquement les échanges déjà autorisés encore présents dans le fil. La compaction reste locale. Les plus anciens extraits sont retirés si nécessaire. Les médias, consignes internes, rappels mémoire et données marquées sensibles restent locaux. Les détecteurs de secrets ne sont pas infaillibles. Ne saisir que du contenu exportable. `tools` autorise les schémas nommés et `results` leurs résultats filtrés. Les décisions d’exécution restent locales. Un enfant distant exige en plus `children`, `autonomous`, l’outil `sub_agent_spawn` et une délégation unique du parent vers la même cible. Le mode voix permet STT et TTS locaux avec le dialogue distant sur transcription finale en direct si `transcripts` est actif. Aucun audio brut ne part vers OpenRouter.
+
+L’[authentification Codex](https://developers.openai.com/codex/auth/) ne documente pas de droit générique au backend historique via un abonnement. [App Server](https://developers.openai.com/codex/app-server/) pilote des fils et tours Codex. Son adoption demanderait une décision sur la boucle d’agent et les outils. Il n’existe donc aucun interrupteur de dialogue Codex validé pour cette version.

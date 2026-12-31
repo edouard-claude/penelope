@@ -534,7 +534,7 @@ impl TelegramGateway {
         }
         let prepare = async {
             if self.daemon.provider_override_active().is_none()
-                && (!cfg.local_only() || !cfg.loopback_model(&voice::tts_model(&cfg)))
+                && !cfg.loopback_model(&voice::tts_model(&cfg))
             {
                 return None;
             }

@@ -216,6 +216,16 @@ fn session_route(cmd: &SessionCmd) -> (&'static str, Value) {
         SessionCmd::Model { alias, session } => {
             let command = match alias.as_deref() {
                 Some("mlx") => Some("Repasse sur MLX."),
+                Some("dialogue") => Some("Dialogue OpenRouter"),
+                Some("dialogue-once") => Some("OpenRouter pour un tour"),
+                Some("ask") => Some("Demande avant repli"),
+                Some("refuse") => Some("Local sans attente"),
+                Some("auto-tools") => Some("Routage avec outils"),
+                Some("auto-safe") => Some("Routage automatique"),
+                Some("mission-cloud") => Some("Mission OpenRouter"),
+                Some("mission-local") => Some("Mission MLX"),
+                Some("private") => Some("Garde ce projet exclusivement local"),
+                Some("codex") => Some("Passe sur Codex"),
                 Some("openrouter") => Some("Passe sur OpenRouter."),
                 Some("once") => Some("Utilise OpenRouter pour cette demande."),
                 Some("refresh") => Some("Actualiser les modèles OpenRouter"),
