@@ -2,7 +2,7 @@
 
 # Pénélope
 
-**V2 en revue, installation séparée.** Suivre la [prise en main](docs/v2/PRISE-EN-MAIN.md), la [migration sélective](docs/v2/MIGRATION.md) et le [retour à la V1](docs/v2/ROLLBACK.md). Le profil fourni utilise MLX. Le [routage hybride](docs/v2/PRISE-EN-MAIN.md#inférence) distingue le dialogue OpenRouter avec droits bornés et l’export unique avec aperçu. Le daemon V2 ne propose pas Codex pour le dialogue. Les commandes de distribution, la relève distante et les exemples ci-dessous décrivent la V1.
+**V2 en revue, installation séparée.** Suivre la [prise en main](docs/v2/PRISE-EN-MAIN.md), la [migration sélective](docs/v2/MIGRATION.md) et le [retour arrière](docs/v2/ROLLBACK.md). Les binaires Cargo et le compagnon fonctionnent sans Python. Le profil fourni cible un endpoint local compatible MLX. Les [moteurs MLX](docs/v2/QWEN.md) restent facultatifs. Le [routage hybride](docs/v2/PRISE-EN-MAIN.md#inférence) distingue le dialogue OpenRouter avec droits bornés et l’export unique avec aperçu. Le daemon V2 ne propose pas Codex pour le dialogue. Les commandes de distribution, la relève distante et les exemples ci-dessous décrivent la V1.
 
 [![CI](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml/badge.svg)](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/v/release/edouard-claude/penelope?label=version)](https://github.com/edouard-claude/penelope/releases/latest)

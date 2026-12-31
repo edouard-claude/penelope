@@ -4,7 +4,9 @@
 
 La [distribution standard](../install-headless.md) concerne V1. Pour évaluer V2 sur un Mac de test, placer les deux dépôts voisins `penelope` et `penelope-ui` sur leurs branches v2 compatibles. Le cœur utilisé par la CI de l’interface est épinglé dans son workflow. Ne pas associer des générations différentes.
 
-Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Homebrew, Python 3.14, Rust 1.98, Xcode, dx, caches Cargo et archive WebRTC déjà disponibles. Prévoir plus de 60 Gio libres. Les environnements mlx-lm et mlx-audio et les instantanés du [profil Qwen](QWEN.md), de transcription et de synthèse doivent exister. Vérifier la liste exacte dans le script avant toute exécution. Cette recette crée une application signée localement et une clé privée distincte. Elle ne remplace aucune installation et ne lance aucun service. En cas d'interruption, examiner les destinations partielles avant toute reprise.
+Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Rust 1.98, Xcode, dx, caches Cargo et archive WebRTC déjà disponibles. Prévoir plus de 60 Gio libres. Cette recette crée une application signée localement et une clé privée distincte. Elle ne remplace aucune installation et ne lance aucun service. En cas d’interruption, examiner les destinations partielles avant toute reprise.
+
+Pour les seuls binaires, lancer `cargo build --locked -p penelope-cli -p penelope-gateway-telegram -p penelope-companion --features penelope-companion/host`. Aucun interpréteur ni poids requis. Pour dialoguer en mode passif, fournir un endpoint compatible sur 127.0.0.1:18282/v1 ou préparer [MLX](QWEN.md). La voix exige un endpoint audio sur le port 18283. Pour un profil autonome hors coexistence, utiliser le CLI avec `--home` et le fournisseur HTTP configuré, sans installer ces moteurs.
 
 Le profil d’exemple est local uniquement. Le lanceur passif reste confiné. Sur un profil actif, le [dialogue hybride](#inférence) exige une configuration explicite. Les réglages Codex ne branchent aucun transport conversationnel dans le daemon V2.
 
@@ -15,12 +17,12 @@ Avant tout [transfert exclusif](TELEGRAM.md), V1 reste responsable des envois et
 ```sh
 b="$HOME/.local/penelope-v2"
 r="$HOME/.penelope-v2-local"
-"$b/service.py" start
-"$b/service.py" status
+"$b/bin/penelope-admin" service start
+"$b/bin/penelope-admin" service status
 open "$HOME/Applications/Pénélope V2.app"
 ```
 
-Le statut doit indiquer le profil ci-dessus et quatre services prêts. Le marqueur `.penelope-v2` contient 2. Les données et la configuration sont sous `$r/data` et `$r/config`. L’application V1 conserve son nom et son emplacement.
+Vérifier le daemon et la surface. Les moteurs externes apparaissent seulement si configurés. Le marqueur `.penelope-v2` contient 2. Les données et la configuration sont sous `$r/data` et `$r/config`. L’application V1 conserve son nom et son emplacement.
 
 ## Premier essai
 
@@ -45,11 +47,11 @@ PENELOPE_SECRETS=file PENELOPE_MASTER_KEY_FILE="$b/master" "$b/bin/penelope-v2" 
 Lancer une ligne à la fois. Les journaux peuvent contenir des données privées. Ne pas appliquer les recommandations de doctor destinées au service de production.
 
 ```sh
-"$b/service.py" logs
-"$b/service.py" doctor
-"$b/service.py" restart
-"$b/service.py" stop
-"$b/service.py" disable
+"$b/bin/penelope-admin" service logs
+"$b/bin/penelope-admin" service doctor
+"$b/bin/penelope-admin" service restart
+"$b/bin/penelope-admin" service stop
+"$b/bin/penelope-admin" service disable
 ```
 
 `disable` décharge les jobs temporaires. Aucun LaunchAgent de connexion n’est installé. Pour revenir à V1, fermer aussi l’accès Wi-Fi, quitter Voix et Pénélope V2, puis ouvrir Pénélope habituelle. Aucun transfert de compte n’est nécessaire.
@@ -58,7 +60,7 @@ Lancer une ligne à la fois. Les journaux peuvent contenir des données privées
 
 Le profil livré conserve MLX, ses créneaux et les alias Qwen. Les modes `local_only` et `offline` interdisent le catalogue réseau et le dialogue distant. Les connecteurs gardent leur propre politique. Le lanceur passif reste local. Une mise à jour ne crée aucun droit.
 
-Pour un essai ultérieur avec le binaire et le lanceur de cette révision, partir d’un profil actif de test. Conserver ses tables de ressources, ses alias, les protections réseau et ses limites de dépense. Utiliser le magasin du profil avec `penelope --home "$r" secret set openrouter_api_key`. Remplacer les deux tables dans `config/config.toml`, adapter le modèle aux deux endroits, le projet, le fil, la date et le plafond. Une clé ne doit jamais figurer en clair dans le fichier. Recharger la configuration via `penelope --home "$r" config reload` et vérifier le statut. L’ancien lanceur installé refuse encore le profil hybride. Aucune réinstallation des données ou des modèles n’est nécessaire.
+Pour un essai ultérieur avec le binaire et le lanceur de cette révision, partir d’un profil actif de test. Conserver ses tables de ressources, ses alias, les protections réseau et ses limites de dépense. Utiliser le magasin du profil avec `penelope --home "$r" secret set openrouter_api_key`. Remplacer les deux tables dans `config/config.toml`, adapter le modèle aux deux endroits, le projet, le fil, la date et le plafond. Une clé ne doit jamais figurer en clair dans le fichier. Recharger la configuration via `penelope --home "$r" config reload` et vérifier le statut. Aucune réinstallation des données ou des modèles n’est nécessaire.
 
 ```toml
 # Fragment pour un profil actif de test. Remplacer les tables correspondantes.
