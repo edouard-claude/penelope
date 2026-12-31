@@ -153,6 +153,7 @@ impl AgentLoop {
                 .await?
             {
                 Ok(called) => called,
+                Err(_) if spec.cancel.is_cancelled() => return Ok(TurnOutcome::Cancelled),
                 Err(failure) => {
                     match self
                         .recover(spec, conv, failure, &mut recovery, sent_images)
