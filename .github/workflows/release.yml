@@ -375,10 +375,10 @@ jobs:
             fi
             echo
             echo '```bash'
-            echo 'dir=$(mktemp -d)'
+            echo "dir=\$(mktemp -d)"
             echo "tar -xzf penelope-cli-${VERSION}-macos-universal.tar.gz -C \"\$dir\""
-            echo 'mv "$dir/penelope" "$dir/penelope-v2"'
-            echo '"$dir/penelope-v2" --version'
+            echo "mv \"\$dir/penelope\" \"\$dir/penelope-v2\""
+            echo "\"\$dir/penelope-v2\" --version"
             echo '```'
             echo
             echo "Le détail complet, et ce qui manque encore : voir \`docs/progress.md\`."
