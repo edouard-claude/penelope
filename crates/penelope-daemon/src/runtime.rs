@@ -393,7 +393,7 @@ impl Core {
                 cfg.telegram.mode.clone()
             },
             runners_alive: self.tasks.alive("runner-") as u64,
-            runners_expected: cfg.runners.count.max(4) as u64,
+            runners_expected: cfg.runners.count as u64,
             outbox_failed: s
                 .store
                 .read(|c| {

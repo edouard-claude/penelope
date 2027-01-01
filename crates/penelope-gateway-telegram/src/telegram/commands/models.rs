@@ -97,6 +97,17 @@ impl TelegramGateway {
                         }
                     }
                 }
+                [name] if matches!(name.to_ascii_lowercase().as_str(),"codex"|"codex-once"|"mlx") => {
+                    let cmd=match name.to_ascii_lowercase().as_str(){
+                        "codex" => "Passe sur Codex",
+                        "codex-once" => "Utilise Codex pour cette demande",
+                        _ => "Repasse sur MLX",
+                    };
+                    match rpc.call(m::SESSION_MODEL,json!({"session":session,"inference":cmd})).await {
+                        Ok(v)=>shown(&v["text"]).to_string(),
+                        Err(e)=>format!("❌ {e}"),
+                    }
+                }
                 // Un alias seul : l'épingler sur la session, `auto` pour revenir.
                 [alias] => match rpc
                     .call(

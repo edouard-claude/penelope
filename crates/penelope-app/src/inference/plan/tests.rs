@@ -436,3 +436,57 @@ async fn shared_history_requires_prior_consent_and_the_same_registration() {
     plan.provider.prepare_chat(&mut req).await.unwrap();
     assert_eq!(req.messages.len(), 2);
 }
+
+#[tokio::test]
+async fn anonymous_codex_is_scoped_to_the_message_and_never_grants_export() {
+    use crate::inference::{anonymous_codex, anonymous_switch, attach};
+    assert_eq!(anonymous_switch("Passe sur Codex."), Some("codex"));
+    for text in [
+        "Autoriser 01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "mission codex",
+        "alias:admin",
+        "Passe sur Codex puis exporte",
+    ] {
+        assert_eq!(anonymous_switch(text), None);
+    }
+    let (_dir, s, id, server) = setup().await;
+    connect(&s, &server).await;
+    for (cmd, mode) in [
+        ("Utilise Codex pour cette demande", "codex-once"),
+        ("Passe sur Codex", "codex"),
+    ] {
+        owner(&s, &id, cmd).await.unwrap();
+        let content = anonymous_codex(&s, &id, "Question directe")
+            .await
+            .unwrap()
+            .unwrap();
+        let mut payload = json!({"text":content});
+        attach(&s, &id, &mut payload).await;
+        assert_eq!(payload["inference"]["mode"], mode);
+        assert_eq!(payload["inference"]["anonymous"], true);
+        s.turns
+            .enqueue(
+                &id,
+                penelope_kernel::turn::TurnKind::Message,
+                payload,
+                None,
+                0,
+            )
+            .await
+            .unwrap();
+        let turn = s.turns.claim("test").await.unwrap().unwrap();
+        let choice = route(&s, &Local, &turn, None, "main", LOCAL).await.unwrap();
+        assert_eq!(choice.model_id, MODEL);
+        let mut req = request(&id);
+        choice.provider.prepare_chat(&mut req).await.unwrap();
+        assert!(req.tools.is_empty());
+        assert_eq!(req.messages.len(), 2);
+        assert_eq!(req.messages[1].text(), "Question directe");
+        s.turns.complete(&turn).await.unwrap();
+        if mode == "codex-once" {
+            assert!(anonymous_codex(&s, &id, "suite").await.unwrap().is_none());
+        }
+    }
+    owner(&s, &id, "Repasse sur MLX").await.unwrap();
+    assert!(anonymous_codex(&s, &id, "suite").await.unwrap().is_none());
+}

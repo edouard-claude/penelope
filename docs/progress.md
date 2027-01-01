@@ -7,6 +7,12 @@ Dernière mise à jour le 1er janvier 2027.
 
 ## Version 2
 
+### 2.0.2
+
+Le daemon respecte `runners.count` de 1 à 64. Une attente MLX libère le worker et conserve le bail de session. Les demandes explicites Codex et OpenRouter ont leurs propres places dans la file durable. Le suivi macOS relève les températures et les ventilateurs disponibles. Les admissions MLX suivent la pression thermique du système.
+
+Les administrateurs anonymes d’un groupe Telegram autorisé peuvent sélectionner Codex ou MLX dans le sujet. Un message direct anonyme utilise Codex uniquement avec les droits du projet, sans historique ni outils.
+
 ### 2.0.1
 
 Dans un groupe Telegram autorisé, les commandes envoyées au nom du groupe

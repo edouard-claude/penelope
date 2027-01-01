@@ -68,18 +68,10 @@ async fn prepare_call(
         .await
         .map_err(|e| CallFailure::plain(e.message))?;
     // Le tour garde son bail et ses reçus tant que la requête attend sans réservation.
-    let slot = if penelope_llm::admission::SCHEDULED
-        .try_with(|v| *v)
-        .unwrap_or(false)
-    {
-        let start = std::time::Instant::now();
-        let slot = provider.admit_scheduled(request, &spec.cancel).await;
-        super::turn_log::phase("admission", start);
-        slot.map_err(|e| CallFailure::from_llm(&e))?
-    } else {
-        None
-    };
-    Ok((ceiling, slot))
+    let start = std::time::Instant::now();
+    let slot = provider.admit_local(request, &spec.cancel).await;
+    super::turn_log::phase("admission", start);
+    Ok((ceiling, slot.map_err(|e| CallFailure::from_llm(&e))?))
 }
 
 impl AgentLoop {
@@ -98,6 +90,26 @@ impl AgentLoop {
     /// lui-même avant le premier jeton, y compris quand la panne survient après le 200.
     /// Ailleurs, ils sont essayés ici, sur les erreurs d'avant flux.
     pub(super) async fn call_model(
+        &self,
+        spec: &TurnSpec,
+        messages: Vec<ChatMessage>,
+        sink: &dyn TurnSink,
+        pinned_upstream: Option<String>,
+        tool_choice: Option<ToolChoice>,
+        attempts: &Attempts,
+    ) -> anyhow::Result<Result<Called, CallFailure>> {
+        penelope_app::worker::inference(self.infer(
+            spec,
+            messages,
+            sink,
+            pinned_upstream,
+            tool_choice,
+            attempts,
+        ))
+        .await
+    }
+
+    async fn infer(
         &self,
         spec: &TurnSpec,
         messages: Vec<ChatMessage>,

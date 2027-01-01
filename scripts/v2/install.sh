@@ -26,6 +26,7 @@ cp "$CARGO_TARGET_DIR/debug/penelope" "$base/bin/penelope-v2"
 cp "$CARGO_TARGET_DIR/debug/penelope-companion" "$base/bin/"
 cp "$CARGO_TARGET_DIR/debug/penelope-admin" "$base/bin/"
 cp "$CARGO_TARGET_DIR/debug/penelope-telegram-bridge" "$base/bin/"
+swiftc -O scripts/v2/sensors.swift -o "$base/bin/penelope-sensors"
 swiftc scripts/v2/pair.swift -o "$base/bin/pair-v2"
 "$base/bin/penelope-v2" --home "$root" v2-init --json
 cp scripts/v2/configuration-exemple.toml "$root/config/config.toml"

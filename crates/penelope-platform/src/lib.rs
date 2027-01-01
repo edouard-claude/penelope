@@ -26,6 +26,7 @@ pub mod power;
 pub mod process;
 pub mod sandbox;
 pub mod secrets;
+pub mod sensors;
 pub mod service;
 pub mod session;
 pub mod terminal;

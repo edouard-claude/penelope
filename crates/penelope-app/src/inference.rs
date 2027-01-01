@@ -567,6 +567,36 @@ pub async fn companion(s: &Services, sid: &str, prompt: &str) -> Result<Option<V
     }
 }
 
+/// Only these literal switches can cross the anonymous Telegram boundary.
+pub fn anonymous_switch(text: &str) -> Option<&'static str> {
+    match parse(text)? {
+        Command::Select("codex") => Some("codex"),
+        Command::Select("codex-once") => Some("codex-once"),
+        Command::SetInferenceTarget(Target::Mlx, Scope::Conversation) => Some("mlx"),
+        _ => None,
+    }
+}
+
+/// Bind only the current direct post. Never interpret it as an owner command.
+pub async fn anonymous_codex(s: &Services, sid: &str, text: &str) -> Result<Option<String>> {
+    let mut p = s
+        .inference
+        .preference(sid, s.clock.now_ms(), s.config.generation())
+        .await;
+    let mode = selection::mode(s, sid).await?;
+    if !matches!(
+        p.next.map_or(mode.as_str(), |(_, choice)| choice),
+        "codex" | "codex-once"
+    ) {
+        return Ok(None);
+    }
+    let content = penelope_observe::injection::wrap_untrusted("message anonyme", text);
+    selection::stage(s, sid, &mut p, &mode, &content).await?;
+    let ticket = p.pending.last_mut().context("sélection Codex absente")?;
+    ticket.route["anonymous"] = json!(true);
+    Ok(Some(content))
+}
+
 /// L'appelant a authentifié un message direct, sans citation, transfert ni pièce jointe.
 pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>> {
     if let Some(command) = crate::personal::question(text) {
@@ -757,15 +787,29 @@ pub async fn owner(s: &Services, sid: &str, text: &str) -> Result<Option<Value>>
     }
 
     let details = selection::describe(s, sid, mode, &mut status).await?;
-    let summary = format!(
+    let mut summary = format!(
         "{details} · {model} · {policy} · {scope} · file {} · {} · dernier export réduit {}",
         status["queue"],
         status["reason"].as_str().unwrap_or("inconnu"),
         last.as_deref().unwrap_or("aucun")
     );
+    append_status(&mut summary, mode, &status);
     Ok(Some(
         json!({"text":summary,"target":target,"scope":scope,"policy":policy,"model":model,"resources":status,"review":p.review.as_ref().map(preview),"last":last,"spent_usd":s.budget.spent_session(sid).await?}),
     ))
+}
+fn append_status(summary: &mut String, mode: &str, status: &Value) {
+    let sensors = serde_json::from_value::<penelope_platform::sensors::Sensors>(
+        status["sample"]["sensors"].clone(),
+    )
+    .unwrap_or_default()
+    .summary();
+    if !sensors.is_empty() {
+        summary.push_str(&format!(" · {sensors}"));
+    }
+    if mode.starts_with("codex") && status["dialogue"] != true {
+        summary.push_str(" · Envoi bloqué, vérifier les droits d’export du projet et du fil.");
+    }
 }
 pub fn answered(sid: &str, mut v: Value) -> Value {
     v["session"] = json!(sid);
@@ -781,6 +825,7 @@ pub fn answered(sid: &str, mut v: Value) -> Value {
 async fn resources(s: &Services, sid: &str, target: Target) -> Result<Value> {
     let cfg = s.config.config();
     let h = cfg.models.routing.hybrid.as_ref();
+    s.catalog.admission.measure().await;
     let mut status = s.catalog.admission.status();
     status["manifest"] = s.catalog.admission.manifest(sid);
     let session = sid.to_string();

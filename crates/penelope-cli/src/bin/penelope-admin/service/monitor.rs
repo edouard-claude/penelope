@@ -93,6 +93,7 @@ async fn sample(app: &Installation, now: i64) -> Result<Value> {
         Ok(metrics) => row["queue"] = metrics,
         Err(_) => errors.push("database"),
     }
+    row["sensors"] = json!(tokio::task::spawn_blocking(penelope_platform::sensors::sample).await?);
     row["errors"] = json!(errors);
     Ok(row)
 }
@@ -136,8 +137,13 @@ pub(super) async fn run(app: &Installation, op: &str, args: &[String]) -> Result
         let db = read_database(&path)?;
         let (count,errors,peak):(i64,i64,Option<i64>)=db.query_row("select count(*),coalesce(sum(json_array_length(metrics,'$.errors')),0),max(json_extract(metrics,'$.services.daemon.rss_kib')) from sample where ts between ? and ?",[from,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let metrics = activity(&read_database(&app.root.join(DB))?, from, now)?;
+        let peaks: String = db.query_row(
+            "SELECT json_object('cpu_c',max(json_extract(metrics,'$.sensors.cpu_c')),
+              'gpu_c',max(json_extract(metrics,'$.sensors.gpu_c')), 'fan_rpm',max(f.value))
+              FROM sample LEFT JOIN json_each(metrics,'$.sensors.fans_rpm') f WHERE ts BETWEEN ? AND ?",
+            [from,now],|r|r.get(0))?;
         let report = format!(
-            "# V2 · {hours} h\n\n{count} mesures, {errors} alertes. Pic RSS du daemon en Kio {peak:?}.\n\n{metrics:#}\n"
+            "# V2 · {hours} h\n\n{count} mesures, {errors} alertes. Pic RSS du daemon en Kio {peak:?}. Pics des capteurs {peaks}.\n\n{metrics:#}\n"
         );
         replace(&dir.join("rapport.md"), report.as_bytes())?;
         print!("{report}");

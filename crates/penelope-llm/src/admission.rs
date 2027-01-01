@@ -72,6 +72,7 @@ pub struct Sample {
     pub available_bytes: Option<u64>,
     pub pressure: Option<bool>,
     pub warning: Option<bool>,
+    pub sensors: penelope_platform::sensors::Sensors,
     pub thermal: Option<bool>,
     pub swap: Option<String>,
     pub load: Option<f64>,
@@ -130,6 +131,7 @@ fn probe() -> Sample {
         .unwrap_or_default();
         let mut lines = stats.lines();
         let level = lines.next().and_then(|s| s.parse::<u32>().ok());
+        let sensors = penelope_platform::sensors::sample();
         Sample {
             available_bytes,
             // L'avertissement limite le parallélisme. Le niveau critique suspend tout.
@@ -144,7 +146,8 @@ fn probe() -> Sample {
                     .ok()
             }),
             timestamp_ms: now(),
-            thermal: None,
+            thermal: sensors.critical(),
+            sensors,
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -219,15 +222,25 @@ struct State {
     last_tokens: u64,
     wait_ms: u64,
     pressure_until: Option<Instant>,
+    last_interactive: Option<bool>,
 }
 impl State {
+    fn defer_background(&self, time: u64) -> bool {
+        self.sample.sensors.state.as_deref() == Some("serious")
+            && time
+                .checked_sub(self.sample.timestamp_ms)
+                .is_some_and(|age| age <= 5000)
+    }
     fn first(&self, at: Instant) -> Option<u64> {
         let time = now();
         self.queue
             .iter()
             // Laisser passer un petit tour si la tête ne tient pas en mémoire.
             // Une tâche vieillie qui tient seule peut attendre la vidange du KV.
-            .filter(|(_, since, _, tokens)| {
+            .filter(|(_, since, urgent, tokens)| {
+                if !urgent && self.defer_background(time) {
+                    return false;
+                }
                 let need = if at.duration_since(*since) >= Duration::from_secs(30) {
                     *tokens
                 } else {
@@ -236,10 +249,14 @@ impl State {
                 capacity(&self.resources, &self.sample, need, time) == Reason::LocalReady
             })
             .min_by_key(|(id, since, urgent, _)| {
-                (
-                    !urgent && at.duration_since(*since) < Duration::from_secs(30),
-                    *id,
-                )
+                // Give an aged job one slot between two interactive requests.
+                let aged = at.duration_since(*since) >= Duration::from_secs(30);
+                let priority = match (*urgent, aged, self.last_interactive) {
+                    (false, true, Some(true)) => 0,
+                    (true, _, _) | (false, true, None) => 1,
+                    _ => 2,
+                };
+                (priority, *id)
             })
             .map(|x| x.0)
     }
@@ -301,7 +318,7 @@ impl Admission {
         let st = self.0.state.lock().unwrap();
         serde_json::json!({"slots":concurrency(&st.resources,&st.sample,now()),"active_tokens":st.active_tokens,"queue":st.queue.len(),"active":st.active,"reason":st.reason,"sample":st.sample,"age_ms":now().checked_sub(st.sample.timestamp_ms).filter(|_|st.sample.timestamp_ms>0),"tokens":st.last_tokens,"wait_ms":st.wait_ms,"kv_bytes":(st.resources.kv_bytes_per_token>0).then(||st.resources.kv_bytes_per_token.saturating_mul(st.last_tokens))})
     }
-    async fn measure(&self) {
+    pub async fn measure(&self) {
         // Les adaptateurs de test isolés sans répertoire emploient une capacité synthétique.
         if self.0.state.lock().unwrap().dir.is_none() {
             return;
@@ -383,6 +400,10 @@ impl Admission {
         if s.pressure_until.is_some_and(|t| t > at) {
             reason = Reason::MemoryPressure
         }
+        let interactive = s.queue.iter().find(|e| e.0 == p.id).is_some_and(|e| e.2);
+        if reason == Reason::LocalReady && !interactive && s.defer_background(now()) {
+            reason = Reason::ThermalPressure;
+        }
         if reason == Reason::LocalReady && (s.first(at) != Some(p.id) || s.active >= slots) {
             reason = Reason::QueueSaturated
         }
@@ -408,6 +429,7 @@ impl Admission {
         s.wait_ms = since.elapsed().as_millis() as u64;
         if reason == Reason::LocalReady {
             s.queue.retain(|e| e.0 != p.id);
+            s.last_interactive = Some(interactive);
             s.active += 1;
             s.active_tokens = total_tokens;
             p.started = true;
@@ -427,11 +449,20 @@ mod tests {
     #[test]
     fn aged_job_and_capacity() {
         let t = Instant::now();
-        let s = State {
+        let mut s = State {
             queue: vec![(1, t, false, 1), (2, t, true, 1)],
             ..Default::default()
         };
         assert_eq!(s.first(t), Some(2));
+        assert_eq!(s.first(t + Duration::from_secs(31)), Some(1));
+        s.last_interactive = Some(false);
+        assert_eq!(s.first(t + Duration::from_secs(31)), Some(2));
+        s.last_interactive = Some(true);
+        assert_eq!(s.first(t + Duration::from_secs(31)), Some(1));
+        s.sample.sensors.state = Some("serious".into());
+        s.sample.timestamp_ms = now();
+        assert_eq!(s.first(t + Duration::from_secs(31)), Some(2));
+        s.sample.timestamp_ms -= 6000;
         assert_eq!(s.first(t + Duration::from_secs(31)), Some(1));
         let r = Resources {
             audio_bytes: 50,
@@ -499,12 +530,12 @@ mod tests {
         assert_eq!(a.status()["active_tokens"], 0);
     }
     #[tokio::test(start_paused = true)]
-    async fn scheduled_wait_survives_a_slow_slot_and_cancels_without_leaking() {
+    async fn interactive_wait_survives_a_slow_slot_and_cancels_without_leaking() {
         let a = Admission::default();
         let c = CancelToken::default();
         let p = a.acquire(1, &c).await.unwrap();
         let limit = Duration::from_secs(1800);
-        let mut next = Box::pin(a.wait(2, &c, limit));
+        let mut next = Box::pin(INTERACTIVE.scope(true, a.wait(2, &c, limit)));
         assert!(
             tokio::time::timeout(Duration::from_secs(75), &mut next)
                 .await

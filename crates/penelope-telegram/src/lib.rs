@@ -41,6 +41,8 @@ pub enum Incoming {
         /// Le message cité par « Répondre » (#381), sauf la réponse implicite d'un sujet.
         replied: Option<Replied>,
         forwarded: bool,
+        #[serde(default)]
+        direct_anonymous: bool,
     },
     Command {
         update_id: i64,
@@ -223,6 +225,7 @@ impl Incoming {
                 reply_to,
                 replied,
                 forwarded,
+                direct_anonymous: false,
             },
             other => other,
         }
@@ -690,6 +693,10 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         topic_id,
         text,
         reply_to,
+        direct_anonymous: anonymous_admin
+            && !indirect
+            && replied.is_none()
+            && msg.get("text").is_some(),
         replied,
         forwarded,
     }

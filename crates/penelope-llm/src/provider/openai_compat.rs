@@ -226,7 +226,7 @@ impl Provider for OpenAiCompatProvider {
         speak_openai(request, model, input, voice, format).await
     }
 
-    async fn admit_scheduled(
+    async fn admit_local(
         &self,
         req: &mut ChatRequest,
         cancel: &CancelToken,
@@ -234,14 +234,11 @@ impl Provider for OpenAiCompatProvider {
         if !penelope_kernel::config::loopback_url(&self.base_url) {
             return Ok(None);
         }
-        self.slot(req, cancel, true).await.map(Some)
+        self.slot(req, cancel).await.map(Some)
     }
 
     async fn chat_stream(&self, mut req: ChatRequest, cancel: CancelToken) -> Result<ChunkStream> {
-        self.slot(&mut req, &cancel, false)
-            .await?
-            .stream(cancel)
-            .await
+        self.slot(&mut req, &cancel).await?.stream(cancel).await
     }
 
     async fn fetch_models(&self) -> Result<Vec<ModelInfo>> {
@@ -269,12 +266,7 @@ impl LocalSlot {
     }
 }
 impl OpenAiCompatProvider {
-    async fn slot(
-        &self,
-        req: &mut ChatRequest,
-        cancel: &CancelToken,
-        scheduled: bool,
-    ) -> Result<LocalSlot> {
+    async fn slot(&self, req: &mut ChatRequest, cancel: &CancelToken) -> Result<LocalSlot> {
         use std::time::Duration;
         let gate = &self.catalog.admission;
         let (body, mut manifest) = crate::render::render(req, self.window, &gate.resources());
@@ -295,7 +287,7 @@ impl OpenAiCompatProvider {
         gate.rendered(req.session_id.as_deref(), &manifest);
         crate::render::check(&manifest)
             .inspect_err(|_| gate.failed(crate::admission::Reason::ContextTooLarge))?;
-        let limit = Duration::from_secs(if scheduled { 1800 } else { 60 });
+        let limit = Duration::from_secs(1800);
         let permit = gate.wait(manifest.total(), cancel, limit).await?;
         let tools = req.tools.iter().map(|t| t.name.clone()).collect();
         Ok(LocalSlot {

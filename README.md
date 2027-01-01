@@ -47,6 +47,8 @@ sid="identifiant-du-fil"
 | `codex` ou `codex-once` | Utiliser [Codex via ChatGPT](docs/v2/PRISE-EN-MAIN.md#codex-via-chatgpt) pour le fil ou le prochain message écrit, selon le forfait. |
 | `openrouter` ou `once` | Préparer un export réduit avec aperçu et accord ponctuel. |
 
+Dans un sujet Telegram autorisé, même en envoi anonyme, écris `/model codex`, `/model codex-once` ou `/model mlx`. « Passe sur Codex » sélectionne aussi ChatGPT pour ce fil. En anonyme, seul le texte direct du message courant peut partir vers Codex, sans historique ni outils. Les transferts et citations ne changent pas le modèle.
+
 Le choix du modèle ne donne aucun droit d’export. Le propriétaire autorise le projet, le fil, le modèle, la durée et les dépenses. Pour [partager l’historique admissible](docs/v2/PRISE-EN-MAIN.md#continuité-entre-fournisseurs), configure les droits avant le premier message concerné. Les réponses de MLX restent locales car elles peuvent inclure des souvenirs privés. Les transcriptions, les outils et leurs résultats ont leurs propres autorisations.
 
 ## Ce que tu peux lui confier

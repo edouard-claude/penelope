@@ -6,7 +6,7 @@ pub(super) struct Ticket {
     digest: String,
     pub expires: i64,
     pub generation: u64,
-    route: Value,
+    pub(super) route: Value,
 }
 fn key(sid: &str) -> String {
     format!("inference.choice.{sid}")

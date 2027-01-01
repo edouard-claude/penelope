@@ -68,6 +68,8 @@ impl TelegramGateway {
         if let Some(mode) = view["hybrid"].as_str() {
             for (label, cmd) in [
                 ("MLX", "Repasse sur MLX."),
+                ("Codex · ChatGPT", "Passe sur Codex"),
+                ("Codex pour un tour", "Utilise Codex pour cette demande"),
                 ("Dialogue OpenRouter", "Dialogue OpenRouter"),
                 ("Auto", "Routage automatique"),
                 ("Export avec aperçu", "Passe sur OpenRouter."),

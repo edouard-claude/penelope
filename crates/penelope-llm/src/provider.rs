@@ -27,7 +27,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// Waiting for an offline slot is not a dispatched request.
-    async fn admit_scheduled(
+    async fn admit_local(
         &self,
         _req: &mut ChatRequest,
         _cancel: &CancelToken,

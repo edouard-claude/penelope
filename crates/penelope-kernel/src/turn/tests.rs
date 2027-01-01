@@ -689,3 +689,46 @@ fn ambiguous_messages_are_not_merged_before_validation() {
         assert!(origin_key(&payload).is_none());
     }
 }
+
+#[tokio::test]
+async fn one_worker_bounds_each_route_and_preserves_session_order() {
+    let q = queue(Store::open_memory().unwrap(), TestClock::default());
+    for (sid, kind, mode) in [
+        ("job", TurnKind::Trigger, ""),
+        ("job2", TurnKind::Trigger, ""),
+        ("local", TurnKind::Message, ""),
+        ("next", TurnKind::Message, ""),
+        ("next", TurnKind::Message, "codex"),
+        ("cloud", TurnKind::Message, "codex-once"),
+        ("router", TurnKind::Message, "dialogue"),
+    ] {
+        q.enqueue(
+            sid,
+            kind,
+            json!({"text":"test","inference":{"mode":mode}}),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    }
+    let mut leased = Vec::new();
+    for expected in ["job", "local", "cloud", "router"] {
+        let t = q.claim_bounded(expected, 1).await.unwrap().unwrap();
+        assert_eq!(t.session_id, expected);
+        leased.push(t);
+    }
+    assert!(q.claim_bounded("full", 1).await.unwrap().is_none());
+    q.complete(&leased[2]).await.unwrap();
+    assert!(q.claim_bounded("ordered", 1).await.unwrap().is_none());
+    q.complete(&leased[1]).await.unwrap();
+    let next = q.claim_bounded("first", 1).await.unwrap().unwrap();
+    assert_eq!(next.session_id, "next");
+    assert_eq!(next.payload["inference"]["mode"], "");
+    assert!(q.claim_bounded("locked", 1).await.unwrap().is_none());
+    q.complete(&next).await.unwrap();
+    assert_eq!(
+        q.claim_bounded("after", 1).await.unwrap().unwrap().payload["inference"]["mode"],
+        "codex"
+    );
+}

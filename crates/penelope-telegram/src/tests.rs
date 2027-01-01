@@ -348,6 +348,48 @@ fn anonymous_topic_routes_every_registered_command() {
 }
 
 #[test]
+fn anonymous_switch_needs_a_direct_topic_message() {
+    let chat = -1001234567890;
+    let mut u = in_supergroup(
+        updates::in_topic(
+            updates::text_message(1, 0, ANONYMOUS_ADMIN_ID, "Passe sur Codex"),
+            7,
+        ),
+        chat,
+        "Free-lance",
+    );
+    u["message"]["sender_chat"] = serde_json::json!({"id":chat,"type":"supergroup"});
+    assert!(matches!(
+        classify(&u, &group(chat)),
+        Incoming::Text {
+            direct_anonymous: true,
+            forwarded: true,
+            ..
+        }
+    ));
+    for key in [
+        "forward_origin",
+        "forward_from_chat",
+        "via_bot",
+        "quote",
+        "reply_to_message",
+    ] {
+        let mut indirect = u.clone();
+        indirect["message"][key] = serde_json::json!({"message_id":123,"text":"hello"});
+        assert!(
+            !matches!(
+                classify(&indirect, &group(chat)),
+                Incoming::Text {
+                    direct_anonymous: true,
+                    ..
+                }
+            ),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn model_commands_require_direct_provenance() {
     for key in [
         "forward_origin",

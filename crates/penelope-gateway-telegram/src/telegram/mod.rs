@@ -534,6 +534,106 @@ impl TelegramGateway {
         Ok(())
     }
 
+    async fn handle_text(self: &Arc<Self>, incoming: Incoming) -> anyhow::Result<()> {
+        let s = &self.daemon.services;
+        let Incoming::Text {
+            update_id,
+            chat_id,
+            message_id,
+            topic_id,
+            text,
+            forwarded,
+            direct_anonymous,
+            replied,
+            ..
+        } = incoming
+        else {
+            unreachable!()
+        };
+
+        if direct_anonymous && let Some(alias) = penelope_app::inference::anonymous_switch(&text) {
+            return self
+                .command(chat_id, topic_id, message_id, "model", alias)
+                .await;
+        }
+        if self
+            .awaited_answer(chat_id, topic_id, message_id, &text)
+            .await?
+        {
+            return Ok(());
+        }
+
+        // Profil vide : l'accueil est proposé une fois, sans retenir le message.
+        if s.kv_get("tg.onboard.proposed").await?.is_none()
+            && penelope_dream::onboarding::profile_is_empty(&self.daemon.services).await
+        {
+            s.kv_set("tg.onboard.proposed", &s.clock.now_rfc3339())
+                .await?;
+            self.propose_onboarding(chat_id, topic_id).await?;
+        }
+        let origin = Origin::Telegram {
+            chat_id,
+            topic_id,
+            message_id: Some(message_id),
+        };
+        let session = self.daemon.chat_session_for(&origin).await?;
+        if direct_anonymous {
+            match penelope_app::inference::anonymous_codex(s, &session, &text).await {
+                Ok(Some(content)) => {
+                    self.daemon
+                        .enqueue_message(
+                            &session,
+                            &content,
+                            &origin,
+                            Some(format!("tg:{update_id}")),
+                        )
+                        .await?;
+                    self.react(chat_id, message_id, reaction::RECEIVED);
+                    return Ok(());
+                }
+                Err(e) => {
+                    return self
+                        .reply(
+                            chat_id,
+                            topic_id,
+                            Some(message_id),
+                            &format!("Inférence suspendue ({e})"),
+                        )
+                        .await;
+                }
+                Ok(None) => {}
+            }
+        }
+        if !forwarded && replied.is_none() {
+            let reply = inference_reply(s, &session, &text).await;
+            if let Some(reply) = reply {
+                return self
+                    .reply(chat_id, topic_id, Some(message_id), &reply)
+                    .await;
+            }
+        }
+        let content = if forwarded {
+            penelope_observe::injection::wrap_untrusted("message transféré", &text)
+        } else {
+            text
+        };
+        // « Répondre » à une bulle : le contrat de citation du cœur (#381).
+        let content = match replied {
+            Some(r) => {
+                let quoted = self.quoted_of(chat_id, r).await;
+                penelope_app::channel::with_quote(&content, &quoted)
+            }
+            None => content,
+        };
+        self.react(chat_id, message_id, reaction::RECEIVED);
+        // Les morceaux d'un même envoi attendent la fin de la fenêtre et partent
+        // en un seul tour (issue #49) ; un message court tapé part tout de suite
+        // (issue #96).
+        self.buffer_text(&origin, &session, message_id, update_id, content, forwarded)
+            .await?;
+        Ok(())
+    }
+
     async fn handle(self: &Arc<Self>, incoming: Incoming) -> anyhow::Result<()> {
         let s = &self.daemon.services;
         // Une URL à `code=` et `state=` n'est un retour OAuth de Pénélope que si ce
@@ -548,65 +648,7 @@ impl TelegramGateway {
             _ => incoming,
         };
         match incoming {
-            Incoming::Text {
-                update_id,
-                chat_id,
-                message_id,
-                topic_id,
-                text,
-                forwarded,
-                replied,
-                ..
-            } => {
-                if self
-                    .awaited_answer(chat_id, topic_id, message_id, &text)
-                    .await?
-                {
-                    return Ok(());
-                }
-
-                // Profil vide : l'accueil est proposé une fois, sans retenir le message.
-                if s.kv_get("tg.onboard.proposed").await?.is_none()
-                    && penelope_dream::onboarding::profile_is_empty(&self.daemon.services).await
-                {
-                    s.kv_set("tg.onboard.proposed", &s.clock.now_rfc3339())
-                        .await?;
-                    self.propose_onboarding(chat_id, topic_id).await?;
-                }
-                let origin = Origin::Telegram {
-                    chat_id,
-                    topic_id,
-                    message_id: Some(message_id),
-                };
-                let session = self.daemon.chat_session_for(&origin).await?;
-                if !forwarded && replied.is_none() {
-                    let reply = inference_reply(s, &session, &text).await;
-                    if let Some(reply) = reply {
-                        return self
-                            .reply(chat_id, topic_id, Some(message_id), &reply)
-                            .await;
-                    }
-                }
-                let content = if forwarded {
-                    penelope_observe::injection::wrap_untrusted("message transféré", &text)
-                } else {
-                    text
-                };
-                // « Répondre » à une bulle : le contrat de citation du cœur (#381).
-                let content = match replied {
-                    Some(r) => {
-                        let quoted = self.quoted_of(chat_id, r).await;
-                        penelope_app::channel::with_quote(&content, &quoted)
-                    }
-                    None => content,
-                };
-                self.react(chat_id, message_id, reaction::RECEIVED);
-                // Les morceaux d'un même envoi attendent la fin de la fenêtre et partent
-                // en un seul tour (issue #49) ; un message court tapé part tout de suite
-                // (issue #96).
-                self.buffer_text(&origin, &session, message_id, update_id, content, forwarded)
-                    .await?;
-            }
+            text @ Incoming::Text { .. } => return self.handle_text(text).await,
             Incoming::Command {
                 chat_id,
                 topic_id,

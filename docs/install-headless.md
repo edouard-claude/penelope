@@ -551,7 +551,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 
 | Clé | Défaut | Rôle |
 |---|---|---|
-| `runners.count` | `4` | Tours traités en parallèle, avec un minimum de quatre fils indépendants. |
+| `runners.count` | `4` | Workers d’exécution et plafond de tours par file (1 à 64, au redémarrage). |
 | `runners.lease_ttl` | `"60s"` | Durée du bail d'un tour réclamé ; au-delà, un autre runner le reprend. |
 | `runners.heartbeat` | `"15s"` | Période de renouvellement du bail : au plus la moitié de `lease_ttl`, sinon un tour en cours perd son bail. |
 | `runners.sub_agents_in_child` | `false` | Un sous-agent tourne dans un process enfant (`penelope run --stdio`, #395) : sa panne, sa mémoire ou son blocage ne touchent pas le daemon, qui garde le host MCP et l'arrête sur `/stop`. Faux : dans le daemon, comme avant. |
@@ -889,9 +889,11 @@ kv_bytes_per_token = 0
 
 `local_only` interdit tout fournisseur d’inférence distant et le catalogue. Telegram et les connecteurs autorisés restent utilisables. `offline` impose en plus un redémarrage du daemon sur macOS avec filtrage réseau hérité par ses enfants. Arrêter séparément les transports autonomes. `balanced` permet les accords ponctuels. Le serveur choisi doit lui-même exécuter le modèle localement.
 
-Le daemon traite au minimum quatre fils indépendants. Chaque fil conserve son ordre. Les missions qui attendent une autorisation ne réservent aucun créneau MLX. Pour travailler en parallèle sur un même serveur, renseigner sa capacité vérifiée dans `backend_slots`, choisir `slots` et calibrer `kv_bytes_per_token`. La limite effective dépend du minimum des deux plafonds et de la capacité disponible. Sans mesure fraîche ou sous avertissement mémoire, une seule génération est admise. La pression critique suspend les admissions. Aucun poids de modèle n’est chargé par le routeur.
+Le daemon utilise `runners.count` workers. Les tours de fond, messages locaux, demandes explicites Codex et demandes explicites OpenRouter ont chacun ce plafond dans la file SQLite. Pendant l’attente et le flux du modèle, le tour rend son worker et conserve le bail de sa session. Les outils reprennent sur un worker libre. Chaque fil conserve son ordre. Les missions qui attendent une autorisation ne réservent aucun créneau MLX. Pour travailler en parallèle sur un même serveur, renseigner sa capacité vérifiée dans `backend_slots`, choisir `slots` et calibrer `kv_bytes_per_token`. La limite effective dépend du minimum des deux plafonds et de la capacité disponible. Sans mesure fraîche ou sous avertissement mémoire, une seule génération est admise. La pression critique suspend les admissions. Aucun poids de modèle n’est chargé par le routeur.
 
-La file donne la priorité aux demandes interactives. Après 30 secondes un travail de fond reprend son rang chronologique. Les mesures de pression et de capacité sont datées. Un travail déclaré lourd sans estimation KV reste en attente. Renseigner les octets par token et la réserve audio après mesure. Une saturation persistante libère la demande après 60 secondes et signale le motif. Utiliser l’arrêt du tour pour annuler.
+La file donne la priorité aux demandes interactives. Après 30 secondes d’attente, les travaux de fond admissibles alternent avec les requêtes interactives. Les mesures de pression et de capacité sont datées. Un travail déclaré lourd sans estimation KV reste en attente. Renseigner les octets par token et la réserve audio après mesure. L’attente avant un appel de dialogue MLX est annulable et limitée à 30 minutes. Elle précède la réservation de l’appel.
+
+Sur macOS, `penelope-sensors` relève les températures maximales CPU et GPU en °C et la vitesse de chaque ventilateur en tr/min quand le matériel expose ces [clés SMC](https://github.com/sebhildebrandt/macos-smc/blob/main/docs/smc-keys.md). Les valeurs absentes restent inconnues. `penelope-admin service sample` expose `sensors` et le rapport indique les pics. Le statut du modèle inclut `resources.sample.sensors`. Seul l’état thermique fourni par macOS intervient dans la régulation thermique. `serious` suspend les nouvelles admissions MLX de fond et `critical` toutes les nouvelles admissions locales. Les flux engagés continuent.
 
 Le budget final compte les octets UTF-8 du JSON comme estimation prudente, puis la marge et la sortie. Les résultats volumineux ont une référence de lecture paginée. Une empreinte identique du préfixe ne prouve aucun gain KV. Sans compteur fiable, le gain reste inconnu.
 

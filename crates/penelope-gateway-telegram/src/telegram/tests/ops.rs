@@ -147,6 +147,9 @@ async fn anonymous_topic_opens_native_menus_without_inference() {
         ("/model session", "Modèle de cette session"),
         ("/models@PenelopeAgent_bot qwen", "qwen"),
         ("/status@PenelopeAgent_bot", "version"),
+        ("/model@PenelopeAgent_bot codex", "❌"),
+        ("Passe sur Codex.", "❌"),
+        ("Utilise Codex pour cette demande", "❌"),
         (
             "/model@PenelopeAgent_bot auth chatgpt logout",
             "compte propriétaire",

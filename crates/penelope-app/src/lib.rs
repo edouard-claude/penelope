@@ -57,3 +57,4 @@ pub mod tool_executor;
 pub mod vigilance;
 pub mod vision;
 pub mod voice;
+pub mod worker;

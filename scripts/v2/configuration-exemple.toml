@@ -10,6 +10,9 @@ callback_port = 18277
 listen = ""
 [observability]
 runtime_stream_bind = "127.0.0.1:18278"
+[runners]
+# 1 à 64 workers d’exécution. Les créneaux MLX se règlent séparément.
+count = 4
 [providers.openrouter]
 enabled = false
 [providers.local]

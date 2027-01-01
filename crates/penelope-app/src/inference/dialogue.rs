@@ -630,6 +630,30 @@ async fn remote(s: &Arc<Services>, turn: &Turn, run: Option<&str>) -> Result<Opt
             "choix révoqué ou expiré"
         );
     }
+    if t["anonymous"] == true {
+        ensure!(
+            registration.is_some() && !voice && run.is_none(),
+            "message anonyme hors dialogue"
+        );
+        let (_, tail) = words
+            .split_once("\n---\n")
+            .context("message anonyme invalide")?;
+        let content = tail
+            .strip_suffix("\n>>>FIN DONNÉES NON FIABLES")
+            .context("bloc incomplet")?;
+        ensure!(
+            words == penelope_observe::injection::wrap_untrusted("message anonyme", content),
+            "message anonyme modifié"
+        );
+        let mut d = Dialogue::new(s, sid, content, Purpose::Chat, None, registration).await?;
+        // A group administrator does not inherit the owner's capabilities.
+        d.grant.history = false;
+        d.grant.shared_history = false;
+        d.grant.tools.clear();
+        d.grant.results.clear();
+        d.grant.children = false;
+        return Ok(Some(d));
+    }
     if voice {
         if !matches!(choice, Some("dialogue" | "codex"))
             || Some(selection::mode(s, sid).await?.as_str()) != choice

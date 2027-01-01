@@ -14,19 +14,34 @@ use std::time::Duration;
 /// Lance `runners.count` runners et attend leur fin (arrêt du daemon).
 pub async fn run_pool(daemon: Arc<Daemon>) {
     let cfg = daemon.services.config.config();
-    let n = cfg.runners.count.max(4);
+    let n = cfg.runners.count;
     let heartbeat = penelope_kernel::config::parse_duration(&cfg.runners.heartbeat)
         .unwrap_or(Duration::from_secs(15));
+    let pool = penelope_app::tasks::dispatch::Pool::new(
+        n,
+        daemon.services.turns.clone(),
+        daemon.bus.clone(),
+        daemon.handle.clone(),
+    );
     let mut tasks = Vec::with_capacity(n);
     for i in 0..n {
         // Un runner qui panique est relancé sous le même nom : le pool garde toujours
         // `runners.count` runners (#84).
         let holder = format!("runner-{i}");
         let d = daemon.clone();
+        let workers = pool.clone();
         tasks.push(AbortOnDrop(penelope_app::tasks::spawn_supervised(
             &daemon.supervision(),
             holder.clone(),
-            move || runner_loop(d.clone(), holder.clone(), heartbeat),
+            move || {
+                let d = d.clone();
+                workers.clone().run(holder.clone(), move |turn| {
+                    let d = d.clone();
+                    async move {
+                        process(&d, turn, heartbeat).await;
+                    }
+                })
+            },
         )));
     }
     for t in &mut tasks {
@@ -40,21 +55,6 @@ struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
-    }
-}
-
-async fn runner_loop(daemon: Arc<Daemon>, holder: String, heartbeat: Duration) {
-    while !daemon.handle.is_shutting_down() {
-        match daemon.services.turns.claim(&holder).await {
-            Ok(Some(turn)) => {
-                process(&daemon, turn, heartbeat).await;
-            }
-            Ok(None) => daemon.bus.wait_enqueued(Duration::from_millis(500)).await,
-            Err(e) => {
-                tracing::warn!(runner = %holder, error = %e, "réclamation impossible");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        }
     }
 }
 
@@ -697,7 +697,7 @@ mod tests {
             .expect("la session n'est pas verrouillée")
             .unwrap();
         assert!(matches!(out, TurnOutcome::Answered { .. }), "{out:?}");
-        let expected = s.config.config().runners.count.max(4);
+        let expected = s.config.config().runners.count;
         assert_eq!(d.tasks.alive("runner-"), expected);
         assert_eq!(d.tasks.snapshot()["tour"].panics, 1);
         assert_eq!(d.status().await.unwrap().runners_alive, expected as u64);

@@ -25,6 +25,8 @@ use std::future::Future;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub mod dispatch;
+
 /// Attente maximale entre deux relances.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// Une boucle qui a tenu plus longtemps repart avec l'attente minimale.

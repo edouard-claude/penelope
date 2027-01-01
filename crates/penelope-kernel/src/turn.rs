@@ -109,9 +109,16 @@ fn is_empty_message(payload: &Value) -> bool {
 /// L'identité du canal ignore le message Telegram lui-même : deux messages du
 /// même chat et du même sujet partagent un tour, mais jamais deux sujets.
 fn origin_key(payload: &Value) -> Option<Value> {
-    if ["retry", "approval_id", "schedule", "job", "voice"]
-        .iter()
-        .any(|k| payload.get(k).is_some())
+    if [
+        "retry",
+        "approval_id",
+        "schedule",
+        "job",
+        "voice",
+        "inference",
+    ]
+    .iter()
+    .any(|k| payload.get(k).is_some())
         || payload.get("images").is_some_and(|v| !v.is_array())
     {
         return None;
@@ -299,6 +306,13 @@ impl TurnQueue {
     /// un tour dont le payload nomme un couloir attend qu'aucun autre tour du même
     /// couloir ne tourne, quelle que soit sa session.
     pub async fn claim(&self, holder: &str) -> Result<Option<Turn>> {
+        self.claim_bounded(holder, usize::MAX).await
+    }
+
+    /// Bound outstanding leases per queue in the same transaction that takes
+    /// the session lease. Routing hints only affect scheduling, never consent.
+    pub async fn claim_bounded(&self, holder: &str, limit: usize) -> Result<Option<Turn>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let holder = holder.to_string();
         let now_ms = self.clock.now_ms();
         let now = self.clock.now_rfc3339();
@@ -349,9 +363,25 @@ impl TurnQueue {
                 let (id, session_id, kind, payload_value, attempts, enqueued_at) = loop {
                     let candidate: Option<(String, String, String, String, i64, String)> = tx
                         .query_row(
-                            "SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
-                             FROM turn_queue q
+                            "WITH work AS (
+                               SELECT rowid AS ord,id,session_id,kind,payload,attempts,enqueued_at,state,priority,
+                                 CASE WHEN kind IN ('trigger','nudge') THEN 'background'
+                                   WHEN json_valid(payload) THEN CASE json_extract(payload,'$.inference.mode')
+                                     WHEN 'codex' THEN 'codex' WHEN 'codex-once' THEN 'codex'
+                                     WHEN 'dialogue' THEN 'openrouter' WHEN 'single' THEN 'openrouter'
+                                     ELSE 'local' END
+                                   ELSE 'local' END AS route
+                               FROM turn_queue WHERE state IN ('pending','leased')
+                             ), full_routes AS (
+                               SELECT route FROM work WHERE state='leased' GROUP BY route HAVING count(*)>=?1
+                             )
+                             SELECT q.id, q.session_id, q.kind, q.payload, q.attempts, q.enqueued_at
+                             FROM work q
                              WHERE q.state = 'pending'
+                               AND q.route NOT IN (SELECT route FROM full_routes)
+                               AND NOT EXISTS (SELECT 1 FROM work prev WHERE prev.session_id=q.session_id
+                                   AND prev.state='pending' AND prev.kind=q.kind AND prev.ord<q.ord
+                                   AND prev.priority>=q.priority AND prev.route<>q.route)
                                AND NOT (EXISTS(SELECT 1 FROM autonomy_stops) AND
                                  (q.session_id IN stopped_background OR (q.kind IN ('trigger','nudge') AND
                                   (q.session_id IN stopped_sessions OR EXISTS(SELECT 1 FROM autonomy_stops WHERE scope='*')))))
@@ -365,9 +395,9 @@ impl TurnQueue {
                                                    WHERE r.state = 'leased'
                                                      AND CASE WHEN json_valid(r.payload) THEN json_extract(r.payload, '$.lane') END
                                                          = json_extract(q.payload, '$.lane')))
-                             ORDER BY q.priority DESC, q.enqueued_at, q.rowid
+                             ORDER BY q.priority DESC, q.enqueued_at, q.ord
                              LIMIT 1",
-                            [],
+                            [limit],
                             |r| {
                                 Ok((
                                     r.get(0)?,
