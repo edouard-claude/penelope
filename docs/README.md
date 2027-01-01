@@ -1,4 +1,6 @@
-# Documentation de Pénélope
+# Documentation de Pénélope V2
+
+Pour la version 2.0.0, commence par la [prise en main](v2/PRISE-EN-MAIN.md). La [sélection du modèle](v2/PRISE-EN-MAIN.md#inférence), le [forfait ChatGPT](v2/PRISE-EN-MAIN.md#codex-via-chatgpt) et les [droits de partage](v2/PRISE-EN-MAIN.md#continuité-entre-fournisseurs) sont configurés sur le Mac. Les anciennes commandes d’installation V1 restent documentées pour la maintenance.
 
 Où lire quoi. Chaque page décrit la version qui l'accompagne ; Pénélope lit la même
 documentation, embarquée dans son binaire (`self_docs`). Le test `docs` vérifie que cet
@@ -9,10 +11,10 @@ d'outils sont à jour.
 
 | Besoin | Où lire |
 |---|---|
-| Utiliser la branche V2 | [Prise en main](v2/PRISE-EN-MAIN.md), [Migration](v2/MIGRATION.md), [Qwen et suivi local](v2/QWEN.md), [Transfert de Telegram](v2/TELEGRAM.md), [Retour à la V1](v2/ROLLBACK.md) |
-| Installer et mettre à jour | [Compiler et installer](install-headless.md#2-compiler-et-installer), [Diagnostic](install-headless.md#3-diagnostic), [Démarrer et surveiller](install-headless.md#8-démarrer-et-surveiller), [Mise à jour](install-headless.md#10-mise-à-jour), [Passer aux releases](install-headless.md#passer-dune-installation-source-aux-releases), [Signature locale](install-headless.md#signature-locale) |
+| Installer Pénélope V2 | [Prise en main](v2/PRISE-EN-MAIN.md), [Migration](v2/MIGRATION.md), [Qwen et suivi local](v2/QWEN.md), [Transfert de Telegram](v2/TELEGRAM.md), [Retour à la V1](v2/ROLLBACK.md) |
+| Ancienne installation V1 | [Compiler et installer](install-headless.md#2-compiler-et-installer), [Diagnostic](install-headless.md#3-diagnostic), [Démarrer et surveiller](install-headless.md#8-démarrer-et-surveiller), [Mise à jour](install-headless.md#10-mise-à-jour), [Passer aux releases](install-headless.md#passer-dune-installation-source-aux-releases), [Signature locale](install-headless.md#signature-locale) |
 | Configurer | [Configuration](install-headless.md#5-configuration), [Référence des clés](install-headless.md#référence-des-clés), [Secrets](install-headless.md#4-secrets) |
-| Choisir les modèles | [Modèles](install-headless.md#6-modèles), [Qui répond à un message](install-headless.md#qui-répond-à-un-message), [Inférence locale sur Mac](install-headless.md#inférence-locale-sur-mac), [OpenRouter](install-headless.md#openrouter), [Codex](install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) |
+| Modèles et routage V1 | [Modèles](install-headless.md#6-modèles), [Qui répond à un message](install-headless.md#qui-répond-à-un-message), [Inférence locale sur Mac](install-headless.md#inférence-locale-sur-mac), [OpenRouter](install-headless.md#openrouter), [Codex](install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) |
 | Utiliser sur Telegram | [Commandes](telegram.md#commandes), [Gabarits](telegram.md#gabarits), [Formulaires](telegram.md#formulaires), [Sujets](telegram.md#sujets), [Signes de vie et trace des outils](telegram.md#signes-de-vie), [Messages vocaux](install-headless.md#messages-vocaux), [Photos et documents](install-headless.md#photos-et-documents) |
 | Suivre un objectif | [Missions](missions.md) |
 | Brancher des serveurs MCP | [Déclarer un serveur](mcp.md#déclarer-un-serveur), [Risque et approbation](mcp.md#risque-et-approbation), [OAuth 2.1](mcp.md#oauth-21), [Serveurs MCP sur la machine](install-headless.md#serveurs-mcp), [Agenda CalDAV](install-headless.md#agenda-caldav), [L'agenda, un serveur livré](mcp.md#lagenda-caldav-un-serveur-livré), [Venir d'Hermes](install-headless.md#venir-dhermes) |

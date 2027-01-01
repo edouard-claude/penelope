@@ -17,7 +17,7 @@ référence est annulé par le suivant (`concurrency: ci-<ref>`).
 
 | Job | Machine | Ce qu'il fait |
 |---|---|---|
-| `tests` | `ubuntu-latest` | « La branche porte sa version » (sur `main`, la version du workspace est 1.x ; sur `v1`, `1.0.0-` ; #208, #212), puis `cargo test --workspace --no-fail-fast` : la suite entière, dix fois moins cher que macOS, et chacun peut la rejouer (issue #102 : sans bac à sable sur Linux, les tests de logique tournent sans profil imposé) ; puis le cliquet du gel, `scripts/check-budget.sh` (#209 : `budget.toml` ne remonte jamais sans le trailer `Dérogation-budget: #N`) |
+| `tests` | `ubuntu-latest` | « La branche porte sa version » (sur `main`, la version du workspace doit être au moins 1.0.0 ; sur `v1`, `1.0.0-` ; #208, #212), puis `cargo test --workspace --no-fail-fast` : la suite entière, dix fois moins cher que macOS, et chacun peut la rejouer (issue #102 : sans bac à sable sur Linux, les tests de logique tournent sans profil imposé) ; puis le cliquet du gel, `scripts/check-budget.sh` (#209 : `budget.toml` ne remonte jamais sans le trailer `Dérogation-budget: #N`) |
 | `lint` | `ubuntu-latest` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, puis clippy sur `penelope-platform` pour `aarch64-apple-darwin` : le backend macOS relu sans Mac |
 | `version` | `ubuntu-latest` | dit si la version du workspace a déjà son tag ; sinon, une version est à livrer |
 | `verification` | `macos-15` | **seulement sur `main` quand une version est à livrer**, ou à la main ; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, la plateforme (`penelope-platform`, Seatbelt réellement appliqué, `--ignored` compris), **`cargo test --workspace` une seconde fois** (la même suite que la release, #151 : les tests réservés à macOS ne sont compilés que là), le relais launchd contre le vrai `launchd` (issue #36, `PENELOPE_LAUNCHD_TESTS=1`), puis `cargo build --release --locked -p penelope-cli` |
@@ -57,19 +57,18 @@ n'existe pas, il le pose (annoté, par `github-actions[bot]`) et appelle `releas
 `on: push: tags`. Un push qui ne change pas la version ne fait rien ; un tag déjà présent
 n'est jamais déplacé.
 
-Dans le lot, la seule commande est donc :
+Pour la prochaine version, après avoir enregistré les notes dans `docs/progress.md`, utiliser le numéro prévu pour le lot.
 
 ```bash
-make bump V=1.0.4       # vérifie la section de docs/progress.md, réécrit les lignes de version, commite
-git push                # la CI pose v1.0.4 et publie la release
+make bump V=2.0.1       # exemple pour un correctif de la 2.0.0
+git push                # la CI de main vérifie, tague puis publie
 ```
 
 `git tag` à la main est interdit (`CLAUDE.md`). Une section de version écrite dans
 `docs/progress.md` sans bump fait échouer le test `docs`.
 
-Depuis la bascule (#208), `main` porte les versions 1.x ; la variable de dépôt
-`V1_RELEASES=1` autorise `release.yml` à les publier (#212). La branche `0.17` ne publie
-qu'à la main, par `workflow_dispatch` avec son tag.
+`main` porte désormais la V2. La variable de dépôt `V1_RELEASES` ne concerne
+que les versions 1.x historiques. La branche `0.17` reste sur déclenchement manuel.
 
 Les workflows utilisent des SHA complets. Dependabot propose les mises à jour chaque
 semaine. Vérifier le dépôt d’origine et la révision de chaque action en revue, puis
@@ -86,7 +85,7 @@ Sur un tag `vX.Y.Z`, ou à la main avec le tag en paramètre (c'est ainsi que `l
 l'appelle).
 
 ```
-tag v1.0.4
+tag v2.0.0
    │
    ├── verification   le tag = la version du workspace, fmt + clippy + tests   (macos-15)
    │                  banc d'essai de la mémoire (rapport joint, issue #37)
