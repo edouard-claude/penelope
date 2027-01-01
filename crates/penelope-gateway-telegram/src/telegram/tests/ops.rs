@@ -174,6 +174,8 @@ async fn anonymous_topic_opens_native_menus_without_inference() {
     assert_eq!(p.call_count(), 0);
     let sent = t.calls_to(tg::SEND_MESSAGE).await;
     assert_eq!(sent.len(), cases.len());
+    assert!(!inline_buttons(&sent[0]).is_empty());
+    assert!(!inline_buttons(&sent[2]).is_empty());
     for (msg, (cmd, expected)) in sent.iter().zip(cases) {
         assert_eq!(msg["chat_id"], chat);
         assert_eq!(msg["message_thread_id"], 7);

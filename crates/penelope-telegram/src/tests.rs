@@ -311,9 +311,13 @@ fn unknown_update_kinds_are_ignored_not_fatal() {
 #[test]
 fn anonymous_topic_routes_every_registered_command() {
     let chat = -1001234567890;
-    for entry in commands::all() {
+    let names = commands::all()
+        .into_iter()
+        .map(|c| c.name)
+        .chain(["start", "foyer"]);
+    for name in names {
         for suffix in ["", "@PenelopeAgent_bot"] {
-            let text = format!("/{}{suffix} arg un", entry.name);
+            let text = format!("/{name}{suffix} arg un");
             let mut u = in_supergroup(
                 updates::in_topic(updates::text_message(1, 0, ANONYMOUS_ADMIN_ID, &text), 7),
                 chat,
@@ -325,8 +329,8 @@ fn anonymous_topic_routes_every_registered_command() {
             msg["reply_to_message"] = serde_json::json!({"message_id":7,"text":"Free-lance"});
             assert!(
                 matches!(classify(&u, &group(chat)),
-                    Incoming::Command { command, args, topic_id: Some(7), chat_id, .. }
-                    if command == entry.name && args == "arg un" && chat_id == chat
+                    Incoming::Command { command, args, topic_id: Some(7), chat_id, anonymous: true, .. }
+                    if command == name && args == "arg un" && chat_id == chat
                 ),
                 "{text}"
             );
