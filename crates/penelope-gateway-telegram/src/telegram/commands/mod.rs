@@ -10,6 +10,30 @@ mod project;
 mod session;
 
 impl TelegramGateway {
+    /// A group identity may navigate the menus, but must never start or
+    /// revoke an account login, or expose a device code to the group.
+    pub(super) async fn message_command(
+        self: &Arc<Self>,
+        chat_id: i64,
+        topic_id: Option<i64>,
+        message_id: i64,
+        command: &str,
+        args: &str,
+        anonymous: bool,
+    ) -> anyhow::Result<()> {
+        if anonymous && command == "model" && args.split_whitespace().next() == Some("auth") {
+            return self
+                .reply(
+                    chat_id,
+                    topic_id,
+                    Some(message_id),
+                    "Envoie /model auth en privé depuis le compte propriétaire.",
+                )
+                .await;
+        }
+        Box::pin(self.command(chat_id, topic_id, message_id, command, args)).await
+    }
+
     /// Aiguillage des commandes `/…` : un bras, une fonction de même signature, rangée
     /// par famille dans commands/*.rs (lot G). Les fonctions reçoivent `args` rogné.
     pub(super) async fn command(

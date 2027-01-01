@@ -616,18 +616,8 @@ impl TelegramGateway {
                 args,
                 ..
             } => {
-                if anonymous && command == "model" && args.split_whitespace().next() == Some("auth")
-                {
-                    return self
-                        .reply(
-                            chat_id,
-                            topic_id,
-                            Some(message_id),
-                            "Envoie /model auth en privé depuis le compte propriétaire.",
-                        )
-                        .await;
-                }
-                Box::pin(self.command(chat_id, topic_id, message_id, &command, &args)).await?;
+                self.message_command(chat_id, topic_id, message_id, &command, &args, anonymous)
+                    .await?;
             }
             Incoming::Callback {
                 callback_id,
