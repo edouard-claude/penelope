@@ -339,7 +339,7 @@ fn phone_read(p: &Value) -> Reply {
     let arg = p["input"].as_str().ok_or("refused")?;
     if name == "mcp.connected" && arg.is_empty() {
         let data = local("mcp.list", json!({}))?;
-        return Ok(json!(crate::actions::ready_servers(&data)?));
+        return crate::actions::available_servers(&data, p["details"] == true);
     }
     if !crate::actions::limited_read(name, arg) {
         return Err("refused");

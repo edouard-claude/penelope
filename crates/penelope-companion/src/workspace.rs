@@ -212,6 +212,7 @@ impl Workspace {
         }
         let d = self.threads.remove(i);
         self.link.titles.remove(&d.session);
+        self.link.receipts.remove(&d.session);
         if !d.posts.is_empty() || d.session == "ui-main" {
             self.link.removed.insert(d.session);
         }

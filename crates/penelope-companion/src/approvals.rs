@@ -103,3 +103,85 @@ fn decisions_bind_to_proposed_action_and_thread() {
     );
     assert_eq!(phone_method(&inbox("t", "")), "ui.approvals");
 }
+
+/// Reçu d’affichage uniquement. Aucun argument ni droit n’est conservé.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Receipt {
+    Approved,
+    Denied,
+    Closed,
+}
+
+impl crate::live::Link {
+    pub fn receipt(&self, thread: &str, id: &str) -> Option<Receipt> {
+        self.receipts.get(thread)?.get(id).copied()
+    }
+
+    pub fn observe_approval(&mut self, request: &Value, response: &Value) {
+        let (Some(thread), Some(id)) = (request["thread"].as_str(), request["id"].as_str()) else {
+            return;
+        };
+        if !valid(id) || thread.is_empty() || self.removed.contains(thread) {
+            return;
+        }
+        let receipt = match request["name"].as_str() {
+            Some("approval_decide") if request["confirmed"] == true => {
+                match response["state"].as_str() {
+                    Some("approved") => Receipt::Approved,
+                    Some("denied") => Receipt::Denied,
+                    _ => return,
+                }
+            }
+            // Seule une lecture ciblée permet de clore une ancienne carte.
+            // La boîte globale est paginée et son compteur peut être en retard.
+            Some("approvals") if response.as_array().is_some_and(Vec::is_empty) => Receipt::Closed,
+            _ => return,
+        };
+        let row = self
+            .receipts
+            .entry(thread.into())
+            .or_default()
+            .entry(id.into())
+            .or_insert(receipt);
+        if *row == Receipt::Closed {
+            *row = receipt;
+        }
+    }
+}
+
+#[test]
+fn receipt_survives_restart_and_journal_replay_without_confirming_another_request() {
+    let id = "a_01234567890123456789012345";
+    let next = "a_01234567890123456789012346";
+    let mut link = crate::live::Link::default();
+    let request = decision(&json!({"id":id,"actions":["once"]}), "ui-main", "once", "").unwrap();
+    link.observe_approval(&request, &json!({"error":"timeout"}));
+    link.observe_approval(&inbox("", ""), &json!([]));
+    assert_eq!(link.receipt("ui-main", id), None);
+    link.observe_approval(&request, &json!({"state":"approved"}));
+    let mut restored = crate::Workspace::new();
+    restored.link = serde_json::from_value(serde_json::to_value(link).unwrap()).unwrap();
+    restored.receive(
+        json!({"seq":7,"presence":{"state":"mac","pending":1},"turns":[
+            {"id":"turn-1","session":"ui-main","question":"test","result":{"host":"mac","state":"answered","approval_id":id}}
+        ]}),
+        false,
+    );
+    restored
+        .link
+        .observe_approval(&inbox("ui-main", id), &json!([]));
+    assert_eq!(
+        restored.link.receipt("ui-main", id),
+        Some(Receipt::Approved)
+    );
+    assert_eq!(restored.threads[0].posts[0].approval.as_deref(), Some(id));
+    assert_eq!(restored.link.receipt("other", id), None);
+    assert_eq!(restored.link.receipt("ui-main", next), None);
+    restored
+        .link
+        .observe_approval(&inbox("ui-main", next), &json!([]));
+    assert_eq!(
+        restored.link.receipt("ui-main", next),
+        Some(Receipt::Closed)
+    );
+}

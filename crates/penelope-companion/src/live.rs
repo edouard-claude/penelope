@@ -8,6 +8,9 @@ pub fn id() -> String {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Link {
+    #[serde(default)]
+    pub receipts:
+        std::collections::HashMap<String, std::collections::HashMap<String, approvals::Receipt>>,
     #[serde(skip)]
     pub chat_busy: bool,
     #[serde(skip)]

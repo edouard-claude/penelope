@@ -139,16 +139,86 @@ pub fn valid_title(title: &str) -> bool {
 }
 
 pub fn connected_servers() -> (&'static str, Value) {
-    ("ui.read", json!({"name":"mcp.connected","input":""}))
+    (
+        "ui.read",
+        json!({"name":"mcp.connected","input":"","details":true}),
+    )
 }
-pub fn ready_servers(data: &Value) -> Result<Vec<String>, &'static str> {
-    Ok(data["servers"]
-        .as_array()
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct AvailableServer {
+    pub name: String,
+    pub sleeping: bool,
+}
+
+pub fn available_servers(data: &Value, details: bool) -> Result<Value, &'static str> {
+    let servers = data["servers"].as_array().ok_or("Liste indisponible")?;
+    let mut list = Vec::new();
+    for row in servers {
+        let Some(name) = row["name"].as_str() else {
+            continue;
+        };
+        let sleeping = match row["state"].as_str() {
+            Some("ready") => false,
+            Some("configured")
+                if row["lazy"] == true
+                    && row["running"] == false
+                    && row["tools"].as_u64().is_some_and(|n| n > 0) =>
+            {
+                true
+            }
+            _ => continue,
+        };
+        // Les anciens iPhone attendent une liste de chaînes.
+        list.push(if details {
+            json!(AvailableServer {
+                name: name.into(),
+                sleeping
+            })
+        } else if sleeping {
+            json!(format!("{name} · En veille"))
+        } else {
+            json!(name)
+        });
+    }
+    Ok(Value::Array(list))
+}
+
+pub fn decode_servers(data: Value) -> Result<Vec<AvailableServer>, &'static str> {
+    // Un ancien Mac renvoie seulement les noms des serveurs démarrés.
+    data.as_array()
         .ok_or("Liste indisponible")?
         .iter()
-        .filter(|r| r["state"] == "ready")
-        .filter_map(|r| r["name"].as_str().map(str::to_owned))
-        .collect())
+        .map(|row| match row {
+            Value::String(name) => Ok(AvailableServer {
+                name: name.clone(),
+                sleeping: false,
+            }),
+            _ => serde_json::from_value(row.clone()).map_err(|_| "Liste indisponible"),
+        })
+        .collect()
+}
+
+#[test]
+fn sleeping_servers_keep_their_place_without_exposing_configuration() {
+    let data = json!({"servers":[
+        {"name":"live","state":"ready","url":"private"},
+        {"name":"lazy","state":"configured","running":false,"lazy":true,"tools":17},
+        {"name":"empty","state":"configured","running":false,"lazy":true,"tools":0},
+        {"name":"off","state":"disabled","lazy":true,"tools":17},
+        {"name":"broken","state":"degraded"}
+    ]});
+    let view = available_servers(&data, true).unwrap();
+    assert_eq!(
+        view,
+        json!([{"name":"live","sleeping":false},{"name":"lazy","sleeping":true}])
+    );
+    assert!(decode_servers(view).unwrap()[1].sleeping);
+    assert_eq!(
+        available_servers(&data, false).unwrap(),
+        json!(["live", "lazy · En veille"])
+    );
+    assert!(!decode_servers(json!(["live"])).unwrap()[0].sleeping);
 }
 
 pub fn find_thread(threads: &[Thread], arg: &str) -> Option<usize> {
