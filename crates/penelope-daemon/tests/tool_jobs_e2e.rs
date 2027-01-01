@@ -43,9 +43,7 @@ async fn daemon_at(root: &Path) -> (Arc<Daemon>, Arc<MockProvider>) {
     let p = Arc::new(MockProvider::new());
     d.set_provider_override(p.clone());
     d.slots
-        .set_orchestrator(Arc::new(penelope_daemon::workflow::orchestrator_of(
-            &d.core,
-        )));
+        .set_orchestrator(Arc::new(penelope_daemon::runtime::orchestrator_of(&d.core)));
     (d, p)
 }
 

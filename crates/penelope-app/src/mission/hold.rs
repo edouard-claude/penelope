@@ -19,7 +19,7 @@
 //! bloquée, budget) garde cet état ; et l'attente qu'elle rend d'elle-même au propriétaire
 //! (`Waiting` sans `hold`) n'est jamais relancée par un run.
 
-use super::{Mission, State, brief, check, event, key, with_relay};
+use super::{Mission, State, brief, check, current, event, save_in, with_relay};
 use crate::services::Services;
 use serde::{Deserialize, Serialize};
 
@@ -65,17 +65,15 @@ async fn edit(
     session_id: &str,
     change: impl FnOnce(&mut Mission) -> bool + Send + 'static,
 ) -> anyhow::Result<Option<(Mission, Mission)>> {
-    let k = key(session_id);
+    let sid = session_id.to_owned();
     Ok(s.store
         .write(move |tx| {
-            let Some(before) = penelope_store::kv_get(tx, &k)?
-                .and_then(|raw| serde_json::from_str::<Mission>(&raw).ok())
-            else {
+            let Some(before) = current(tx, &sid)? else {
                 return Ok(None);
             };
             let mut after = before.clone();
             if change(&mut after) {
-                penelope_store::kv_set(tx, &k, &serde_json::to_string(&after)?)?;
+                save_in(tx, &after)?;
             }
             Ok(Some((before, after)))
         })
@@ -157,6 +155,9 @@ pub(super) async fn park(
 pub async fn release(s: &Services, session_id: &str) -> anyhow::Result<Option<Relaunch>> {
     let now = s.clock.now_ms();
     let edited = edit(s, session_id, move |m| {
+        if m.hold.as_ref().is_some_and(|h| h.by.starts_with("watch:")) {
+            return false;
+        }
         let Some(hold) = m.hold.take() else {
             return false;
         };
@@ -171,7 +172,7 @@ pub async fn release(s: &Services, session_id: &str) -> anyhow::Result<Option<Re
     let Some((before, after)) = edited else {
         return Ok(None);
     };
-    if !before.parked() {
+    if !before.parked() || after.state != State::Running {
         return Ok(None);
     }
     event(s, &after, "mission.resumed").await;

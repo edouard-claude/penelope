@@ -28,6 +28,7 @@ pub mod hmac;
 pub mod ids;
 pub mod journal;
 pub mod risk;
+pub mod schedules;
 pub mod schema;
 pub mod session;
 pub mod time;

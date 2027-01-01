@@ -32,33 +32,32 @@ pub struct Note {
     pub versions: Vec<String>,
     pub enabled: bool,
 }
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct Rule {
+/// Vue volontairement partielle. Aucun nœud, paramètre ou bouton n'est restauré.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct Archive {
     pub name: String,
-    pub when: String,
-    pub time: String,
-    pub flow: usize,
-    pub on: bool,
+    pub state: String,
+    pub flow: Option<Title>,
+}
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct Title {
+    pub name: String,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Workspace {
     pub link: live::Link,
     pub error: String,
-    pub flows: Vec<Flow>,
-    pub fi: usize,
-    pub runs: Vec<Run>,
-    pub ri: usize,
-    pub node: usize,
-    pub pending: Option<(usize, usize)>,
-    pub undo: Vec<Flow>,
-    pub redo: Vec<Flow>,
+    #[serde(default, alias = "runs")]
+    pub history: Vec<Archive>,
+    #[serde(default, alias = "flows")]
+    pub titles: Vec<Title>,
     pub threads: Vec<Thread>,
     pub ti: usize,
     pub tabs: Vec<usize>,
     pub notes: Vec<Note>,
     pub ni: usize,
-    pub rules: Vec<Rule>,
-    pub ai: usize,
 }
 impl Default for Workspace {
     fn default() -> Self {
@@ -67,12 +66,6 @@ impl Default for Workspace {
 }
 impl Workspace {
     pub fn new() -> Self {
-        let flows = MODELS
-            .iter()
-            .enumerate()
-            .map(|(i, (slug, title, steps))| Flow::new(title, slug, steps, i == 2 || i == 4))
-            .collect::<Vec<_>>();
-        let runs = vec![];
         let threads = vec![Thread {
             session: "ui-main".into(),
             name: "Conversation".into(),
@@ -85,25 +78,16 @@ impl Workspace {
             versions: vec![],
             enabled: true,
         }];
-        let rules = vec![];
         Self {
             link: live::Link::default(),
             error: String::new(),
-            flows,
-            fi: 0,
-            runs,
-            ri: 0,
-            node: 1,
-            pending: None,
-            undo: vec![],
-            redo: vec![],
+            history: vec![],
+            titles: vec![],
             threads,
             ti: 0,
             tabs: vec![0],
             notes,
             ni: 0,
-            rules,
-            ai: 0,
         }
     }
     pub fn has_thread_notes(&self) -> bool {
@@ -111,45 +95,6 @@ impl Workspace {
             .notes
             .iter()
             .any(|n| n["session"] == self.threads[self.ti].session && n["value"].is_string())
-    }
-    pub fn editable(&mut self, i: usize) -> usize {
-        if i < MODELS.len() {
-            let mut f = self.flows[i].clone();
-            f.slug.push_str(&format!("-{}", self.flows.len()));
-            f.name.push_str(" · copie");
-            self.flows.push(f);
-            self.flows.len() - 1
-        } else {
-            i
-        }
-    }
-    pub fn snapshot(&mut self) {
-        if self.undo.len() >= 60 {
-            self.undo.remove(0);
-        }
-        self.undo.push(self.flows[self.fi].clone());
-        self.redo.clear()
-    }
-    pub fn flow_mut(&mut self) -> &mut Flow {
-        &mut self.flows[self.fi]
-    }
-    pub fn selected(&mut self) -> &mut Node {
-        let id = self.node;
-        self.flow_mut().edit(id)
-    }
-    pub fn select(&mut self, id: usize) {
-        if let Some((src, k)) = self.pending.take() {
-            self.connect(src, k, id);
-        } else {
-            self.node = id
-        }
-    }
-    pub fn message(q: String, force: bool) -> String {
-        if force {
-            format!("Crée un brouillon de workflow modifiable pour cette demande : {q}")
-        } else {
-            q
-        }
     }
 }
 impl Workspace {
@@ -224,15 +169,6 @@ impl Workspace {
             }
         };
         self.tabs = self.tabs.iter().copied().filter_map(remap).collect();
-        for f in self
-            .flows
-            .iter_mut()
-            .chain(&mut self.undo)
-            .chain(&mut self.redo)
-            .chain(self.runs.iter_mut().map(|r| &mut r.flow))
-        {
-            f.thread = f.thread.and_then(remap);
-        }
 
         if self.threads.is_empty() {
             self.threads.push(Thread {
@@ -267,48 +203,7 @@ impl Workspace {
     }
 }
 
-pub fn history(x: &mut Workspace, reverse: bool) {
-    let previous = if reverse { x.redo.pop() } else { x.undo.pop() };
-    if let Some(f) = previous {
-        let old = std::mem::replace(x.flow_mut(), f);
-        if reverse {
-            x.undo.push(old)
-        } else {
-            x.redo.push(old)
-        }
-        x.node = x.flows[x.fi].entry;
-        x.pending = None;
-    }
-}
 impl Workspace {
-    pub fn assign_rule(&mut self, index: usize, raw: &str) {
-        if let Ok(flow) = raw.parse::<usize>()
-            && flow < self.flows.len()
-            && let Some(rule) = self.rules.get_mut(index)
-        {
-            rule.flow = flow
-        }
-    }
-    pub fn plan(&mut self, f: usize) {
-        self.rules.push(Rule {
-            name: self.flows[f].name.clone(),
-            flow: f,
-            when: "En semaine".into(),
-            time: "09:00".into(),
-            on: false,
-        });
-        self.ai = self.rules.len() - 1;
-    }
-    pub fn create_flow(&mut self) -> usize {
-        let i = self.flows.len();
-        self.flows.push(Flow::new(
-            "Nouveau workflow",
-            &format!("workflow-{}", i + 1),
-            &["Première étape"],
-            false,
-        ));
-        i
-    }
     pub fn create_note(&mut self) {
         self.notes.push(Note {
             name: "Nouvelle note".into(),
@@ -328,64 +223,11 @@ impl Workspace {
     }
 }
 impl Workspace {
-    pub fn restore(&mut self) -> bool {
-        let missing = self.ri >= self.runs.iter().filter(|r| !r.id.is_empty()).count();
-        self.runs.retain(|r| !r.id.is_empty());
-        if self.ri >= self.runs.len() {
-            self.ri = 0;
-        }
+    pub fn restore(&mut self) {
         for t in &mut self.threads {
-            t.posts
-                .retain(|p| p.via != "Exemple" && !(p.via == "Atelier local" && p.flow.is_some()));
+            t.posts.retain(|p| p.via != "Exemple");
         }
         self.cleanup_empty();
-        missing
-    }
-    pub fn activities(&self) -> Vec<serde_json::Value> {
-        self
-            .runs
-            .iter()
-            .enumerate()
-            .map(|(id, r)| {
-                serde_json::json!({
-                    "id":id,"status":r.state,"count":r.history.len(),"total":r.flow.nodes.len().saturating_sub(1)
-                })
-            })
-            .collect::<Vec<_>>()
-    }
-    pub fn set_entry(&mut self, id: usize) {
-        if id != 0 && self.flows[self.fi].nodes.iter().any(|n| n.id == id) {
-            self.snapshot();
-            self.flow_mut().entry = id;
-        }
-    }
-    pub fn connect(&mut self, src: usize, k: usize, dest: usize) {
-        let f = &self.flows[self.fi];
-        if f.nodes.iter().any(|n| n.id == dest)
-            && f.nodes.iter().any(|n| n.id == src && k < n.edges.len())
-        {
-            self.snapshot();
-            self.flow_mut().edit(src).edges[k] = dest;
-            self.node = src;
-        }
-    }
-    pub fn change_destination(&mut self, k: usize, value: &str) {
-        if let Ok(id) = value.parse() {
-            self.connect(self.node, k, id)
-        }
-    }
-    pub fn delete_node(&mut self, id: usize) {
-        self.snapshot();
-        if self.flow_mut().remove(id) {
-            self.node = self.flow_mut().entry
-        } else {
-            self.error = "Impossible de retirer cette étape".into()
-        }
-    }
-    pub fn add_node(&mut self, kind: usize) {
-        self.snapshot();
-        let id = self.node;
-        self.node = self.flow_mut().insert(id, 0, kind);
     }
 }
 
@@ -393,20 +235,19 @@ impl Workspace {
 mod tests {
     use super::*;
     #[test]
-    fn editing_and_replay() {
-        let mut w = Workspace::new();
-        w.fi = w.create_flow();
-        w.node = w.flows[w.fi].entry;
-        w.add_node(0);
-        let id = w.node;
-        w.change_destination(0, "999");
-        assert_eq!(w.undo.len(), 1);
-        w.change_destination(0, "1");
-        assert_eq!(w.flows[w.fi].node(id).edges, [1]);
-        history(&mut w, false);
-        assert_eq!(w.flows[w.fi].node(id).edges, [0]);
-        history(&mut w, true);
-        assert_eq!(w.flows[w.fi].node(id).edges, [1]);
+    fn old_cache_is_read_only() {
+        let mut v = serde_json::to_value(Workspace::new()).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("history");
+        obj.remove("titles");
+        v["runs"] = serde_json::json!([{"state":"Waiting","flow":{"name":"Revue","nodes":[{"prompt":"ordre"}]}}]);
+        v["flows"] = serde_json::json!([{"name":"Définition","nodes":[{}]}]);
+        let mut w: Workspace = serde_json::from_value(v).unwrap();
+        w.restore();
+        assert_eq!(w.history[0].flow.as_ref().unwrap().name, "Revue");
+        assert_eq!(w.titles[0].name, "Définition");
+        assert!(w.link.queue.is_empty());
+        assert!(!serde_json::to_string(&w).unwrap().contains("nodes"));
     }
     #[test]
     fn offline_replay_retains_identity_and_only_acknowledges_once() {

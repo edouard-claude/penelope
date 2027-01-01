@@ -109,13 +109,6 @@ impl NativeToolExecutor {
         Ok(())
     }
 
-    /// Le résultat d'un outil qui rend l'état d'un run : encadré si ce run a lu une source
-    /// externe, tel quel sinon.
-    pub(super) async fn run_outcome(&self, run: &str, value: Value) -> ToolOutcome {
-        let sources = penelope_vault::turn_trust::shown_run_sources(&self.services, run).await;
-        exposed_outcome(value, &format!("run {run}"), &sources)
-    }
-
     pub(super) async fn turn_trust(&self) -> ToolResult<penelope_vault::turn_trust::TurnTrust> {
         let s = &self.services;
         let internal = matches!(self.env.origin, Origin::Internal { .. });
@@ -335,6 +328,22 @@ impl NativeToolExecutor {
             .mcp
             .as_ref()
             .ok_or_else(|| ToolError::Other("aucun serveur MCP n'est démarré".into()))?;
+        let memory = s.personal();
+        // Aucun rattachement implicite du travail délégué à la mémoire globale.
+        let scope = match s.sessions.get(&self.env.session_id).await {
+            Ok(Some(session))
+                if session.kind == penelope_kernel::session::SessionKind::Chat
+                    && session.closed_at.is_none() =>
+            {
+                memory.scope(&self.env.session_id).await.ok()
+            }
+            _ => None,
+        };
+        let account = gw.observation_account(qualified, args).await;
+        let permit = match (&scope, &account) {
+            (Some(sc), Some(a)) => memory.permit(sc, qualified, a).await.ok().flatten(),
+            _ => None,
+        };
         let mut v = gw
             .call_tool(qualified, args, self.elicitation_destination())
             .await
@@ -342,6 +351,32 @@ impl NativeToolExecutor {
         // Une image ou un son du serveur est posé sur disque, le texte garde le chemin (#304).
         crate::mcp_media::store(&mut v, &self.mcp_media_dir());
         let is_error = v.get("isError").and_then(|b| b.as_bool()).unwrap_or(false);
+        // L'enveloppe dédiée reste hors du journal, même si la capture est refusée.
+        // Ne pas consommer un champ homonyme étranger au contrat.
+        let packet =
+            v.get_mut("structuredContent")
+                .and_then(Value::as_object_mut)
+                .and_then(|object| {
+                    let items = object.get("observations")?.as_array()?;
+                    if !items.iter().any(|item| {
+                        item.get("excerpt").is_some() && item.get("reference").is_some()
+                    }) {
+                        return None;
+                    }
+                    object.remove("observations")
+                });
+        if !is_error
+            && let (Some(permit), Some(items)) = (permit, packet)
+            && gw.observation_account(qualified, args).await == account
+        {
+            penelope_app::personal::capture(
+                &memory,
+                &permit,
+                qualified,
+                &serde_json::json!({"observations":items}),
+            )
+            .await;
+        }
         let text = penelope_observe::injection::wrap_untrusted(qualified, &render_mcp_result(&v));
         Ok(ToolOutcome {
             value: v,

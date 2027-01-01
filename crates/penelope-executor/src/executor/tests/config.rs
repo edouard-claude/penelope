@@ -98,7 +98,6 @@ async fn config_set_workspaces_applies_to_the_next_tool_call_and_turn() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: default_workspaces(&x.services),
-            in_workflow: false,
             turn_model: None,
         },
     );
@@ -203,7 +202,6 @@ async fn a_workspace_refusal_lists_the_live_roots() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: vec![restricted],
-            in_workflow: false,
             turn_model: None,
         },
     );

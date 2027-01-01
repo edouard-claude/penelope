@@ -81,6 +81,9 @@ impl TelegramGateway {
                 .await
             {
                 Err(e) => format!("❌ {e}"),
+                Ok(v) if wanted.starts_with(':') => {
+                    v["text"].as_str().unwrap_or_default().to_string()
+                }
                 Ok(v) if !wanted.is_empty() => {
                     let mut text = match v["project"].as_str() {
                         Some(p) => format!(

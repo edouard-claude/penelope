@@ -465,6 +465,9 @@ impl TelegramGateway {
             } else {
                 match penelope_ops::session_ops::resolve(s, args).await {
                     Err(e) => format!("❌ {e}"),
+                    Ok(sess) if sess.kind == penelope_kernel::session::SessionKind::WorkflowRun => {
+                        "Historique V1, lecture seule.".into()
+                    }
                     Ok(sess) => {
                         let id = sess.id.to_string();
                         if sess.state != "active" {

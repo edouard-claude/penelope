@@ -4,7 +4,7 @@ Les flèches montrent le contrôle ou les données à l'exécution. Les noms cou
 
 ## 1. Qui pilote quoi ?
 
-Le daemon assemble les services et supervise les tâches Tokio. Le modèle propose des appels. Le code Rust décide de leur exécution. Trois unités ont des durées de vie différentes. Une session contient plusieurs tours, un tour peut appeler le modèle plusieurs fois et un run de workflow peut survivre à plusieurs redémarrages.
+Le daemon assemble les services et supervise les tâches Tokio. Le modèle propose des appels. Le code Rust décide de leur exécution. Trois unités ont des durées de vie différentes. Une session contient plusieurs tours, un tour peut appeler le modèle plusieurs fois et une mission peut survivre à plusieurs redémarrages.
 
 ```mermaid
 flowchart TB
@@ -18,13 +18,10 @@ flowchart TB
     RPC --> Intake
     S --> Cron["orchestrator / scheduler"]
     Cron -->|prompt planifié| Intake
-    Cron -->|workflow| WF["orchestrator / pilote des runs"]
     Intake --> Q[("kernel / TurnQueue")]
     Q --> R["daemon / runners"]
     R --> E["daemon / engine"]
     E --> A["agent / AgentLoop"]
-    WF -->|étape agent| A
-    WF -->|étape directe| X["executor / outils"]
     A <-->|Conversation| C["conversation + context"]
     A <-->|ChatRequest et flux| L["llm / fournisseurs"]
     A -->|ToolExecutor| X
@@ -33,7 +30,7 @@ flowchart TB
     S --> BG["Maintenance, catalogue, machine<br/>résultats des jobs, renouvellement des accès"]
 ```
 
-Le CLI compose la passerelle Telegram au-dessus du daemon. Les ports de `app` permettent au moteur de livrer une réponse sans appeler directement la Bot API. Le scheduler et le pilote de workflows tournent indépendamment du pool de conversation.
+Le CLI compose la passerelle Telegram au-dessus du daemon. Les ports de `app` permettent au moteur de livrer une réponse sans appeler directement la Bot API. Le scheduler tourne indépendamment du pool de conversation.
 
 [Supervision](../crates/penelope-daemon/src/supervisor.rs) · [Services](../crates/penelope-app/src/services.rs) · [Ports](../crates/penelope-app/src/ports.rs)
 
@@ -97,13 +94,13 @@ flowchart TB
     Vault["vault / Markdown et index"] --> Recall
     Vault --> T2["T2 / profil, coeur, projet et fichiers"]
     Rules["SOUL.md + règles du moteur"] --> T0["T0 / identité et politique"]
-    Cap["skills, workflows, MCP, méta-outils"] --> T1["T1 / index des capacités"]
+    Cap["skills, MCP, méta-outils"] --> T1["T1 / index des capacités"]
     T0 & T1 & T2 --> Cache["conversation / préfixe retenu"]
     Cache -->|préfixe stable| Req["ChatRequest"]
     Cache -->|différence tant que le cache est chaud| T4
     J[("events / conv.*")] --> Fold["context / reconstruire la session"]
     Fold --> T3["T3 / résumés LCM et messages récents verbatim"]
-    Recall --> T4["T4 / heure, souvenirs, intentions<br/>état du run et skills chargées"]
+    Recall --> T4["T4 / heure, souvenirs, intentions<br/>skills chargées"]
     T3 & T4 --> Req
     Cap --> Tools["Définitions d'outils gelées à la frontière"]
     Tools --> Req
@@ -164,7 +161,6 @@ flowchart TB
     Dec -->|accord requis| Card["Carte propriétaire<br/>suspendre à cet appel"]
     Card --> Owner{"Décision enregistrée"}
     Owner -->|chat| Resume["TurnKind::Resume dédupliqué"]
-    Owner -->|workflow| Wake["Réveiller le pilote"]
     Owner -->|sous-agent en arrière-plan| Job["Le job attend la décision"]
     Resume --> Check
     Check -->|accord antérieur applicable| Run
@@ -270,19 +266,11 @@ Le résumé LCM réduit le coût d'une session. La consolidation choisit ce qui 
 
 [Revue](../crates/penelope-vault/src/review.rs) · [Consolidation](../crates/penelope-dream/src/dream/) · [Retour d'usage](../crates/penelope-vault/src/usage_feedback.rs)
 
-## 9. Workflow durable et mission autonome
+## 9. Mission autonome
 
 ```mermaid
 flowchart TD
-    Trigger["Plan approuvé, démarrage explicite ou scheduler"] --> Run[("workflow / RunStore")]
-    Run --> Driver["orchestrator / pilote du run"]
-    Driver --> Step{"Étape courante"}
-    Step -->|agent| A["AgentLoop dans la session du run<br/>ou session fraîche jusqu'à step_done"]
-    Step -->|shell ou outil| E["Exécution avec ledger pour les effets"]
-    Step -->|question, délai ou sous-workflow| W["Enregistrer l'attente et rendre la main"]
-    W -->|réveil| Driver
-    Step -->|mission| M["Objectif, critère et limites"]
-    Direct["mission start"] --> M
+    Direct["mission start"] --> M["Objectif, critère et limites"]
     M --> Q["Tour de mission via TurnQueue"]
     Q --> Receipt["Clôture et réservation de la suite dans SQLite"]
     Receipt --> Outcome{"Décision selon état, tour, heure et dépense"}
@@ -304,12 +292,8 @@ flowchart TD
     Test -->|succès| Done["Done, résultat vérifié"]
     Done --> Final
     Outcome -->|bloquée| Final
-    Final -->|si étape du run| Advance
-    A & E --> Advance["RunStore.advance<br/>résultat et transition dans une transaction"]
-    Advance -->|étape suivante| Driver
-    Advance -->|fin du run| Delivery["Livraison selon la configuration"]
 ```
 
-Le workflow persiste un curseur d'étape. La mission persiste un objectif et réévalue la fin après chaque tour. Un job d'outil en arrière-plan a encore un autre cycle de vie. Il prend en charge l'effet déjà planifié et la boucle `tool_jobs` rapporte le résultat à la session.
+La mission persiste un objectif et réévalue la fin après chaque tour. Un job d'outil en arrière-plan a encore un autre cycle de vie. Il prend en charge l'effet déjà planifié et la boucle `tool_jobs` rapporte le résultat à la session.
 
-[Décision de mission](../crates/penelope-app/src/mission/decision.rs) · [Pilote](../crates/penelope-orchestrator/src/workflow/mod.rs) · [Étape agent](../crates/penelope-orchestrator/src/workflow/step_agent.rs) · [Mission](../crates/penelope-app/src/mission.rs) · [Jobs](../crates/penelope-daemon/src/tool_jobs.rs)
+[Décision de mission](../crates/penelope-app/src/mission/decision.rs) · [Mission](../crates/penelope-app/src/mission.rs) · [Jobs](../crates/penelope-daemon/src/tool_jobs.rs)

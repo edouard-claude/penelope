@@ -17,6 +17,10 @@ impl ChannelDelivery for TelegramGateway {
         channel::place_name(&self.daemon.services, origin).await
     }
 
+    fn requires_project(&self, session: &penelope_kernel::session::Session) -> bool {
+        session.tg_topic_id.is_some()
+    }
+
     /// Le nom du sujet de la session, quand il vaut projet : ni Général, ni le foyer (#301).
     async fn subject_of(&self, session_id: &str) -> Option<String> {
         self.session_subject(session_id).await
@@ -28,6 +32,15 @@ impl ChannelDelivery for TelegramGateway {
             .await
             .into_iter()
             .collect()
+    }
+
+    fn parse_destination(&self, p: &serde_json::Value) -> Result<Origin, String> {
+        Ok(Origin::Telegram {
+            chat_id: p["chat_id"].as_i64().ok_or("chat_id ou private requis")?,
+            topic_id: serde_json::from_value(p["topic_id"].clone())
+                .map_err(|_| "topic_id invalide")?,
+            message_id: None,
+        })
     }
 
     async fn destination_for(&self, origin: &Origin) -> Result<Origin, String> {
@@ -174,7 +187,9 @@ impl ChannelDelivery for TelegramGateway {
         let result: anyhow::Result<()> = async {
             match outcome {
                 TurnOutcome::Answered { text, .. } => {
-                    self.reply(chat_id, topic_id, message_id, text).await?;
+                    if !self.voice_answer(turn_id, session_id, origin, text).await? {
+                        self.reply(chat_id, topic_id, message_id, text).await?;
+                    }
                     if let Some(mid) = message_id {
                         self.react(chat_id, mid, reaction::DONE);
                     }
@@ -310,69 +325,28 @@ impl TelegramGateway {
 
 #[async_trait::async_trait]
 impl Messenger for TelegramGateway {
-    async fn send_plan_card(
+    async fn send_with_receipt(
         &self,
         origin: &Origin,
-        session: &str,
-        draft: &penelope_workflow::plan::PlanDraft,
-    ) -> Result<(), String> {
-        let (chat_id, topic_id) = origin.telegram_chat().unwrap_or_else(|| self.home_chat());
-        let version = draft.plan.version();
-        // Le bouton porte la révision exacte : un clic sur une carte d'une autre révision
-        // est refusé, même si son numéro de version est réutilisé par un plan suivant.
-        let fingerprint = draft.fingerprint();
-        let token = self
-            .actions
-            .create(
-                k::SCREEN_DO,
-                "wf.plan.go",
-                json!({"params":{"session":session,"version":version,"fingerprint":fingerprint},"back":null}),
-                24 * 3_600_000,
-                true,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        // Sur une ligne : un titre n'écrit pas une fausse liste d'accès sous le plan.
-        let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut lines = vec![format!("📋 Plan v{version} · {}", flat(draft.plan.goal()))];
-        for (index, step) in draft.plan.steps().iter().enumerate() {
-            lines.push(format!(
-                "{}. {} — {}",
-                index + 1,
-                step.phase.label(),
-                flat(&step.title)
-            ));
+        key: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        let Some((chat_id, None)) = origin.telegram_chat() else {
+            return Err("destination absente".into());
+        };
+        if !key.starts_with("watch:") || chat_id != self.owner_id {
+            return Err("destination non autorisée".into());
         }
-        let workflow = penelope_orchestrator::workflow::plan_preview(&self.daemon.services, draft);
-        let access = self
-            .access_text(chat_id, topic_id, workflow.ok().as_ref())
+        let result = self
+            .bot
+            .send_once(chat_id, text)
             .await
             .map_err(|e| e.to_string())?;
-        let end = format!(
-            "{access}\n\nEmpreinte {} · une carte d'OK après la spécification, les tests et le code.\n\
-             Réponds dans cette conversation pour corriger le plan, ou valide-le.",
-            &fingerprint[..12]
-        );
-        let text = self
-            .body_with_access(chat_id, topic_id, lines.join("\n"), &end)
-            .await
-            .map_err(|e| e.to_string())?;
-        self.send_screen(
-            chat_id,
-            topic_id,
-            None,
-            screens::Screen {
-                text,
-                rows: vec![vec![ButtonSpec::callback(
-                    &format!("✅ Vas-y (v{version})"),
-                    &token.token,
-                    "",
-                )]],
-            },
-            None,
-        )
-        .await
-        .map_err(|e| e.to_string())
+        result["message_id"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .map(|n| n.to_string())
+            .ok_or_else(|| "reçu absent".into())
     }
 
     async fn send_text(&self, origin: &Origin, markdown: &str) -> Result<(), String> {
@@ -469,63 +443,6 @@ impl Messenger for TelegramGateway {
         };
         self.bot
             .send_voice(chat_id, topic_id, path, duration_s, caption, reply_to)
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
-    async fn send_question(
-        &self,
-        origin: &Origin,
-        markdown: &str,
-        run_id: &str,
-        visit: &str,
-        choices: &[String],
-        wants_input: bool,
-        form: Option<&Value>,
-    ) -> Result<(), String> {
-        let (chat_id, topic_id) = origin.telegram_chat().unwrap_or_else(|| self.home_chat());
-        let ttl = 7 * 24 * 3_600_000;
-        let labels: Vec<String> = if choices.is_empty() {
-            vec![
-                if wants_input {
-                    "✏️ Répondre"
-                } else {
-                    "OK"
-                }
-                .to_string(),
-            ]
-        } else {
-            choices.to_vec()
-        };
-        let mut rows: Vec<Vec<ButtonSpec>> = Vec::new();
-        for label in &labels {
-            let t = self
-                .actions
-                .create(
-                    k::CHOICE,
-                    run_id,
-                    json!({
-                        "visit": visit,
-                        "choice": label,
-                        "input": wants_input,
-                        "form": form.is_some(),
-                    }),
-                    ttl,
-                    true,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            rows.push(vec![ButtonSpec::callback(label, &t.token, "")]);
-        }
-        self.bot
-            .send_text(
-                chat_id,
-                topic_id,
-                &markdown_to_html(markdown),
-                Some(inline_keyboard(&rows)),
-                None,
-            )
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())

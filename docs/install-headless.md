@@ -37,7 +37,7 @@ Par défaut, sur macOS :
 
 | Rôle | Chemin |
 |---|---|
-| Données (base, vault, skills, workflows, gabarits, `mcp.d`, artefacts, sauvegardes) | `~/Library/Application Support/Penelope` |
+| Données (base, vault, skills, gabarits, `mcp.d`, artefacts, sauvegardes) | `~/Library/Application Support/Penelope` |
 | Configuration | `~/Library/Application Support/Penelope/config/config.toml` |
 | État volatil (socket RPC, verrous, workspaces de run, PID des serveurs MCP) | `~/Library/Application Support/Penelope/state` |
 | Journaux | `~/Library/Logs/Penelope` |
@@ -422,12 +422,12 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `models.roles.memory_review` | `"fast"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.stt` | `"stt"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
 | `models.roles.tts` | `"tts"` | Clés d'avant les profils : rôle vers alias. Lues pour déduire le profil `defaut` tant qu'il n'est pas écrit, ignorées ensuite. |
-| `models.routing.hybrid` | – | Routage du chat sur le Mac seul (`local_only`) ou avec OpenRouter (`balanced`). Sans cette table, le profil existant reste actif. |
-| `models.routing.classifier` | `true` | Classer la complexité d'un message pour choisir l'étage du profil actif ; sans étage autre que le principal, aucun appel au classifieur. |
+| `models.routing.hybrid` | – | MLX seul (`local_only`), export ponctuel (`balanced`) ou Mac isolé (`offline`). |
+| `models.routing.classifier` | `true` | Ancienne clé de profil, ignorée pour le choix du fournisseur en V2. |
 | `models.routing.low` | `"fast"` | Alias d'un message simple (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.medium` | `"main"` | Alias d'un message moyen (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.high` | `"reasoning"` | Alias d'un message complexe (clé d'avant les profils, lue pour `defaut`). |
-| `models.routing.sticky` | `true` | Garder l'alias choisi pour la session (sauf l'étage `low`). |
+| `models.routing.sticky` | `true` | Ancienne clé de profil, aucun épinglage automatique en V2. |
 | `models.routing.fallback.main` | `["fast"]` | Alias de repli, dans l'ordre, quand un modèle ne répond pas (clé d'avant les profils, lue pour `defaut`). |
 | `models.routing.fallback.reasoning` | `["main"]` | Alias de repli, dans l'ordre, quand un modèle ne répond pas (clé d'avant les profils, lue pour `defaut`). |
 | `models.locate_frame` | `"auto"` | Repère des coordonnées que rend le modèle du rôle `image_locate` : `auto` (déduit de la famille du modèle et des valeurs rendues), `pixels` (pixels de l'image) ou `per_mille` (0 à 1000 sur chaque axe, comme UI-TARS et Qwen3-VL). `image_inspect` ramène toujours les points en pixels de l'image, et refuse ceux qui ne tiennent pas dans le repère. |
@@ -438,7 +438,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 |---|---|---|
 | `budget.daily_usd` | `20.0` | Plafond de dépense par jour, en dollars. |
 | `budget.session_usd` | `5.0` | Plafond de dépense par session, en dollars. |
-| `budget.run_usd` | `5.0` | Plafond de dépense par run de workflow, en dollars. |
+| `budget.run_usd` | `5.0` | Plafond de dépense par délégation, en dollars. |
 | `budget.alert_ratio` | `0.8` | Part d'un plafond à partir de laquelle une alerte part. |
 | `budget.turn_checkpoint_usd` | `1.0` | Coût d'un tour de conversation à chaque multiple duquel Pénélope demande si elle continue (issue #19). 0 : jamais. |
 | `budget.show_turn_cost_usd` | `0.5` | Coût d'un tour au-delà duquel la réponse finale l'indique. 0 : jamais. |
@@ -483,7 +483,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `memory.project_budget_tokens` | `800` | Budget des projets injectés (`projets.md`), en jetons. |
 | `memory.recall_budget_tokens` | `1000` | Budget du rappel automatique par tour, en jetons. |
 | `memory.recall_timeout_ms` | `150` | Temps accordé au rappel automatique avant de répondre sans lui, en millisecondes. |
-| `memory.recall_timeout_unattended_ms` | `2000` | Temps accordé au rappel automatique d'un tour que personne n'attend (planification, relance, étape de workflow), en millisecondes. |
+| `memory.recall_timeout_unattended_ms` | `2000` | Temps accordé au rappel automatique d'un tour que personne n'attend (planification, relance, sous-agent), en millisecondes. |
 | `memory.trigger_threshold` | `0.72` | Pertinence minimale d'une entrée pour être rappelée automatiquement, entre 0 et 1 : part des termes de la requête retrouvés, ou similarité vectorielle calibrée (#411). La récence et l'importance ne font qu'ordonner. |
 | `memory.max_injected_per_turn` | `3` | Entrées rappelées automatiquement au plus par tour. |
 | `memory.half_life_days` | `180.0` | Demi-vie de la récence dans le classement des souvenirs, en jours : un souvenir ancien passe après un récent équivalent, il reste rappelable. |
@@ -551,7 +551,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 
 | Clé | Défaut | Rôle |
 |---|---|---|
-| `runners.count` | `4` | Tours traités en parallèle. |
+| `runners.count` | `4` | Tours traités en parallèle, avec un minimum de quatre fils indépendants. |
 | `runners.lease_ttl` | `"60s"` | Durée du bail d'un tour réclamé ; au-delà, un autre runner le reprend. |
 | `runners.heartbeat` | `"15s"` | Période de renouvellement du bail : au plus la moitié de `lease_ttl`, sinon un tour en cours perd son bail. |
 | `runners.sub_agents_in_child` | `false` | Un sous-agent tourne dans un process enfant (`penelope run --stdio`, #395) : sa panne, sa mémoire ou son blocage ne touchent pas le daemon, qui garde le host MCP et l'arrête sur `/stop`. Faux : dans le daemon, comme avant. |
@@ -569,7 +569,7 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `sandbox.allow_full_for` | `[]` | Serveurs MCP autorisés à tourner avec le profil `full` (sans bac à sable). |
 | `sandbox.allow_keychain_for` | `[]` | Serveurs MCP stdio qui gardent leur bac à sable mais joignent le trousseau macOS : ceux dont le métier est de lire leurs propres identifiants. Le trousseau reste fermé aux autres, qui y verraient « introuvable » ce qui y est rangé. |
 | `sandbox.workspaces` | `[]` | Répertoires de travail des outils de fichiers et du shell, en plus du défaut. |
-| `sandbox.shell_network` | `false` | Réseau pour **toutes** les commandes de `shell_exec` et des étapes `shell`. Faux : une commande n'a le réseau que si son appel le demande (`network: true`, carte d'approbation qui le dit, « Toujours » borné à la famille de commandes) ou si son étape de workflow le déclare. Une configuration qui porte `true` le garde. |
+| `sandbox.shell_network` | `false` | Réseau pour toutes les commandes de shell_exec. Par défaut, la commande doit demander network: true et l'approbation mentionne le réseau. Les configurations qui accordent déjà le réseau le conservent. |
 | `sandbox.deny_read` | `["~/.ssh","~/.aws","~/.gnupg","~/.config/gh","~/.netrc","~/.kube","~/.docker/config.json","{data}/penelope.db","{data}/secrets.enc","{data}/mcp.d","{data}/hooks.d","{config}","{state}"]` | Chemins dont la lecture est refusée aux commandes sous bac à sable, même quand le profil lit le disque : clés, jetons, base de Pénélope, secrets, configuration. `{data}`, `{config}`, `{state}` et `~` sont développés. |
 | `sandbox.hide` | `["**/id_rsa","**/id_ed25519","**/id_ecdsa","**/.netrc"]` | Motifs masqués dans les dossiers accordés (workspaces, vault) : `**/.env`, `.git/config`, `secrets/`. Refusés aux outils de fichiers et, sous macOS, aux commandes du shell, comme `deny_read` (#394). |
 
@@ -604,17 +604,6 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `tools.jobs_per_session` | `3` | Jobs d'outils simultanés au plus pour une session (issue #204). |
 | `tools.jobs_total` | `10` | Jobs d'outils simultanés au plus pour tout le daemon (issue #204). |
 
-**[workflows]**
-
-| Clé | Défaut | Rôle |
-|---|---|---|
-| `workflows.workspace_retention_days` | `7` | Durée de conservation de l'espace de travail d'un run terminé, en jours. |
-| `workflows.max_depth` | `3` | Profondeur maximale de sous-workflows. |
-| `workflows.default_max_iterations` | `40` | Itérations au plus d'un run sans réglage propre. Sans effet dans cette version. |
-| `workflows.step_max_calls` | `60` | Appels au modèle d'un tour d'étape `agent` ou `sub_agent` sans `maxCalls` (#337). |
-| `workflows.step_max_turns` | `2` | Tours de reprise d'une étape arrivée au plafond d'appels sans `step_done()`, sans `maxTurns` (#337) : chacun lui redonne son plafond après un point d'étape. |
-| `workflows.resume_on_quota` | `true` | Un run mis en pause faute de crédits (quota Codex, budget journalier) reprend seul au retour annoncé (#339) ; `false` : à la main, par « Reprendre ». |
-
 **[upgrade]**
 
 | Clé | Défaut | Rôle |
@@ -644,6 +633,12 @@ défaut ; le test `docs` échoue si une clé manque ou si la table est périmée
 | `voice.tts_voice` | `"fr_female"` | Voix préréglée du modèle de synthèse (rôle `tts`). |
 | `voice.max_chars` | `1500` | Longueur maximale d'un texte lu en vocal, en caractères : au-delà, un résumé vocal. |
 | `voice.reply_in_kind` | `false` | Répondre en vocal quand le propriétaire vient d'envoyer un vocal. |
+| `voice.endpoint_ms` | `500` | Silence avant validation de la prise, de 300 à 3 000 ms. |
+| `voice.partial_ms` | `800` | Intervalle des hypothèses locales sur préfixe, 0 pour la finale seule. |
+| `voice.speed_percent` | `100` | Vitesse du lecteur, en pourcentage (50 à 200). |
+| `voice.response` | `"match_input"` | Réponse par défaut du dialogue continu. |
+| `voice.conversations.<nom>` | – | Préférences par identifiant de conversation. |
+| `voice.retain_input` | `false` | Conserver les originaux reçus, soumis à la purge des médias. |
 | `voice.postprocess.enabled` | `false` | Appliquer le post-traitement à chaque `send_voice`. Éteint : comportement d'origine. |
 | `voice.postprocess.engine` | `"resemble_enhance"` | Moteur de restauration : `resemble_enhance` (Resemble Enhance, local), ou `none` (filtres FFmpeg seuls). |
 | `voice.postprocess.timeout` | `"180s"` | Délai maximal du post-traitement complet (moteur puis filtres) ; au-delà, le vocal brut part. |
@@ -716,7 +711,7 @@ principal ne sait pas faire (générer une image, lire une image, calculer des e
 La **voix** vit à part, dans `[voice]`, et ne suit jamais le principal. Décision
 [0021](decisions/0021-profils-de-modeles.md).
 
-Une seule résolution, pour **toute** requête (tour du propriétaire, workflow, rêve,
+Une seule résolution, pour **toute** requête (tour du propriétaire, rêve,
 compaction, titre, juge, classifieur, mémoire, embeddings, vision, images, voix,
 narration) :
 
@@ -785,7 +780,7 @@ Sur Telegram, `/model` ouvre l'écran des profils et des familles ([telegram.md]
 **Écarts annoncés.** Un appel servi par un autre modèle que celui du profil est dit une
 fois dans la conversation concernée, au moment où il arrive, puis tu tant qu'il dure : « ⚠️
 repli sur `deepseek-v4.1-flash` : `gpt-5.6-sol` en échec après 5 tentatives (…) », « ⚠️
-`ce workflow` part sur `deepseek-v4.1-flash` : garde Codex (tâche planifiée) », puis « ✅
+`cette tâche` part sur `deepseek-v4.1-flash` : garde Codex (tâche planifiée) », puis « ✅
 retour sur `gpt-5.6-sol` ». Un modèle **épinglé** sur une session (`/model`, « Cette
 session ») n'a pas de repli : il échoue en le disant. Un principal dont le fournisseur
 manque (compte Codex déconnecté) cède au premier repli joignable, annoncé, au lieu de
@@ -831,273 +826,74 @@ par `penelope local install … --no-think` (voir [Inférence locale sur
 Mac](#inférence-locale-sur-mac)). Il n'a pas d'entrée par défaut dans `models.roles` : sans
 `models.roles.trace`, l'alias `local`, puis le premier alias `local:` de texte, est pris ;
 sans alias local, la trace reste en `resume` et `penelope doctor` (`telegram.trace`) le dit.
-Un alias distant y est possible, à ses frais, et facturé comme tout appel du rôle. Voir
-[telegram.md](telegram.md#signes-de-vie).
-
-Changer de modèle, c'est donc changer **une** ligne : l'alias. Les workflows, les skills et
-les rôles n'ont pas à bouger. Le format est `provider:identifiant`, l'identifiant étant
-celui affiché sur openrouter.ai :
-
-```bash
-penelope model set main openrouter:anthropic/claude-sonnet-4.5
-```
-
-La modification est écrite dans `config.toml` puis publiée à chaud ; `penelope config
-status` montre que chaque sous-système a pris la nouvelle génération. Un `config.toml`
-édité à la main se relit par `penelope config reload`, qui reconstruit aussi les
-fournisseurs : `[providers.*]`, dont `[providers.codex]`, vaut dès le tour suivant (#313).
-
-En fichier, les trois tables correspondantes :
-
-```toml
-[models.aliases]
-main = "openrouter:anthropic/claude-sonnet-4.5"
-fast = "openrouter:deepseek/deepseek-v4-flash"
-reasoning = "openrouter:z-ai/glm-5.2"
-
-[models.roles]
-chat_default = "main"
-code = "reasoning"
-
-[models.routing]
-classifier = true      # un petit modèle estime la complexité de chaque demande
-low = "fast"           # demande simple
-medium = "main"        # demande ordinaire
-high = "reasoning"     # demande difficile
-sticky = true          # une session garde son modèle jusqu'à la prochaine compaction
-fallback = { main = ["fast"], reasoning = ["main"] }
-```
+La trace reste locale.
 
 ### Qui répond à un message
 
-```
-classifier = true (défaut)
-  « ok », « merci », « salut » ────────────────────► main (aucun appel)
-  message ─► classifieur (alias fast) ─┬─ simple    ─► low    (fast)
-                                       ├─ ordinaire ─► medium (main)
-                                       └─ difficile ─► high   (reasoning)
-classifier = false
-  message ─────────────────────────────────────────► main
-panne avant le premier jeton
-  main ─► fast ; reasoning ─► main       (fallback : par OpenRouter entre ses modèles,
-                                          par Pénélope vers un autre fournisseur, 1.0.22)
-flux coupé avant tout texte (429, surcharge)
-  même modèle après 2 s ─► modèle de repli
-flux coupé après du texte
-  échec affiché, bouton « Réessayer »
-```
-
-Un message manifestement trivial (salutation, accusé de réception, moins de sept mots sans
-question, sans chemin ni URL) ne passe pas par le classifieur : il répond tout de suite avec
-le modèle par défaut. Une demande **explicite** d'image (« génère une image de… », « fais-moi
-un dessin de… », « generate an image of… ») part directement sur le modèle d'image ; « génère
-un script », « régénère les tests » ou « dessine l'architecture en ASCII » passent, elles,
-par le classifieur, et toute autre demande d'image par l'outil `image_generate` du modèle
-de conversation. Pour les autres, la classification et le calcul du vecteur de rappel
-mémoire partent **en parallèle** : une seule attente avant le premier jeton, pas deux.
-
-Une erreur qui arrive **pendant** le flux, après la réponse HTTP, est traitée comme une
-panne d'avant flux tant que rien n'a été montré (ni texte, ni appel d'outil) : un nouvel
-essai du même modèle (après le `Retry-After` s'il est court), puis le modèle de repli, y
-compris avec OpenRouter dont le repli ne joue qu'avant le flux. Si du texte est déjà
-parti, rien n'est relancé en silence : le message d'échec dit que la réponse a été coupée
-et le bouton « 🔁 Réessayer » relance la réponse sur la même conversation.
-
-Conséquence directe : `penelope model set main …` ne suffit pas à tout faire passer par
-ce modèle tant que le classifieur est actif, puisque `fast` et `reasoning` gardent leurs
-valeurs. Deux façons de décider soi-même :
-
-```bash
-penelope config set models.routing.classifier false
-```
-
-(tout passe par `main` ; sur Telegram : `/model auto off`), ou garder l'adaptatif en
-réglant chaque étage :
-
-```bash
-penelope model set reasoning openrouter:z-ai/glm-5.3
-```
-
-`penelope model list` (ou `/models` sur Telegram) affiche le routage en vigueur, alias et
-modèles réels compris.
+Le daemon accepte les serveurs locaux sur boucle numérique. Les alias distants historiques ne déclenchent plus de trafic. Configurer le profil MLX ci-dessous. Le choix reste indépendant de la longueur du texte, de la latence et des frontières de compaction.
 
 ### Choisir le modèle d'une session
 
-Sur Telegram, `/model session` (ou « 📌 Cette session » sous `/model`) répond par l'état
-de la session (épinglée, ou automatique avec le modèle du dernier message) et un bouton
-par modèle de conversation, plus « Automatique ».
-Un clic épingle l'alias sur la session : tous ses messages l'utilisent, sans classifieur,
-jusqu'au retour à « Automatique ». Les autres sessions ne sont pas touchées. En texte,
-`/model reasoning` épingle et `/model auto` rend la main au routeur ; `/model main
-openrouter:<id>` change, lui, ce que vise l'alias partout. En ligne de commande :
-
 ```bash
-penelope session model reasoning
+penelope session model status
+penelope session model mlx
+penelope session model openrouter
+penelope session model once
+penelope session model refresh
 ```
 
-(`penelope session model` seul affiche l'état, `auto` revient à l'automatique, `--session`
-vise une autre session que la courante). Une photo ou une demande d'image passe toujours
-par `vision` ou `image`, même sur une session épinglée.
-
-`sticky` compte plus qu'il n'y paraît : changer de modèle en pleine session casserait le
-cache du provider et ferait payer tout le contexte une seconde fois. Seul le petit modèle
-(`low`) ne colle jamais : un « bonjour » n'enferme pas la session sur `fast`, le message
-suivant est reclassé. Le collant tombe aussi là où le cache est froid de toute façon : après
-une pause plus longue que la durée du cache (5 min), une compaction du contexte ou un
-changement d'épisode, le message repasse par le classifieur. Une session montée sur
-`reasoning` pour une question difficile redescend donc au message suivant qui ne l'est pas,
-et une session restée sur `main` monte quand la difficulté arrive ; `/model` dit quand le
-dernier message a été reclassé ainsi. Un repli fait par OpenRouter est journalisé
-(`llm.fallback_used`) et le modèle qui a réellement répondu est celui enregistré.
+Ajouter `--session ID` pour cibler un autre fil. Les mêmes actions sont disponibles dans le sélecteur connecté au Mac. Dans un message direct, écrire « Passe sur OpenRouter. », « Repasse sur MLX. », « Reste en local. », « Utilise OpenRouter pour cette demande. », « Quel modèle utilises-tu ? » ou « Pourquoi es-tu en attente ? ». Le choix ponctuel concerne le prochain texte direct. Les choix en mémoire sont effacés au redémarrage. Seul `prefer_cloud` modifie la préférence initiale des conversations sans choix explicite.
 
 ### OpenRouter
 
-Chaque appel porte l'identifiant de session (`session_id`) : OpenRouter garde la session
-sur le même provider amont, ce qui garde le cache de préfixe chaud, et regroupe les appels
-dans ses journaux (onglet Sessions). Préférences de provider, envoyées seulement si elles
-diffèrent du défaut :
+Le Mac garde un instantané public daté. « Actualiser les modèles OpenRouter » demande un seul GET, sans clé ni conversation. Une erreur conserve la liste. Une heure après la lecture, les prix ne permettent plus de départ payant. Rien ne se rafraîchit tout seul.
 
-```toml
-[providers.openrouter.routing]
-data_collection = "deny"   # uniquement des providers qui ne conservent pas les données
-zdr = false                # true : uniquement des endpoints à rétention nulle
-sort = ""                  # "price", "throughput" ou "latency"
-ignore = []                # providers à éviter, par exemple ["deepinfra"]
-quantizations = []         # par exemple ["fp8", "bf16"]
-order = []                 # à éviter : un ordre imposé désactive le routage collant
-```
+En mode `balanced`, activer le fournisseur et renseigner sa clé par référence au magasin de secrets. Choisir le nom exact du modèle, un plafond par million et les projets exportables. Examiner le corps JSON, la destination et le plafond calculé sur la fenêtre entière et la sortie maximale. Répondre `Autoriser ID` ou `Refuser ID` dans le même fil dans les 120 secondes. La demande porte uniquement sur le texte saisi. Aucun historique, fichier, son, outil ou souvenir ne part avec elle. Le détecteur de secrets ne garantit pas la détection de données personnelles. Relire le contenu avant validation.
+
+En cas d’interruption, consulter l’identifiant du dernier départ. Un résultat inconnu peut avoir été facturé. Vérifier la consommation avant une nouvelle demande. La reprise ne rejoue pas le POST.
 
 ### Codex : les modèles d'un abonnement ChatGPT
 
-Un abonnement ChatGPT (Plus, Pro, Business) ne donne ni clé d'API ni crédits Platform,
-mais il ouvre le backend Codex : les modèles du plan (`gpt-6-astra`, `gpt-5.6-*`), 272 k
-de contexte, outils et images, sans facturation à l'appel. Pénélope sait s'y connecter, à
-côté d'OpenRouter.
-
-**Ce que c'est, juridiquement.** Cet usage est **toléré** par OpenAI (page « Codex for
-Open Source », déclarations publiques sur les clients tiers), **jamais garanti par
-contrat**, et révocable du jour au lendemain. Pénélope emprunte l'identité du client Codex
-CLI (`originator`, `User-Agent`, identifiant d'installation), parce que le backend filtre
-cet en-tête et sert un catalogue qui en dépend ; c'est une usurpation assumée, la même sur
-toutes les requêtes — une identité incohérente vaut des heures de « servers overloaded ».
-Le repli, si la porte se ferme : une clé d'API sur `openai_compat` vers `api.openai.com`.
-
-**Se connecter** (la machine n'a pas besoin de navigateur) :
-
-```bash
-penelope model auth codex          # affiche une adresse et un code à six caractères
-penelope model auth codex --status # plan, compte, état du jeton
-penelope model auth codex --logout # révoque le jeton et l'oublie
-```
-
-Sur Telegram : `/model auth codex`, `/model auth codex status`, `/model auth codex
-logout`. Le code vaut quinze minutes ; Pénélope confirme dès qu'il est saisi, puis active
-`providers.codex.enabled`. Les jetons vivent dans le magasin de secrets sous `codex.oauth`
-— jamais dans `~/.codex/auth.json`, qui appartient à Codex CLI — et sont rafraîchis en
-fond, hors tour. Le jeton de rafraîchissement est **à usage unique** : Pénélope sérialise
-ses rotations, et un jeton rejoué déconnecte le compte pour de bon (il faut alors
-reconnecter).
-
-**Donner un alias**, comme pour tout autre fournisseur :
-
-```bash
-penelope model set code codex:gpt-6-astra
-```
-
-**Pour quels tours : la garde Codex** (#333). C'est un réglage du profil,
-`codex_background`. Avec `deny` (la valeur de toute configuration migrée), l'abonnement ne
-sert que ce que le propriétaire ouvre lui-même : un message Telegram ou CLI, les
-sous-agents de ce tour, et un run de workflow qu'il lance (gate « vas-y », `/run`, CLI).
-Tout ce qui tourne sans lui (planification à cible `prompt`, run de workflow planifié,
-rêve nocturne, veille, résumeur de compaction, relecture d'épisode, consolidation,
-classifieur, embeddings, transcription, synthèse vocale, titre automatique, juge) passe par
-le repli du profil, **en le disant** une fois dans la conversation, et laisse l'événement
-`llm.codex_scope_fallback`. Avec `allow`, tout passe par l'abonnement.
-
-Le risque, dit une fois : OpenAI tolère l'usage interactif d'un abonnement ChatGPT ; un
-usage automatisé (rêve, veilles, workflows planifiés) expose le compte à une suspension.
-Le choix est donc explicite à la création d'un profil Codex (`--codex-background`).
-
-Conséquence pratique : sous la garde, `penelope model set <cible> codex:<modèle>`
-**refuse** les cibles qui servent un rôle de fond, en disant pourquoi ; la voix ne passe
-jamais par l'abonnement ; `penelope doctor` signale une configuration déjà en place qui
-l'aurait contournée, et rappelle le risque quand la garde est levée. Un seul compte à la fois : se connecter à un autre demande d'abord
-`penelope model auth codex --logout`.
-
-**Ce que ça coûte.** Rien à l'appel : les lignes d'usage portent `provider = codex`,
-`cost_usd = 0` et `estimated = false` — le coût est connu, il vaut zéro. Les plafonds en
-dollars (`budget.daily_usd`, `budget.session_usd`, `budget.run_usd`) ne comptent donc rien
-pour ce fournisseur et ne le freinent pas.
-
-La vraie limite est le quota du plan, que le backend annonce à chaque réponse (une fenêtre
-de 5 h, une fenêtre hebdomadaire). Pénélope le lit, le range, et l'affiche dans `/budget`,
-`penelope model list` et `self_status` (`primary 42 % · retour 18:05`). À
-`providers.codex.quota_alert_ratio` (0,8 par défaut) : une alerte, une seule par fenêtre. À
-`quota_stop_ratio` (0,95) : Pénélope se met en retrait **avant** l'appel et laisse le repli
-OpenRouter jouer, plutôt que d'aller chercher un refus. Un quota atteint n'est pas une
-panne : le message dit l'heure de retour.
-
-Sans repli (le choix de rester sur Codex), un quota épuisé n'est jamais relancé en boucle
-(1.0.48, #339) : un tour de conversation s'arrête sur « ⏸ Je me suis arrêtée là, crédits
-Codex épuisés … Retour prévu à 17 h 40 » avec ▶️ Reprendre ; un run de workflow passe
-`paused` au prochain point sûr, prévient une fois dans son sujet, et reprend seul à l'heure
-de retour (`workflows.resume_on_quota`, vrai par défaut). Une fenêtre dont l'heure de remise
-à zéro est passée ne retient plus les appels. Voir [workflows.md](workflows.md#crédits-épuisés).
+L’adaptateur reste disponible pour les essais dédiés. Le daemon V2 ne l’utilise plus pour l’inférence.
 
 ### Routage hybride du chat (1.0.128)
 
-Sans la section `[models.routing.hybrid]`, les profils existants restent en vigueur.
-Pour essayer sur le Mac, démarrer un serveur OpenAI-compatible et adapter le nom exact
-du modèle. Modifier les tables existantes si elles sont déjà présentes, puis redémarrer
-le daemon une fois les tours en cours terminés.
+Dans le fichier du profil V2, adapter ces tables au serveur MLX déjà disponible. Vérifier le port, le nom exact et la fenêtre avant le premier essai.
 
 ```toml
+# À intégrer aux tables du profil V2, en remplaçant les identifiants.
 [providers.local]
 enabled = true
 base_url = "http://127.0.0.1:8080/v1"
+context_window = 32768 # fenêtre vérifiée sur le serveur choisi
 
 [models.routing.hybrid]
 mode = "local_only"
-local = "local:mlx-community/Qwen3-8B-4bit"
-```
-
-Le mode `local_only` impose le modèle indiqué au chat, y compris si un ancien choix
-de session est épinglé. Les demandes de fournisseurs distants du daemon sont refusées,
-y compris celles des rôles secondaires. Configurer leurs équivalents locaux si nécessaire.
-Les redirections et le proxy système sont désactivés pour les adresses de boucle locale
-numériques avec port explicite. Le serveur local doit lui-même exécuter le modèle sur
-la machine. Ce réglage ne coupe ni Telegram, ni les outils, ni le réseau du système.
-
-Pour autoriser le cloud, remplacer uniquement la table du routeur par celle-ci et
-configurer le fournisseur OpenRouter. Les seuils de cet exemple sont à mesurer sur le Mac.
-
-```toml
-[models.routing.hybrid]
-mode = "balanced"
-local = "local:mlx-community/Qwen3-8B-4bit"
-cloud = "openrouter:deepseek/deepseek-v4-pro"
-local_chars = 1500
-local_ms = 1200
+local = "local:nom-du-modele-mlx"
+cloud = "openrouter:editeur/modele"
+prefer_cloud = false
 max_usd_per_million = 5.0
+export_projects = [] # liste positive, par exemple ["personal"] pour un fil sans projet
+
+[models.routing.hybrid.resources]
+slots = 1
+backend_slots = 1 # ne relever qu’après vérification du serveur
+# max_load = 6.0 # exemple de charge moyenne à calibrer
+output_tokens = 2048
+margin_tokens = 256
+audio_bytes = 0
+resident_bytes = 0
+kv_bytes_per_token = 0
+# heavy_tokens = 16384 # exemple à calibrer avec le KV du modèle
 ```
 
-Le choix automatique du chat ne sollicite pas le classifieur. Un message courant,
-une salutation ou un tour planifié reste local. Un message non trivial de plus de
-`local_chars` caractères ou un délai local supérieur à `local_ms` rend le cloud
-éligible. Le délai mesure la réception des en-têtes HTTP du dernier appel local
-réussi pour ce modèle pendant les 60 dernières secondes. Il ne mesure pas le premier
-jeton ni le temps de parole. Un choix manuel épinglé en mode équilibré prévaut.
+`local_only` interdit tout fournisseur d’inférence distant et le catalogue. Telegram et les connecteurs autorisés restent utilisables. `offline` impose en plus un redémarrage du daemon sur macOS avec filtrage réseau hérité par ses enfants. Arrêter séparément les transports autonomes. `balanced` permet les accords ponctuels. Le serveur choisi doit lui-même exécuter le modèle localement.
 
-Les deux tarifs du catalogue, entrée et sortie, doivent être connus, strictement
-positifs et inférieurs ou égaux à `max_usd_per_million` dollars par million de jetons.
-Ce seuil ne limite pas la facture totale. Le cloud peut se replier sur le Mac.
-Un échec local ne provoque aucune escalade automatique. Dans Telegram, `/model`
-affiche le dernier choix du routeur et sa raison.
+Le daemon traite au minimum quatre fils indépendants. Chaque fil conserve son ordre. Les missions qui attendent une autorisation ne réservent aucun créneau MLX. Pour travailler en parallèle sur un même serveur, renseigner sa capacité vérifiée dans `backend_slots`, choisir `slots` et calibrer `kv_bytes_per_token`. La limite effective dépend du minimum des deux plafonds et de la capacité disponible. Sans mesure fraîche ou sous avertissement mémoire, une seule génération est admise. La pression critique suspend les admissions. Aucun poids de modèle n’est chargé par le routeur.
 
-Le mode équilibré autorise le partage du contexte de conversation avec le cloud.
-Il ne détecte pas les secrets. Les rôles auxiliaires, les outils et les étapes de
-workflow explicitement configurées gardent leurs propres fournisseurs. Retirer
-la section hybride rétablit le routage précédent.
+La file donne la priorité aux demandes interactives. Après 30 secondes un travail de fond reprend son rang chronologique. Les mesures de pression et de capacité sont datées. Un travail déclaré lourd sans estimation KV reste en attente. Renseigner les octets par token et la réserve audio après mesure. Une saturation persistante libère la demande après 60 secondes et signale le motif. Utiliser l’arrêt du tour pour annuler.
+
+Le budget final compte les octets UTF-8 du JSON comme estimation prudente, puis la marge et la sortie. Les résultats volumineux ont une référence de lecture paginée. Une empreinte identique du préfixe ne prouve aucun gain KV. Sans compteur fiable, le gain reste inconnu.
 
 ### Parler à Pénélope sur le Mac
 
@@ -1121,16 +917,6 @@ Le texte rejoint la conversation et peut être transmis au cloud avec `balanced`
 Utiliser `local_only` pour imposer l'inférence locale du daemon.
 
 ### Surveillance et apprentissage
-
-Dans le JSON du workflow, ajouter `"watchAfterMs": 300000` dans `settings` pour
-signaler un run racine encore actif après cinq minutes. Zéro ou absence désactive
-la surveillance. Le temps de pause comptabilisé est déduit. À partir de trois
-succès de la même définition, le seuil est le plus grand du minimum configuré
-et du double de la médiane des quinze derniers succès au maximum. Le champ
-`watch` de `workflow_status` donne les mesures. Le prochain passage hors heures
-calmes réévalue le retard. L'alerte part sur le canal du run. Un échec de livraison
-permet une relance après une minute. Une coupure entre livraison et confirmation
-en base peut produire un doublon.
 
 Le pilote relit le résultat enregistré avant de choisir la transition. Il respecte
 aussi l'échéance d'une relance après redémarrage. Pour les délais d'au moins une
@@ -1358,7 +1144,6 @@ plus gros postes et leur part de cache. À 100 %, une carte demande « 5,02 $ d�
   demande se renvoie. La journée est celle de `owner.timezone` : minuit local, pas minuit
   UTC, pour le plafond, son relèvement, `/budget`, `/usage` et `--by day`. Une consommation
   de 0 h 30 à La Réunion compte pour ce jour-là, et la consolidation de 3 h 30 aussi ;
-- un run de workflow reçoit la même carte, et il reprend après relèvement.
 
 Une session de travail longue a son propre plafond, sans toucher aux autres ni au
 garde-fou du jour :
@@ -1464,10 +1249,7 @@ demandé », 🌐 sur Telegram). « Toujours » l'accorde à la famille de comma
 avec réseau), jamais au shell : `curl` ou `python` redemandent, et une règle sans réseau
 (antérieure, ou sur l'outil entier) ne le donne pas. Sans réseau, un échec de résolution ou
 de connexion, ou d'une commande qui ne vit que du réseau, porte la note « Réseau coupé pour
-cette commande » : l'agent relance avec `network: true` au lieu de boucler. Une étape
-`shell` de workflow déclare `network: true` dans le workflow, et l'aperçu validé au
-lancement la marque « réseau » ; parmi les workflows livrés, le clone, le déploiement, la
-vérification et le retour arrière la déclarent, pas les tests ni le lint. `penelope
+cette commande ». L’agent peut demander le réseau avec `network: true`. `penelope
 doctor` dit si le réseau est fermé et combien de règles l'accordent. Pour le rouvrir à
 toutes les commandes, comme avant 0.17.2 :
 
@@ -1769,56 +1551,33 @@ active, combien d'échantillons sont gardés, depuis quand, et la répartition d
 
 ### Messages vocaux
 
-Un vocal (ou un fichier audio) envoyé sur Telegram est téléchargé, transcrit par le modèle
-du rôle `stt`, montré en citation, puis traité comme un message tapé. Le coût de la
-transcription est compté avec le rôle `stt`. L'original est conservé tel quel sous
-`{data}/media/voice` (`tg_<chat>_<message>.ogg` pour un vocal) et son chemin suit le
-transcript, comme celui d'une photo : l'agent peut le transmettre à un outil (un
-échantillon de voix, par exemple). Il part avec la purge de sa session ; si l'écriture
-échoue, la transcription part quand même, sans chemin. Si c'est la transcription qui
-échoue, l'original reste et part au tour avec la mention « transcription échouée ». Deux façons de transcrire.
+En V2, activer le routage hybride en mode `local_only` ou `offline` et désigner des
+modèles `local:` ou `openai_compat:` servis sur une adresse IP de boucle locale avec
+port. Le modèle de dialogue doit lui aussi être local. Les rôles `stt` et `tts`
+peuvent utiliser un autre serveur via `providers.extra` et sa liste `models`.
 
-Par OpenRouter, sans rien installer :
+Avec le daemon de ce même profil déjà lancé, utiliser
+`penelope --home "$PENELOPE_V2_HOME" voice --session "$SESSION"` pour le terminal
+macOS (ffmpeg, ffplay, casque). Pour le navigateur, utiliser
+`penelope --home "$PENELOPE_V2_HOME" voice --web http://localhost:8080` en adaptant
+le port du site. Saisir le code unique dans le fil. Le profil exige le marqueur V2,
+un chemin absolu distinct du profil historique et sa propre socket. Ne pas exporter
+`PENELOPE_HOME` pour cette commande. Les réglages du client sont relus à l’ouverture.
+Consulter `penelope-ui/docs/voix.md` pour les transports et les contrôles Apple.
 
-```bash
-penelope model set stt openrouter:openai/whisper-large-v3
-```
+Sur Telegram, le daemon utilise ffmpeg pour ramener le son à 16 kHz mono, dans la
+limite de 20 Mio et 10 minutes. Il cite la transcription, impute le rôle `stt` et
+applique les approbations au tour. Un transfert ou fichier reste une source tierce.
+Par défaut, le son reste en mémoire. Avec `voice.retain_input = true`, le fichier
+rejoint `{data}/media/voice` et suit la purge de la session. Le chemin peut alors
+figurer dans le contexte de l’agent, y compris en cas d’échec de transcription.
 
-En local, avec whisper.cpp (accéléré par Metal sur Apple Silicon ; `ffmpeg` convertit
-les vocaux Opus de Telegram) :
-
-```bash
-brew install whisper-cpp ffmpeg
-```
-
-```bash
-mkdir -p ~/models && curl -L -o ~/models/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
-```
-
-```bash
-whisper-server -m ~/models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8080 --inference-path /v1/audio/transcriptions --convert -l fr
-```
-
-Le serveur doit tourner en permanence (un LaunchAgent comme celui de Pénélope, ou une
-session `tmux`). Puis activer le provider local, qui vise `http://127.0.0.1:8080/v1` par
-défaut ; l'alias `stt` livré (`openai_compat:whisper-default`) le désigne déjà :
-
-```bash
-penelope config set providers.local.enabled true
-```
-
-Sans provider local actif, un vocal reçoit une réponse qui dit quoi configurer, au lieu
-d'être envoyé ailleurs.
-
-**Répondre en vocal.** Pénélope peut aussi envoyer des vocaux, avec une voix féminine
-française générée en local : sur demande (« réponds-moi en vocal », « lis-moi la
-veille »), ou en réponse à un vocal si `voice.reply_in_kind` vaut `true`. Jamais pour du
-code, un tableau ou une longue réponse : elle envoie alors un résumé vocal et garde le
-détail en texte. L'outil `send_voice` retire le Markdown, les liens, les blocs de code et
-les emojis (« 8,5 % » devient « 8,5 pour cent »), découpe le texte en phrases, le fait
-lire par le modèle du rôle `tts`, convertit l'audio en OGG/Opus avec `ffmpeg` et l'envoie
-en message vocal dans la même conversation. Si la synthèse échoue (serveur arrêté, modèle
-absent), la réponse part en texte avec « vocal indisponible : <raison> ».
+`voice.response = "match_input"` active la lecture en dialogue. Pour répondre aux
+notes dictées en Ogg/Opus, ajouter `voice.reply_in_kind = true`. La préférence
+`text` ou `voice` peut être définie par fil dans `voice.conversations`. La demande
+explicite de texte et les heures de silence priment. L’encodage et l’envoi
+automatiques passent par le canal et son reçu. Une panne de synthèse laisse une
+réponse écrite. Un envoi incertain reste à rapprocher.
 
 Le modèle livré est Voxtral TTS de Mistral (`mlx-community/Voxtral-4B-TTS-2603-mlx-4bit`,
 2,5 Go, voix `fr_female`), servi par mlx-audio sur le même serveur local que la
@@ -1930,20 +1689,16 @@ nom, jamais par leur valeur), coûts du jour et de la session, file de travail, 
 la machine : batterie et alimentation, disque, mémoire, charge, démarrage, système. Elle
 l'appelle d'elle-même dès qu'on lui pose une question sur elle ou sur l'ordinateur.
 
-Le même outil donne son inventaire, par section ou en entier (`inventory`) : workflows
-(identifiant, rôle, paramètres requis et facultatifs, s'ils tournent sur cette machine),
+Le même outil donne son inventaire, par section ou en entier (`inventory`).
 skills, outils natifs et leur classe de risque, serveurs MCP et leurs outils, commandes
-Telegram, planifications, mode d'installation, limites connues. L'index des workflows
-figure aussi dans son prompt, borné à 2 000 caractères.
+Telegram, planifications, mode d'installation, limites connues.
 
 Sa documentation fait foi : `README.md` et tout `docs/` sont embarqués dans le binaire,
 dans la version qui tourne. L'outil `self_docs` les liste (`list`), y cherche (`search`),
 lit une section par pages (`read`) et rassemble les limites connues (`limits`) ; chaque
-résultat porte le lien GitHub de la section au tag de la version. Avant d'écrire un
-workflow, une skill ou un réglage, ou pour répondre sur ses capacités, elle consulte
+résultat porte le lien GitHub de la section au tag de la version. Avant d'écrire une skill ou un réglage, ou pour répondre sur ses capacités, elle consulte
 `self_status` puis `self_docs` et cite la section ; elle dit quand la documentation ne
-couvre pas le cas. Un brouillon de workflow refusé par `workflow_author` renvoie à la
-section concernée de [workflows.md](workflows.md).
+couvre pas le cas.
 
 Elle peut aussi changer un réglage à ta demande avec `config_set`, appliqué à chaud et
 toujours soumis à approbation. Le bac à sable, les providers, Telegram, les outils et les
@@ -2062,7 +1817,7 @@ seulement nommés dans le message système ; `tool_search` les trouve par ce qu'
 (« planifier un rappel » donne `schedule_create`), `tool_describe` donne leur schéma et
 `tool_call` les appelle avec la même classe de risque et la même approbation qu'un appel
 direct. Un outil décrit ou appelé rejoint la liste de la session dès le tour suivant et
-la quitte après dix tours sans usage. Les étapes de workflow et les sous-agents gardent
+la quitte après dix tours sans usage. Les sous-agents gardent
 leur liste complète.
 
 Un appel aux arguments invalides est refusé avant de partir, avec les paramètres
@@ -2118,7 +1873,7 @@ et `/stop` interrompt tout le lot.
 | `git_status` | read | État du dépôt : branche, fichiers modifiés. (à la demande) |
 | `history_describe` | read | Manifeste d'un nœud de résumé : tokens, intervalle, enfants. (à la demande) |
 | `history_expand` | read | Contenu paginé d'un nœud ou d'un intervalle brut : chaque message avec son texte et, pour un message assistant, ses appels d'outils (`appels` : outil et arguments, longues valeurs tronquées). (à la demande) |
-| `history_expand_query` | read | Retrouve, dans toutes les sessions y compris fermées, les passages liés à une question en langage naturel : recherche mot significatif par mot significatif, extraits classés par nombre de mots trouvés, avec le titre et la date de leur session. (à la demande) |
+| `history_expand_query` | read | Retrouve, dans cette session, les passages liés à une question en langage naturel : recherche mot significatif par mot significatif, extraits classés par nombre de mots trouvés, avec le titre et la date de leur session. (à la demande) |
 | `history_grep` | read | Recherche plein texte dans les messages bruts (texte et appels d'outils : nom, commande, chemin, requête) et les résumés. |
 | `http_fetch` | external | Récupère une URL. |
 | `image_generate` | external | Génère une image et la stocke en artefact. (à la demande) |
@@ -2138,7 +1893,6 @@ et `/stop` interrompt tout le lot.
 | `mem_remember` | write | Écrit directement en mémoire ce que le propriétaire vient de dire ou de confirmer. (à la demande) |
 | `mem_search` | read | Recherche dans la mémoire curée, dans les documents ingérés (`vault/sources`, passages encadrés comme non fiables, `slug` pour un seul document) et, sur demande explicite, épisodique. |
 | `read_terminal` | read | Lit les dernières lignes d'un terminal que le propriétaire a ouvert avec `penelope term` et accepté de partager : ce qu'il a lancé, ses erreurs. (à la demande) |
-| `return_value` | read | Renvoie le résultat d'une étape de workflow. (dans un workflow) |
 | `schedule_create` | write | Crée un déclencheur planifié, soumis à approbation. (à la demande) |
 | `schedule_delete` | write | Supprime un déclencheur planifié. (à la demande) |
 | `schedule_list` | read | Liste les déclencheurs planifiés, avec la conversation où chacun livre (`destination`). (à la demande) |
@@ -2155,16 +1909,8 @@ et `/stop` interrompt tout le lot.
 | `skill_patch` | write | Propose une modification de skill. (à la demande) |
 | `skill_propose` | write | Propose une nouvelle skill. (à la demande) |
 | `skill_search` | read | Cherche une skill par mots-clés. (à la demande) |
-| `step_done` | read | Déclare l'étape de workflow terminée. (dans un workflow) |
 | `sub_agent_spawn` | write | Sub-agent à contexte neuf. |
 | `time_now` | read | Date et heure courantes dans le fuseau du propriétaire. |
-| `workflow_author` | write | Rédige un workflow (format décrit dans `docs/workflows.md` : lis-le avec `self_docs` avant d'écrire, n'invente aucun type d'étape ni champ). (à la demande) |
-| `workflow_control` | write | Contrôle un run : pause, reprise, annulation, relance d'étape ; `autonomous` (ne lève que les demandes du run ou de ses sous-runs qu'une règle du propriétaire autorise déjà) ou `supervised`, à la demande du propriétaire seulement. (à la demande) |
-| `workflow_describe` | read | Décrit un workflow : étapes, paramètres, budget. (à la demande) |
-| `workflow_list` | read | Liste les workflows disponibles. (à la demande) |
-| `workflow_plan` | write | Propose ou révise un plan de workflow avant tout lancement. (à la demande) |
-| `workflow_start` | write | Lancement direct réservé aux contextes internes, à la CLI et aux runs ; depuis une conversation, propose d'abord `workflow_plan` : seul le clic « vas-y » du propriétaire sur la carte lance le run, et un appel ici est refusé avant toute carte, avec l'état du plan et de son run (déjà lancé : `workflow_status`). (à la demande) |
-| `workflow_status` | read | État d'un run : le run, `progress` (sa place dans sa liste), `budget`, `list` (décompte de la liste en cours), `autonomous` et `waiting` (ce qui le retient, approbation d'un sous-run comprise, et depuis quand ; null s'il avance). (à la demande) |
 <!-- reference:outils:fin -->
 
 ### Serveurs MCP
@@ -2440,12 +2186,11 @@ sujet d'origine : fermer la conversation où la planification est née (`/new`, 
 ne l'arrête plus. Un rappel manqué pendant un arrêt part une fois au redémarrage.
 
 **La session d'un tir se ferme seule** (1.0.113, #459). Une fois le tour fini, et après
-cinq minutes sans activité, la session d'un tir passe à « fermée » ; celle d'un run fait
-de même cinq minutes après sa fin. Rien n'est effacé : transcript et coût se relisent
+cinq minutes sans activité, la session d'un tir passe à « fermée ». Le transcript et le coût se relisent
 (`penelope session list --kind scheduled`, `/sessions` avec les sessions fermées), seules
 ses clés de travail partent (liste d'outils gelée, outils à la demande, état gardé). Une
 session qui attend reste ouverte : une carte d'approbation posée, un job en cours ou dont
-le résultat n'est pas livré, un run en pause ou bloqué. Une session où tu as écrit, ou que
+le résultat n'est pas livré. Une session où tu as écrit, ou que
 tu as rouverte par `/switch`, est à toi : elle ne se ferme plus que par `/close`.
 
 **Changement d'heure** (1.0.112, #458). Un `cron` s'écrit à l'heure locale de son fuseau
@@ -2490,7 +2235,7 @@ dans la plage et, pendant la plage, ce qui attend (« heures calmes jusqu'à 07:
 retenue(s), 1 livraison(s) en file ») ; le journal porte `schedule.held` (une fois par
 créneau retenu) et `quiet.delivered`.
 
-**Fusion par planification** (1.0.42, #318). Un prompt ou un workflow retenu ne part
+**Fusion par planification** (1.0.42, #318). Un prompt retenu ne part
 qu'**une** fois à la fin de la plage, quel que soit le nombre d'éléments de la nuit. Un
 `mcp_poll` retenu continue de sonder à sa cadence, sans rien tirer : ses éléments nouveaux
 complètent **sa** ligne de la file (une par planification), avec l'heure où chacun a été
@@ -2535,7 +2280,7 @@ maintenant, en texte », et le « rien de neuf » partait quand même. Trois gar
 - une planification qui doit écrire à chaque exécution le déclare (`"livrable":
   "message"`) : sa réponse vide est relancée comme avant, et l'exécution sans message est
   signalée ;
-- un livrable `fichier:` ou `run` est vérifié comme avant, message ou non.
+- un livrable `fichier:` est vérifié comme avant, message ou non.
 
 Une veille qui ne doit parler qu'en cas de nouveauté ne déclare donc pas le livrable
 `message` : son fichier d'état (`fichier:`), ou rien. Dans une conversation, rien ne
@@ -2544,8 +2289,7 @@ comprise.
 
 **Ce qu'une exécution doit livrer.** Un prompt planifié peut déclarer son livrable dans sa
 cible : `"livrable": "message"` (une réponse non vide dans le chat d'origine, ou un
-`send_message`), `"fichier:veille/2026-09-18.md"` (écrit pendant l'exécution) ou `"run"`
-(un workflow lancé). Une exécution qui répond sans ce livrable n'est pas comptée : elle est
+`send_message`) ou `fichier:veille/2026-09-18.md` (écrit pendant l'exécution). Une exécution sans ce livrable est
 signalée comme un échec (« exécutée sans livrable : aucun message envoyé »), dans le chat,
 `/schedules`, `penelope schedule list` et le digest du matin. Une planification qui
 consomme un état (« déjà vu », curseur) le déclare (`"etat": "veille/seen.json"`, dans un
@@ -2556,11 +2300,11 @@ Les autres déclencheurs : `interval` (toutes les N minutes), `mcp_poll` (un out
 lecture interrogé à intervalle ; seuls les éléments nouveaux déclenchent, le premier
 passage ne fait que mémoriser l'existant), `mcp_subscribe` (une ressource d'un serveur MCP
 suivie par abonnement, voir ci-dessous), `watch_file` (un fichier modifié), `event` (un
-événement du journal, `run.done` par exemple) et `webhook` (un `POST` signé venu de
+événement du journal, `mission.finished` par exemple) et `webhook` (un `POST` signé venu de
 l'extérieur, section suivante). La création passe par une approbation.
 
 **Réagir à un événement du journal.** Une règle `event` écoute un type exact,
-par exemple `{"event":"run.done"}`. Elle traite les événements postérieurs à sa
+par exemple `{"event":"mission.finished"}`. Elle traite les événements postérieurs à sa
 création ou à sa réactivation. Le gabarit peut utiliser `{{event}}`, `{{payload}}`,
 `{{session}}` si elle existe, et `{{event_id}}` pour identifier chaque occurrence.
 Pour une action externe, associer `{{schedule}}` et `{{event_id}}` permet de dédupliquer
@@ -2582,7 +2326,7 @@ ressource (`server`, `uri`) ; `item_path`, `id_path` et `filter` découpent la r
 éléments comme pour `mcp_poll` (sans `id_path`, la ressource entière est l'élément et
 chaque changement de contenu déclenche). L'abonnement est posé au démarrage du serveur et
 reposé après chaque reconnexion ; les notifications sont groupées sur une fenêtre de 30 s
-(`window_ms`), et un `prompt` ou un `workflow` ne part pas plus de 20 fois par heure
+(`window_ms`), et un `prompt` ne part pas plus de 20 fois par heure
 (`max_per_hour`) : au-delà, les éléments sont notifiés sans modèle. Si le serveur ne sait
 pas s'abonner, le déclencheur le sonde toutes les `every_ms` (60 s au moins) sans rien
 demander. Un abonnement perdu plus d'une heure (serveur arrêté, en panne) apparaît dans le
@@ -2682,7 +2426,7 @@ jamais le corps ni les en-têtes.
 
 Les cibles sont celles des autres déclencheurs. `notify` : le gabarit reçoit
 `{{payload}}` (le corps en JSON compact) et chaque champ de premier niveau (`{{title}}`).
-`workflow` : `{{item}}` dans `params` est le corps entier. `prompt` : le corps n'est
+`prompt` : le corps n'est
 **jamais** substitué dans le texte du prompt ; il arrive après, encadré comme données non
 fiables, avec l'alerte du détecteur local s'il ressemble à une consigne, comme un message
 transféré ou une description MCP (#92). Chaque réception ouvre son propre tour.
@@ -2784,6 +2528,119 @@ même, et les coordonnées viennent en dernier :
 l'image reste une donnée, encadrée comme telle.
 
 ### Mémoire qui apprend
+
+#### Projets et observations locales en V2
+
+Dans un fil ouvert, lance `/projet :liste`. En CLI, utilise
+`penelope session project ':liste' --session ID_DU_FIL`. Sur un appareil appairé,
+ouvre Projet dans les actions du fil. Les commandes ci-dessous remplacent `:liste`.
+
+Crée un projet avec `:créer Atlas`, puis utilise `:lier ID` avec l'identifiant
+retourné. Un autre fil ne rejoint Atlas que par ce même identifiant. Le rattachement
+change le contexte des prochains tours. Le journal antérieur reste consultable.
+Termine le tour et la mission avant de changer de projet. `:détacher` revient au
+périmètre personnel. Le nom du sujet Telegram n'ouvre aucun droit sur le registre.
+
+Utilise la révision N donnée par la liste, sans préfixe v, pour
+`:renommer ID N Nom`, `:décrire ID N {"description":"Prototype","documents":["doc1"]}`,
+`:archiver ID N CONFIRMER`, `:restaurer ID N` puis, sur un projet archivé seulement,
+`:supprimer ID N CONFIRMER`. L'archivage détache les fils. La restauration ne les
+rattache pas. Les références de documents et de missions ne donnent aucun droit.
+
+Une déclaration comme `:déclarer préférence rédaction Réponses courtes` est
+disponible immédiatement. Utilise `:profil`, `:chercher rédaction`, `:source 1`,
+`:entité rédaction` ou `:avant 1767225600000 rédaction` (millisecondes UTC).
+`:fil déclarer pratique outillage Je travaille en Rust` reste dans ce fil.
+Lis-la avec `:fil chercher Rust`. Une catégorie et une entité tiennent chacune
+en un mot. Choisis des identifiants distincts pour les homonymes.
+
+`:corriger 1 Nouveau texte` conserve l'historique. `:confirmer 2 1 Texte validé`
+confirme la preuve 2 et remplace la preuve 1. Utilise un tiret à la place de 1
+pour une confirmation simple. `:invalider 2 CONFIRMER` conserve la trace marquée.
+`:oublier 2 CONFIRMER` efface aussi les dérivés. Avec l'identifiant complet du
+projet actif à la place de 2, cette dernière commande vise toutes ses observations.
+`:exporter 3` produit une copie Markdown locale d'une déclaration autonome.
+Une édition manuelle suspend l'effacement de la copie en conflit. Rétablis la
+copie initiale ou retire-la explicitement avant de relancer la purge.
+
+Une correction reprend les attributs de la source. Une confirmation explicite
+dépend de la preuve retenue. La purge suit ces dépendances et celles des résumés.
+Un simple lien, désaccord, remplacement, annulation ou appui indépendant ne
+transmet pas l’effacement. Le fait remplacé reste daté dans l’historique même
+après disparition de son remplaçant. Utilise `:avant` pour l’historique autorisé.
+Une révocation bloque également les dérivés. Une invalidation les exclut du rappel.
+
+Une question ordinaire peut recevoir jusqu’à trois extraits sourcés dans la partie
+volatile du tour, dans la limite de 512 jetons estimés et du budget de rappel. Le
+modèle et tous ses replis doivent être configurés en boucle locale. Un extrait
+suspect est masqué. Les citations décrivent les preuves conservées au moment du
+rappel. Vérifie l’original avant de t’engager. Les messages et réponses du fil
+restent soumis à leur propre politique de conservation.
+
+Sans encodeur, la recherche est lexicale. Pour l’hybride, associe le rôle
+`models.roles.embedding` à un alias existant de la forme `local:MODELE` sur
+une adresse de boucle locale. L’encodeur doit déjà être disponible. À chaque
+recherche, la question et huit extraits admissibles au plus sont encodés en un
+lot. Les vecteurs restent sur les observations. Un délai dépassé ou une route
+distante ramène à la recherche lexicale. Aucun téléchargement automatique.
+
+##### Comptes de collecte
+
+La capture est désactivée par défaut. Sur un serveur mono-compte, configure
+`observation_account = "bureau"` dans sa déclaration MCP. Pour un outil qui
+sélectionne réellement son compte via un argument de routage obligatoire, utilise
+à la place une table locale comme celle-ci dans la déclaration du serveur.
+
+```toml
+[observation_routes.lire.boite]
+p = "prive"
+b = "bureau"
+```
+
+Ici, l’argument validé `boite` de l’outil `lire` sélectionne p ou b. L’outil
+doit garantir ce routage. N’associe aucune identité à une lecture agrégée.
+Une valeur inconnue, une configuration ambiguë ou un champ de compte dans la
+réponse du serveur ne confèrent aucun droit. L’accès à l’outil a ses propres
+contrôles. La capture ne lit que `structuredContent.observations`, avec
+conversation, reference, version, excerpt et éventuellement event_ms.
+
+`:autoriser OUTIL_QUALIFIÉ bureau 30 CONFIRMER` ouvre trente jours de conservation
+par observation dans le périmètre courant. `:cesser OUTIL_QUALIFIÉ bureau CONFIRMER`
+arrête la collecte. `:révoquer OUTIL_QUALIFIÉ bureau CONFIRMER` suspend aussi la
+lecture. L’oubli ne modifie ni l’original, ni les conversations et sauvegardes
+indépendantes. Évite de saisir du contenu sensible dans un canal journalisé.
+
+##### Consolidation
+
+`:bilan` distingue le dernier travail personnel du bilan du coffre.
+`:candidats` relit les propositions accessibles dans le périmètre actif.
+Confirme explicitement une preuve avec `:confirmer ID - Texte validé`.
+Le passage manuel ou nocturne de dream ne promeut jamais seul un extrait externe.
+Pour limiter le travail, utilise
+`:nuit {"enabled":true,"budget_ms":1500,"priority":"low","inference":0,"propose":false} CONFIRMER`.
+L’horaire et le fuseau du propriétaire s’appliquent. Les outils globaux du coffre
+restent suspendus pendant un rattachement au registre.
+
+##### Lecture temporaire entre deux projets
+
+Dans le fil source, indique un dépôt Git situé dans les espaces autorisés via
+`:décrire ID N {"repo":"/espace/atelier"}` en conservant les autres champs voulus.
+Puis utilise `:autoriser repo demo 30 CONFIRMER` et
+`:référencer demo controles.txt CONFIRMER`. Le seul format pris en charge est un
+fichier UTF-8 ordinaire à la racine du dépôt, de 64 Kio au plus, contenant une ou
+plusieurs lignes exactes `verify issuer`, `verify audience`, `verify expiration`.
+La référence et l’empreinte de version sont conservées dans le projet source.
+
+Dans le fil cible avec une mission en cours, utilise
+`:transfert demander FIL_SOURCE NUMÉRO`, vérifie les deux projets et la mission,
+puis `:transfert autoriser TICKET CONFIRMER`. Le prochain rappel local de cette
+mission ou `:transfert utiliser TICKET` consomme le permis avant la lecture.
+Seuls les contrôles reconnus et le numéro de preuve sont transmis. Pour annuler
+avant usage, utilise `:transfert fermer TICKET`. La fenêtre de 60 secondes court
+dès la demande. La fin de mission, un changement de portée, une révocation,
+une modification du fichier ou un redémarrage rendent le permis inutilisable.
+
+#### Wiki du coffre
 
 Le wiki personnel est le dossier Markdown du vault. Pour explorer ses notes et leurs
 liens, lance `penelope vault atlas` puis ouvre `http://127.0.0.1:8082/` sur le Mac.
@@ -3023,7 +2880,7 @@ connue, sinon sa première observation.
 Le rappel ne retarde jamais un tour : passé son budget (`memory.recall_timeout_ms`,
 150 ms en conversation), le tour part avec ce qui est prêt, les résultats trouvés par les
 mots si la recherche par le sens est encore en route, et rien sinon. Un tour que personne
-n'attend (planification, relance d'une tâche de fond, étape de workflow) a un budget
+n'attend (planification, relance d'une tâche de fond) a un budget
 large, `memory.recall_timeout_unattended_ms` (2 s), et un tour planifié cherche aussi par
 le sens : son prompt est trop long pour qu'une entrée en couvre les mots. D'un message
 long, seuls les 32 premiers mots utiles sont cherchés. `penelope doctor` (« Rappel mémoire
@@ -3046,7 +2903,7 @@ descend jusqu'à ×0,85. Le facteur ne fait qu'ordonner : il ne franchit pas l'�
 une entrée trouvée par les mots et le sens et une entrée trouvée par un seul des deux, et
 le seuil du rappel automatique ne compare que la pertinence. La consolidation voit
 l'usage de chaque souvenir proche (« rappelé 12 fois, utile 9 ») comme une preuve, le
-placement reste calculé des cinq critères. Servi dans un workflow ou un sous-agent, où
+placement reste calculé des cinq critères. Servi dans un sous-agent, où
 aucune réponse ne se juge, un souvenir ne voit que sa date de rappel mise à jour.
 
 **Succès et contradictions** (1.0.8, #230). C'est le message suivant du propriétaire qui
@@ -3340,70 +3197,9 @@ Une configuration qui gardait l'ancien défaut (`openai_compat:embeddings-defaul
 local désactivé) bascule au chargement sur le défaut OpenRouter, avec un avertissement
 dans le journal.
 
-### Workflows
+### Missions et archives
 
-Un workflow enchaîne des étapes : agent (Pénélope travaille jusqu'à `step_done()`),
-sous-agent (contexte neuf, sortie JSON validée), commande shell, outil, question à
-boutons, étapes en parallèle, sous-workflow, attente (délai, événement, cron) et
-vérification des critères. Chaque run a son répertoire de travail et sa carte sur
-Telegram, mise à jour à chaque étape.
-
-```bash
-penelope wf list
-```
-
-```bash
-penelope wf run build-verify --param objectif="corriger le calcul de TVA"
-```
-
-Dans `build-verify`, le plan déclare le dépôt et une commande de tests. Le build pose
-ensuite `session_metadata.verification` avec la commande réellement passée, ses
-prérequis non secrets et les références de preuves (TDD, PR, CI) liées à leur SHA.
-`verify` relance cette commande par `shell_exec` avec la politique d'approbation et le
-bac à sable habituels. Un outil absent ou une preuve périmée est signalé comme tel au
-build ; une CI verte ne dispense pas de la vérification indépendante.
-
-Le plus simple est d'en parler : « on traite quelques tickets Yobbu ». Pénélope repère
-le workflow adapté dans son index, cherche les données avec ses outils (tickets ouverts
-dans Redmine ou ClickUp, dépôt, forge), ne demande que ce qui manque, puis propose le
-lancement : une carte montre le workflow, les paramètres qu'elle a complétés et le brief
-de la discussion (ticket, constats, décisions, contraintes, approche retenue), avec
-« ▶️ Lancer » et « ⏸ Pas encore ». Le brief est transmis à la première étape `agent` ou
-`sub_agent` du run et paraît sur sa carte de progression ; questions et progression
-arrivent dans la même conversation (même sujet de forum).
-
-Sur Telegram : `/wf`, `/run build-verify objectif=…`, `/runs`, `/resume <run>`. `/run
-<workflow>` sans paramètres ne force plus de formulaire : la demande part en conversation,
-et « 📝 Remplir le formulaire » reste à un bouton. Une question arrive avec ses boutons ; si l'étape attend une précision, le message suivant
-la donne. Un outil soumis à approbation (écriture, push) envoie sa carte comme en
-conversation, et le run reprend après la décision. Un arrêt du daemon reprend chaque run
-à son étape courante sans refaire une commande ou un appel déjà passés.
-
-**Un plan approuvé s'exécute en phases, puis se livre** (1.0.16 à 1.0.20, épopée #185).
-Le « Vas-y (vN) » d'un plan compile le plan en workflow : une étape `agent` par pas, en
-contexte neuf, le modèle choisi par phase, une carte d'OK après la spécification, les tests
-et le code, une revue bornée à deux reprises. Un plan qui écrit du code enchaîne ensuite
-trois étapes `delivery` : la PR vers la branche de dev, la CI du commit poussé, un E2E
-depuis l'extérieur ; forgeur, branches, CI et URL de dev se lisent dans
-`.penelope/delivery.toml` du dépôt, complété par le dépôt lui-même (remote GitHub ou
-GitLab, fichiers de CI), et ce qui manque est demandé clé par clé sur la carte. Une seule
-PR par run, même après un arrêt brutal. Puis un bilan vérifié et le gate humain :
-« Proposer la PR prod », « Re-vérifier », « Refuser » ; un bilan périmé (trop vieux, PR
-dev avancée, CI plus verte) refait le chemin avant toute carte neuve. Pénélope ne fusionne
-ni ne déploie. Le détail, les clés et les rejeux sont dans
-[workflows.md](workflows.md#plan-approuvé-exécuté-en-phases).
-
-Les runs se pilotent aussi en ligne de commande :
-
-```bash
-penelope wf control <run> pause
-```
-
-(`resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`, ou `answer --choice …
---input …`). Un run s'arrête en « bloqué » quand ses itérations, son budget ou sa durée
-sont épuisés, ou quand aucune transition ne convient ; `/resume` le relance. Les
-workflows se déposent dans `{data}/workflows/<id>.workflow.json` (validés au
-chargement) ; le répertoire d'un run éphémère est effacé 7 jours après sa fin.
+Voir [Missions](missions.md) pour le suivi des objectifs et la lecture des sessions historiques.
 
 L'outil `image_generate` produit une image avec l'alias `image` et l'envoie sur
 Telegram.
@@ -3426,10 +3222,10 @@ Une seule session écrit dans un chat : celle qui a le focus (la dernière chois
 sa réponse, ses messages et ses approbations sont mis de côté derrière une seule
 notification « 📬 2 réponses en attente dans « Titre » » ; son bouton « Basculer »
 revient sur la session et envoie tout dans l'ordre. Ses messages encore en file sont
-abandonnés. Pour retrouver un sujet d'une session
-fermée, Pénélope cherche dans toutes les sessions (`history_grep` en `scope: all`, ou
-`history_expand_query` avec la question en phrase) et cite le titre et la date de la
-session d'où vient chaque extrait.
+abandonnés. Les outils de recherche de l’assistant restent dans la conversation active,
+y compris pour une recherche `history_grep` avec `scope: all`. Pour retrouver un sujet
+dans un autre fil, ouvrir ce fil avant la recherche. Chaque extrait conserve le titre et
+la date de sa session.
 
 ### Gros résultats d'outils
 
@@ -3446,8 +3242,7 @@ résumée par dossier, la liste complète en artefact.
 
 ### Missions de code
 
-Une mission poursuit un objectif dans un dépôt. Un [workflow](workflows.md) enchaîne
-des étapes connues et peut en confier une à une mission. Depuis la racine d’un dépôt
+Une [mission](missions.md) poursuit un objectif dans un dépôt. Depuis la racine d’un dépôt
 Rust autorisé, sur un état déjà commité, tu peux lancer une intervention isolée.
 
 ```bash
@@ -3457,8 +3252,7 @@ penelope mission status
 
 `--worktree` ouvre un répertoire Git dédié. Choisis une vérification qui prouve
 réellement le résultat attendu. Un code de sortie nul indique seulement que cette
-commande a réussi. Sans `--check`, le résultat annoncé reste `reported` et un workflow
-attend un accord explicite. Utilise `penelope mission stop` pour arrêter la mission.
+commande a réussi. Sans `--check`, le résultat annoncé reste `reported`. Utilise `penelope mission stop` pour arrêter la mission.
 
 Le moteur reconnaît une unique phrase finale `MISSION TERMINÉE` ou `MISSION BLOQUÉE`,
 ou une réponse JSON entière comme `{"verdict":"done"}` (valeurs `done`, `blocked`,
@@ -3549,9 +3343,8 @@ doctor` signale un job de plus d'une heure, ou un job de la base que plus aucun 
 ne couvre. `self_status` (section `jobs`) montre la même chose à Pénélope.
 
 Un job n'existe que pour une conversation (y compris celle qu'ouvre un déclencheur
-planifié). Dans un sous-agent ou une étape de workflow, `background: true` est ignoré et
-l'appel s'exécute normalement : la session d'un sous-agent meurt avec sa conclusion, et un
-run de workflow a déjà son attente d'étape.
+planifié). Dans un sous-agent, `background: true` est ignoré et
+l'appel s'exécute normalement. La session d'un sous-agent se termine avec sa conclusion.
 
 Deux plafonds empêchent un modèle de tout lancer en arrière-plan sans jamais rien relire :
 `tools.jobs_per_session` (3) et `tools.jobs_total` (10). Au-delà, l'appel est refusé avec
@@ -3699,7 +3492,7 @@ secret, ni approuver quoi que ce soit. Juste après un redémarrage, une command
 avec l'ancien jeton est refusée (`unauthorized`) : il suffit de la relancer.
 
 `penelope status` donne aussi le nombre de runners vivants sur `runners.count`. Chaque
-boucle de fond (runners, ordonnanceur, pilote de workflows, maintenance, catalogue,
+boucle de fond (runners, ordonnanceur, maintenance, catalogue,
 entretien MCP, passerelle Telegram) est surveillée : une panique est journalisée avec le nom
 de la boucle, comptée, versée au journal d'audit (`daemon.task_panicked`), puis la boucle
 repart après 1 s, 2 s, 4 s… jusqu'à 5 min. Un tour qui panique échoue proprement : son
@@ -3710,7 +3503,7 @@ doctor` signale toute boucle relancée dans la dernière heure, ou qui ne tourne
 
 Un Mac sans écran dort quand rien ne le retient. Pénélope tient l'assertion anti-veille
 (`caffeinate -i -w <pid du daemon>`, qui s'arrête avec lui) pendant un tour, un job
-d'outil jusqu'à sa conclusion et un run de workflow piloté, et la relâche à toute sortie,
+d'outil jusqu'à sa conclusion, et la relâche à toute sortie,
 erreur et panique comprises (1.0.3, #228). Entre deux, la machine peut dormir. Au réveil,
 l'ordonnanceur le remarque (`host.woke`), une passe de santé sonde le canal et relance les
 serveurs MCP dégradés (`host.health`), puis les créneaux manqués partent une fois chacun,
@@ -3780,7 +3573,7 @@ n'est ouvert qu'à lui), sinon directement dans le magasin. La configuration est
 bloc puis relue par le daemon.
 
 L'archive contient l'instantané de la base, le vault, `config.toml`, les skills, les
-workflows, les gabarits, `mcp.d`, `data/workspace`, `data/mcp-data` (l'état des serveurs
+gabarits, `mcp.d`, `data/workspace`, `data/mcp-data` (l'état des serveurs
 MCP, dont la session d'un pont de messagerie) et **les valeurs des secrets** (jetons OAuth
 des serveurs MCP, connexion Codex, clés). Les secrets sont chiffrés une seconde fois, par
 une clé dérivée de la même phrase de passe avec son propre sel : un tar extrait par erreur
@@ -3937,7 +3730,7 @@ argument. La phrase de passe est demandée **masquée**.
 
 Elle se fait **daemon arrêté** et remet tout en place : la base, `config.toml`, le vault à
 **son** chemin (`memory.vault_path` de la configuration restaurée), les skills, les
-workflows, les gabarits, `mcp.d`, le workspace, `mcp-data`, et les secrets dans le magasin
+gabarits, `mcp.d`, le workspace, `mcp-data`, et les secrets dans le magasin
 (trousseau), phrase de passe comprise. L'existant est mis de côté
 (`<chemin>.avant-restauration-<date>`). L'archive est déchiffrée en mémoire et passée à
 `tar` par son entrée standard, après la lecture de ses entrées : un chemin absolu, un

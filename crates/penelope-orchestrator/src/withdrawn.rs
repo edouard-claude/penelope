@@ -29,10 +29,25 @@ use serde_json::json;
 
 /// Pourquoi `a` n'a plus de demandeur. `None` : il attend encore sa décision.
 pub async fn gone(s: &Services, a: &ApprovalRequest) -> anyhow::Result<Option<String>> {
+    if matches!(
+        a.kind,
+        ApprovalKind::WorkflowGate | ApprovalKind::PlanProposal
+    ) || a.subject.starts_with("workflow_")
+        || a.run_id.as_deref().is_some_and(|id| !id.starts_with("m_"))
+    {
+        return Ok(Some("historique V1, lecture seule".into()));
+    }
+    if let Some(id) = a.run_id.as_deref() {
+        let mission =
+            penelope_app::mission::read(s, a.session_id.as_deref().unwrap_or_default()).await?;
+        if !mission.is_some_and(|m| m.live() && m.public_id().as_deref() == Some(id)) {
+            return Ok(Some("mission terminée ou remplacée".into()));
+        }
+    }
     // Le sous-agent d'un job : seul l'état du job compte, pas celui du run ou de la
     // session qui l'ont lancé, il leur survit.
     if let Some(job) = s.kv_get(&jobs::child_approval_key(a.id.as_str())).await? {
-        use crate::workflow::sub_agent_wait::{DIRECT, is_waiting};
+        use crate::agents::sub_agent_wait::{DIRECT, is_waiting};
         if job == DIRECT {
             return Ok((!is_waiting(a.id.as_str()))
                 .then(|| "le sous-agent qui la posait s'est arrêté".into()));
@@ -49,18 +64,8 @@ pub async fn gone(s: &Services, a: &ApprovalRequest) -> anyhow::Result<Option<St
     }
     // Les autres demandeurs n'attendent qu'un appel d'outil ou un gate. Un effet
     // incertain, une proposition de mémoire ou de skill se tranchent sans eux.
-    if !matches!(a.kind, ApprovalKind::ToolCall | ApprovalKind::WorkflowGate) {
+    if a.kind != ApprovalKind::ToolCall {
         return Ok(None);
-    }
-    if let Some(run) = a.run_id.as_deref()
-        && let Some(run) = s.runs.get(run).await?
-        && run.state.is_terminal()
-    {
-        return Ok(Some(format!(
-            "le run qui la posait est terminé ({}, {})",
-            run.id,
-            run.state.as_str()
-        )));
     }
     if let Some(sid) = a.session_id.as_deref()
         && let Some(session) = s.sessions.get(sid).await?

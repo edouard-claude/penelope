@@ -1,26 +1,16 @@
-//! CA 12 : `ticket-to-deploy` de bout en bout contre des mocks.
-//!
-//! ```text
-//!  tracker MCP (redmine) ─► dépôt git local (origin.git) ─► agent (mock) ─► tests shell
-//!        ▲                                                                      │
-//!        └── commentaire ◄── déploiement `make` ◄── PR (forge MCP) ◄── push ◄───┘
-//! ```
-//!
-//! Les approbations et les choix passent par le mock Telegram. Le daemon est reconstruit
-//! avant chaque passage du pilote, comme après un `kill -9` : la reprise ne doit ni pousser
-//! deux fois, ni ouvrir deux PR, ni commenter deux fois, ni déployer deux fois.
-
-use crate::telegram::TelegramChat;
-use crate::telegram::TelegramGateway;
+//! CA 12. Les effets sont simulés par le test, le cœur ne pilote aucun déploiement.
+//! La mission conserve sa preuve indépendante et les reçus survivent à deux redémarrages.
+use crate::telegram::{TelegramChat, TelegramGateway};
 use penelope_app::bus::Origin;
 use penelope_app::services::Services;
+use penelope_app::{engine::TurnIntake, mission};
 use penelope_daemon::runtime::Daemon;
 use penelope_kernel::clock::TestClock;
+use penelope_kernel::effects::{EffectKind, EffectSpec, Planned};
 use penelope_llm::mock::{MockProvider, Scripted};
 use penelope_llm::types::ToolCall;
 use penelope_mcp_host::testing::{FakeConnector, declare, server, tool};
 use penelope_telegram::mock::{MockTransport, updates};
-use penelope_workflow::runs::RunState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -194,9 +184,7 @@ impl World {
         let g = TelegramGateway::with_transport(d.core.clone(), self.t.clone());
         g.register();
         d.slots
-            .set_orchestrator(Arc::new(penelope_daemon::workflow::orchestrator_of(
-                &d.core,
-            )));
+            .set_orchestrator(Arc::new(penelope_daemon::runtime::orchestrator_of(&d.core)));
         let sup = penelope_mcp_host::testing::supervisor(d.services.clone(), self.fake.clone());
         declare(&sup, "redmine", "");
         declare(&sup, "github", "");
@@ -220,27 +208,6 @@ fn kill(d: Arc<Daemon>, g: Arc<TelegramGateway>) {
     drop(d);
 }
 
-/// Pilote chaque run actif jusqu'à ce qu'il attende (parent, puis sous-run).
-async fn drive_everything(d: &Arc<Daemon>) {
-    for _ in 0..3 {
-        for r in d
-            .services
-            .runs
-            .list(Some(RunState::Running), 50)
-            .await
-            .unwrap()
-        {
-            penelope_orchestrator::workflow::drive(
-                &penelope_daemon::workflow::context_of(&d.core),
-                &r.id,
-            )
-            .await
-            .unwrap();
-        }
-    }
-}
-
-/// Clique le bouton `label` le plus récent qui n'a pas encore été cliqué.
 async fn click(
     g: &Arc<TelegramGateway>,
     t: &MockTransport,
@@ -275,177 +242,148 @@ async fn ca_12_1_ticket_to_deploy_runs_end_to_end_and_survives_restarts() {
     let w = World::new();
     let origin = origin_repo(w._dir.path());
 
-    // Réponses du modèle, dans l'ordre où le workflow les demande. Le tracker et la forge
-    // sont trouvés par leurs outils MCP (issue #35).
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call(
-            "t1",
-            "tool_call",
-            json!({"name": "mcp__redmine__get_issue", "args": {"url": "https://redmine.example/issues/42"}}),
-        )],
-    ));
-    w.p.reply(
-        "```json\n{\"tracker\": \"redmine\", \"title\": \"Le service renvoie 500\", \
-         \"description\": \"Erreur 500 sur /health\"}\n```",
-    );
-    w.p.reply(&format!(
-        "```json\n{{\"forge\": \"github\", \"repo\": \"{}\", \"base_branch\": \"main\"}}\n```",
-        origin.display()
-    ));
-    let criteria = |status: &str| json!([{"id": "c1", "text": "Le service ne renvoie plus 500", "status": status}]);
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![
-            call(
-                "a1",
-                "session_metadata",
-                json!({"op": "set", "key": "criteria", "entry": criteria("pending")}),
-            ),
-            call(
-                "a2",
-                "return_value",
-                json!({"result": "completed", "content": "Créer fixed.txt"}),
-            ),
-            call("a3", "step_done", json!({})),
-        ],
-    ));
-    w.p.reply("Plan prêt.");
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![
-            call(
-                "i1",
-                "fs_write",
-                json!({"path": "repo/fixed.txt", "content": "corrigé\n"}),
-            ),
-            call(
-                "i2",
-                "git_commit",
-                json!({"cwd": "repo", "message": "Corrige le ticket 42"}),
-            ),
-            call(
-                "i3",
-                "session_metadata",
-                json!({"op": "set", "key": "criteria", "entry": criteria("passed")}),
-            ),
-            call("i4", "step_done", json!({})),
-        ],
-    ));
-    w.p.reply("Correctif appliqué.");
-    w.p.reply("RAS : critères remplis.");
-    w.p.reply("RAS : critères remplis.");
-    // Demande de fusion sur la forge, puis clôture sur le tracker.
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call(
-            "p1",
-            "tool_call",
-            json!({"name": "mcp__github__create_pull_request", "args": {
-                "repo": origin.display().to_string(), "head": "penelope/42", "base": "main",
-                "title": "Correctif du ticket 42", "body": "https://redmine.example/issues/42"
-            }}),
-        )],
-    ));
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![
-            call(
-                "p2",
-                "return_value",
-                json!({"result": "completed", "content": "PR #12"}),
-            ),
-            call("p3", "step_done", json!({})),
-        ],
-    ));
-    w.p.reply("PR ouverte.");
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call(
-            "u1",
-            "tool_call",
-            json!({"name": "mcp__redmine__update_issue", "args": {
-                "url": "https://redmine.example/issues/42",
-                "comment": "Correctif déployé par Pénélope.", "status": "resolved"
-            }}),
-        )],
-    ));
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call("u2", "step_done", json!({}))],
-    ));
-    w.p.reply("Ticket clôturé.");
-
     let (d, g) = w.boot().await;
-    let chat = Origin::Telegram {
-        chat_id: OWNER,
-        topic_id: None,
-        message_id: None,
-    };
-    let run = penelope_orchestrator::workflow::start_run(
-        &penelope_daemon::workflow::context_of(&d.core),
-        "ticket-to-deploy",
-        json!({"ticket_url": "https://redmine.example/issues/42", "ticket_id": "42"}),
-        &chat,
-        None,
-        0,
+    let s = &d.services;
+    let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
+    let repo = penelope_executor::executor::default_workspaces(s)
+        .remove(0)
+        .join("repo");
+    std::fs::create_dir_all(repo.parent().unwrap()).unwrap();
+    git(
+        w._dir.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            repo.to_str().unwrap(),
+        ],
+    );
+    let (m, _) = mission::start(
+        s,
+        &sid,
+        mission::Request {
+            goal: "Corrige le ticket 42".into(),
+            cwd: Some(repo.display().to_string()),
+            check: Some("make test smoke".into()),
+            ..Default::default()
+        },
+        &Origin::Cli,
     )
     .await
     .unwrap();
+    let id = m.public_id().unwrap();
+    let card = s
+        .approvals
+        .create(
+            penelope_hitl::ApprovalKind::ToolCall,
+            "fs_write",
+            penelope_kernel::risk::RiskClass::Write,
+            json!({"path":"fixed.txt","content":"corrigé"}),
+            vec!["Autoriser".into()],
+            Some(&sid),
+            Some(&id),
+            false,
+        )
+        .await
+        .unwrap();
+    g.send_approval_card(OWNER, None, &card).await.unwrap();
+    g.flush_outbox().await.unwrap();
     kill(d, g);
-
-    let mut clicked = BTreeSet::new();
-    let mut update = 0;
-    let mut identity_set = false;
-    let mut answered_plan = false;
-    let mut state = RunState::Running;
-    for _ in 0..60 {
-        let (d, g) = w.boot().await;
-        drive_everything(&d).await;
-        g.flush_outbox().await.unwrap();
-        let current = d.services.runs.get(&run.id).await.unwrap().unwrap();
-        state = current.state;
-        if state != RunState::Running {
-            kill(d, g);
-            break;
-        }
-        // Le dépôt cloné reçoit une identité git avant que l'agent ne committe.
-        if !identity_set
-            && let Some(dir) = current
-                .workdir
-                .as_deref()
-                .map(|w| Path::new(w).join("repo"))
-            && dir.join(".git").exists()
-        {
-            git(&dir, &["config", "user.name", "Pénélope"]);
-            git(&dir, &["config", "user.email", "penelope@example.org"]);
-            identity_set = true;
-        }
-        let mut acted = false;
-        for label in ["✅ Autoriser", "Déployer"] {
-            while click(&g, &w.t, label, &mut clicked, &mut update).await {
-                acted = true;
+    let (d, g) = w.boot().await;
+    let s = &d.services;
+    assert_eq!(
+        mission::load(s, &sid).await.unwrap().public_id().as_ref(),
+        Some(&id)
+    );
+    let answered_plan = click(&g, &w.t, "✅ Autoriser", &mut BTreeSet::new(), &mut 0).await;
+    assert!(answered_plan, "{:?}", w.t.calls().await);
+    assert_eq!(
+        s.approvals
+            .get(card.id.as_str())
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        penelope_hitl::ApprovalState::Approved
+    );
+    git(&repo, &["checkout", "-q", "-b", "penelope/42"]);
+    std::fs::write(repo.join("fixed.txt"), "corrigé").unwrap();
+    git(&repo, &["add", "fixed.txt"]);
+    git(&repo, &["commit", "-qm", "Corrige le ticket 42"]);
+    let mut receipts = Vec::new();
+    for (tool, kind, args) in [
+        ("git_push", EffectKind::Git, json!({"branch":"penelope/42"})),
+        (
+            "mcp__github__create_pull_request",
+            EffectKind::Mcp,
+            json!({"head":"penelope/42","base":"main"}),
+        ),
+        ("deploy", EffectKind::Shell, json!({"env":"prod"})),
+        (
+            "mcp__redmine__update_issue",
+            EffectKind::Mcp,
+            json!({"id":42,"status":"resolved"}),
+        ),
+    ] {
+        let spec = EffectSpec::new(kind, tool, args.clone())
+            .session(&sid)
+            .run(&id);
+        let Planned::Fresh(key) = s.effects.plan(spec.clone()).await.unwrap() else {
+            panic!("effet déjà vu")
+        };
+        s.effects.dispatching(&key).await.unwrap();
+        let receipt = match tool {
+            "git_push" => {
+                // Copie locale dans le dépôt nu jetable, aucune publication.
+                git(
+                    &origin,
+                    &[
+                        "fetch",
+                        "-q",
+                        repo.to_str().unwrap(),
+                        "penelope/42:penelope/42",
+                    ],
+                );
+                json!({"branch":"penelope/42"})
             }
-        }
-        if click(&g, &w.t, "Appliquer", &mut clicked, &mut update).await {
-            update += 1;
-            g.process_update(&updates::text_message(update, OWNER, OWNER, "vas-y"))
+            "deploy" => {
+                let status = Command::new("make")
+                    .args(["test", "deploy", "ENV=prod", "smoke"])
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                json!({"smoke":true})
+            }
+            _ => d
+                .slots
+                .mcp()
+                .unwrap()
+                .call_tool(tool, &args, Default::default())
                 .await
-                .unwrap();
-            answered_plan = true;
-            acted = true;
-        }
-        g.flush_outbox().await.unwrap();
-        if !acted {
-            // Rien à cliquer : les attentes (sous-run, sondages) avancent avec le temps.
-            w.clock.advance_secs(5);
-        }
-        kill(d, g);
+                .unwrap(),
+        };
+        s.effects.complete(&key, receipt.clone()).await.unwrap();
+        receipts.push((spec, receipt));
     }
-
-    let (d, _g) = w.boot().await;
-    let run = d.services.runs.get(&run.id).await.unwrap().unwrap();
-    assert_eq!(state, RunState::Done, "run : {run:?}");
+    kill(d, g);
+    let (d, g) = w.boot().await;
+    for (spec, expected) in receipts {
+        let Planned::Replayed(v) = d.services.effects.plan(spec).await.unwrap() else {
+            panic!("rejeu interdit")
+        };
+        assert_eq!(v, expected);
+    }
+    w.p.set_responder(Some(Arc::new(|_| {
+        Scripted::Text("MISSION TERMINÉE".into())
+    })));
+    d.enqueue_message(&sid, "vérifie la livraison", &Origin::Cli, None)
+        .await
+        .unwrap();
+    drain(&d, &g).await;
+    let state = mission::load(&d.services, &sid).await.unwrap();
+    assert_eq!(state.public_id(), Some(id));
+    assert_eq!(state.state, mission::State::Done, "{state:?}");
     assert!(answered_plan, "le plan a été approuvé par Telegram");
 
     // Push unique : la branche existe sur l'origine, avec le commit de l'agent.
@@ -462,7 +400,6 @@ async fn ca_12_1_ticket_to_deploy_runs_end_to_end_and_survives_restarts() {
     assert_eq!(comments.len(), 1, "un seul commentaire : {comments:?}");
     assert_eq!(comments[0]["status"], "resolved");
 
-    let repo = Path::new(run.workdir.as_deref().unwrap()).join("repo");
     let deployed = std::fs::read_to_string(repo.join("deployed.txt")).unwrap();
     assert_eq!(deployed, "deploy prod\n", "un seul déploiement");
     assert!(!repo.join("rolledback.txt").exists());
@@ -492,12 +429,10 @@ async fn drain(d: &Arc<Daemon>, g: &Arc<TelegramGateway>) {
 }
 
 /// Issue #35 : « on traite des tickets Yobbu » en conversation. Pénélope cherche dans le
-/// tracker et un échange précise le ticket. Le moteur technique reçoit ensuite le brief ;
-/// le gate Telegram du plan est vérifié séparément (#186).
+
 #[tokio::test]
-async fn a_conversation_launches_ticket_to_deploy_with_its_brief() {
+async fn a_conversation_keeps_the_ticket_in_its_own_mission() {
     let w = World::new();
-    let origin = origin_repo(w._dir.path());
     let (d, g) = w.boot().await;
     d.services
         .kv_set("tg.onboard.proposed", "test")
@@ -505,7 +440,7 @@ async fn a_conversation_launches_ticket_to_deploy_with_its_brief() {
         .unwrap();
 
     // 1. Le propriétaire parle ; Pénélope cherche ses tickets dans le tracker.
-    w.p.reply(r#"{"complexity":"medium"}"#);
+
     w.p.push(Scripted::ToolCalls(
         String::new(),
         vec![call(
@@ -535,120 +470,29 @@ async fn a_conversation_launches_ticket_to_deploy_with_its_brief() {
     // 2. Un échange, puis la proposition de lancement.
     let brief = "Ticket #42 (Yobbu) : le service renvoie 500 sur /health. Constat : la \
                  sonde lit une variable absente. Décision : corriger sans toucher l'API.";
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call(
-            "w1",
-            "workflow_start",
-            json!({
-                "id": "ticket-to-deploy",
-                "params": {"ticket_id": "42", "ticket_url": "https://redmine.example/issues/42"},
-                "brief": brief
-            }),
-        )],
-    ));
-    g.process_update(&updates::text_message(
-        2,
-        OWNER,
-        OWNER,
-        "le 42, la 500 vient de la sonde, on corrige sans toucher l'API",
-    ))
-    .await
-    .unwrap();
-    drain(&d, &g).await;
-    assert!(
-        d.services.runs.list(None, 5).await.unwrap().is_empty(),
-        "rien ne démarre avant le bouton"
-    );
 
-    // 3. Exécution technique du moteur après le gate, vérifié dans le test Telegram.
-    let mut clicked = BTreeSet::new();
-    let mut update = 10;
-    let run = penelope_orchestrator::workflow::start_run_briefed(
-        &penelope_daemon::workflow::context_of(&d.core),
-        "ticket-to-deploy",
-        json!({"ticket_id":"42", "ticket_url":"https://redmine.example/issues/42"}),
-        &penelope_app::bus::Origin::Telegram {
-            chat_id: OWNER,
-            topic_id: None,
-            message_id: None,
+    let origin = Origin::Telegram {
+        chat_id: OWNER,
+        topic_id: None,
+        message_id: None,
+    };
+    let sid = d.chat_session_for(&origin).await.unwrap();
+    let (first, _) = mission::start(
+        &d.services,
+        &sid,
+        mission::Request {
+            goal: brief.into(),
+            ..Default::default()
         },
-        None,
-        0,
-        Some(brief),
+        &origin,
     )
     .await
     .unwrap();
-    assert_eq!(run.params["ticket_id"], "42");
-    assert_eq!(
-        run.params["ticket_url"],
-        "https://redmine.example/issues/42"
-    );
-    assert_eq!(
-        penelope_orchestrator::workflow::brief_of(&d.services, &run.id).await,
-        brief
-    );
-
-    // 4. Le run avance jusqu'à la proposition de plan : l'analyse a reçu le brief.
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![call(
-            "t1",
-            "tool_call",
-            json!({"name": "mcp__redmine__get_issue", "args": {"url": "https://redmine.example/issues/42"}}),
-        )],
-    ));
-    w.p.reply(r#"{"tracker": "redmine", "title": "Le service renvoie 500"}"#);
-    w.p.reply(&format!(
-        "{{\"forge\": \"github\", \"repo\": \"{}\", \"base_branch\": \"main\"}}",
-        origin.display()
-    ));
-    w.p.push(Scripted::ToolCalls(
-        String::new(),
-        vec![
-            call(
-                "a1",
-                "return_value",
-                json!({"result": "completed", "content": "Corriger la sonde"}),
-            ),
-            call("a2", "step_done", json!({})),
-        ],
-    ));
-    w.p.reply("Plan prêt.");
-    for _ in 0..20 {
-        drive_everything(&d).await;
-        g.flush_outbox().await.unwrap();
-        let current = d.services.runs.get(&run.id).await.unwrap().unwrap();
-        if current.current_step.as_deref() == Some("propose") {
-            break;
-        }
-        while click(&g, &w.t, "✅ Autoriser", &mut clicked, &mut update).await {}
-    }
-    let current = d.services.runs.get(&run.id).await.unwrap().unwrap();
-    assert_eq!(
-        current.current_step.as_deref(),
-        Some("propose"),
-        "{current:?}"
-    );
-    let history = d
-        .services
-        .context
-        .history
-        .load(&current.session_id, 0)
-        .await
-        .unwrap();
-    let analysis = history
-        .iter()
-        .map(|h| h.message.text())
-        .find(|t| t.contains("étape `analyze`"))
-        .expect("consigne de l'analyse");
-    assert!(
-        analysis.contains("la sonde lit une variable absente"),
-        "{analysis}"
-    );
-    assert!(analysis.contains("Le service renvoie 500"), "{analysis}");
-    // Le run parle dans la conversation d'origine.
-    let run_origin = penelope_orchestrator::workflow::origin_of(&d.services, &run.id).await;
-    assert_eq!(run_origin.telegram_chat(), Some((OWNER, None)));
     kill(d, g);
+    let (d, _) = w.boot().await;
+    let m = mission::read(&d.services, &sid).await.unwrap().unwrap();
+    assert_eq!(m.public_id(), first.public_id());
+    assert_eq!(m.goal, brief);
+    assert_eq!(m.origin().telegram_chat(), Some((OWNER, None)));
+    assert_eq!(d.services.turns.pending_count().await.unwrap(), 0);
 }

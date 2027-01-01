@@ -13,8 +13,6 @@ pub mod phone;
 mod probe;
 #[cfg(all(feature = "host", unix))]
 pub mod rpc;
-#[cfg(all(feature = "host", unix))]
-mod workflow;
 use forms::{valid_name, visible};
 pub type Reply = Result<Value, &'static str>;
 pub type Packet = (&'static str, Value);

@@ -131,7 +131,7 @@ fn unknown_action_or_style_is_rejected() {
 #[test]
 fn disabled_buttons_are_kept_in_place() {
     let r = TemplateRegistry::with_builtins();
-    let t = r.get("run_card").unwrap();
+    let t = r.get("tool_approval").unwrap();
     let v: BTreeMap<String, String> = t
         .variables
         .iter()
@@ -143,7 +143,11 @@ fn disabled_buttons_are_kept_in_place() {
         .map(|a| (a, "a:t".to_string()))
         .collect();
     let rendered = t
-        .render(&v, &tokens, &[crate::actions::kind::RUN_RESUME.to_string()])
+        .render(
+            &v,
+            &tokens,
+            &[crate::actions::kind::APPROVE_RUN.to_string()],
+        )
         .unwrap();
     let flat: Vec<&ButtonSpec> = rendered.buttons.iter().flatten().collect();
     assert_eq!(flat.len(), 5, "aucun bouton n'est retiré");

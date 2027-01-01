@@ -147,16 +147,9 @@ async fn hybrid_does_not_inherit_the_profile_cloud_fallback() {
     .unwrap();
     let plan = route(&s, &NoCodex, "s1", "main", local).await.unwrap();
     assert!(plan.fallbacks.is_empty());
-    let plan = route(&s, &NoCodex, "s1", cloud, cloud).await.unwrap();
-    assert_eq!(plan.fallbacks, [local]);
+    assert!(route(&s, &NoCodex, "s1", cloud, cloud).await.is_err());
     s.kv_set(&crate::helpers::pin_key("s1"), "main")
         .await
         .unwrap();
-    assert!(
-        route(&s, &NoCodex, "s1", cloud, cloud)
-            .await
-            .unwrap()
-            .fallbacks
-            .is_empty()
-    );
+    assert!(route(&s, &NoCodex, "s1", cloud, cloud).await.is_err());
 }

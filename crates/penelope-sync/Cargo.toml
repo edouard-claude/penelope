@@ -33,11 +33,16 @@ penelope-kernel.workspace = true
 # Cadres « données non fiables » et marque de la demande, reconnus par la garde mémoire (#542).
 penelope-observe.workspace = true
 
+# Reuse the NATS TLS stack for certificate pinning and access checks.
+tokio-rustls = { version = "0.26", default-features=false, features=["ring","tls12"] }
+url.workspace = true
+# Typed public thread ids, private staging and bounded service locks.
+regex.workspace = true
+rustix.workspace = true
+tempfile.workspace = true
 [dev-dependencies]
 # Rejouer les délais de plusieurs minutes avec une horloge virtuelle.
 tokio = { workspace = true, features = ["test-util"] }
-# Journal et répliques isolés lors du test de bascule.
-tempfile.workspace = true
 # Lire le message composé avec la vraie garde de provenance du moteur (#542).
 penelope-app.workspace = true
 penelope-vault.workspace = true

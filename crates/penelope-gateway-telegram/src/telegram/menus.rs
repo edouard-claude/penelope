@@ -1,4 +1,4 @@
-//! Menus de choix : suites proposées, modèles, workflows, épinglage.
+//! Menus de choix : suites proposées, modèles, épinglage.
 
 use super::*;
 
@@ -65,6 +65,28 @@ impl TelegramGateway {
         let ttl = 7 * 24 * 3_600_000;
 
         let mut rows: Vec<Vec<ButtonSpec>> = Vec::new();
+        if let Some(mode) = view["hybrid"].as_str() {
+            for (label, cmd) in [
+                ("MLX", "Repasse sur MLX."),
+                ("Dialogue OpenRouter", "Dialogue OpenRouter"),
+                ("Auto", "Routage automatique"),
+                ("Export avec aperçu", "Passe sur OpenRouter."),
+                ("Un seul export", "Utilise OpenRouter pour cette demande."),
+            ] {
+                if mode != "balanced" && label != "MLX" {
+                    continue;
+                }
+                let token = self
+                    .actions
+                    .create(k::MODEL_PIN, session, json!({"inference":cmd}), ttl, false)
+                    .await?;
+                rows.push(vec![ButtonSpec::callback(label, &token.token, "")]);
+            }
+            return Ok((
+                markdown_to_html(view["text"].as_str().unwrap_or("Inférence")),
+                inline_keyboard(&rows),
+            ));
+        }
         for c in view["choices"].as_array().cloned().unwrap_or_default() {
             let alias = c["alias"].as_str().unwrap_or("?");
             let model = short_model(c["model"].as_str().unwrap_or("?"));
@@ -95,25 +117,11 @@ impl TelegramGateway {
                 "Épinglé sur `{alias}` · `{}` : tous les messages de la session l'utilisent.",
                 short_model(view["pinned_model"].as_str().unwrap_or("?"))
             ),
-            None if view["hybrid"].is_string() => format!(
-                "Routage `{}` · dernier choix `{}` ({})",
-                view["hybrid"].as_str().unwrap_or_default(),
-                view["last_model"].as_str().unwrap_or("aucun"),
-                view["route_reason"].as_str().unwrap_or("en attente")
-            ),
             None => {
-                let how = if view["classifier"].as_bool().unwrap_or(false) {
-                    "le classifieur choisit à chaque message"
-                } else {
-                    "tout passe par le principal"
-                };
-                let why = view["last_boundary"]
-                    .as_str()
-                    .map(|b| format!(" Reclassé à une frontière : {b}."))
-                    .unwrap_or_default();
+                let how = "tout passe par le principal";
                 match view["last_alias"].as_str() {
                     Some(last) => format!(
-                        "Automatique ({how}). Dernier message : `{last}` · `{}`.{why}",
+                        "Automatique ({how}). Dernier message : `{last}` · `{}`.",
                         short_model(view["last_model"].as_str().unwrap_or("?"))
                     ),
                     None => format!("Automatique ({how})."),
@@ -122,76 +130,6 @@ impl TelegramGateway {
         };
         let markdown = format!("**Modèle de cette session**\n\n{state}");
         Ok((markdown_to_html(&markdown), inline_keyboard(&rows)))
-    }
-    /// Clic sur un bouton du menu `/model`.
-    /// Bouton d'une question de workflow : le choix part au run, ou attend la saisie.
-    pub(super) async fn workflow_choice_clicked(
-        &self,
-        callback_id: &str,
-        action: &penelope_telegram::actions::Action,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        message_id: i64,
-    ) -> anyhow::Result<()> {
-        let s = &self.daemon.services;
-        let run = action.target.as_str();
-        let visit = action.args["visit"].as_str().unwrap_or_default();
-        let choice = action.args["choice"].as_str().unwrap_or_default();
-        let wants_input = action.args["input"].as_bool().unwrap_or(false);
-        let _ = self
-            .bot
-            .answer_callback(callback_id, Some(choice), false)
-            .await;
-        let _ = self.bot.edit_markup(chat_id, message_id, None).await;
-        if action.args["form"].as_bool().unwrap_or(false) {
-            let Some(schema) =
-                penelope_orchestrator::workflow::form_of(&self.daemon.services, run, visit).await
-            else {
-                return self
-                    .reply(
-                        chat_id,
-                        topic_id,
-                        None,
-                        "ℹ️ cette question n'est plus d'actualité",
-                    )
-                    .await;
-            };
-            let state = match penelope_telegram::forms::FormState::new(visit, schema) {
-                Ok(st) => st,
-                Err(e) => {
-                    return self
-                        .reply(chat_id, topic_id, None, &format!("❌ {e}"))
-                        .await;
-                }
-            };
-            let pending = json!({"run": run, "visit": visit, "choice": choice, "state": state,
-                       "topic": topic_id, "since": s.clock.now_rfc3339()});
-            s.kv_set(&form_key(chat_id, topic_id), &pending.to_string())
-                .await?;
-            return self.send_form_step(chat_id, &pending).await;
-        }
-        let note = if wants_input {
-            s.kv_set(
-                &format!("tg.await_input.{chat_id}"),
-                &json!({"run": run, "visit": visit, "choice": choice}).to_string(),
-            )
-            .await?;
-            format!("✏️ « {choice} » : précise en un message.")
-        } else {
-            match penelope_orchestrator::workflow::answer(
-                &penelope_daemon::workflow::context_of(&self.daemon),
-                run,
-                visit,
-                choice,
-                None,
-            )
-            .await
-            {
-                Ok(()) => format!("✔️ « {choice} »"),
-                Err(e) => format!("ℹ️ {e}"),
-            }
-        };
-        self.reply(chat_id, topic_id, None, &note).await
     }
     pub(super) async fn model_pin_clicked(
         &self,
@@ -203,15 +141,28 @@ impl TelegramGateway {
         let session = action.target.as_str();
         let alias = action.args.get("alias").and_then(|a| a.as_str());
         let rpc = penelope_daemon::rpc::Rpc::new(self.daemon.clone());
-        let result = rpc
-            .call(
+        let result = if let Some(command) = action.args["inference"].as_str() {
+            match rpc
+                .call(
+                    m::SESSION_MODEL,
+                    json!({"session":session,"inference":command}),
+                )
+                .await
+            {
+                Err(e) => Err(e),
+                Ok(_) => rpc.call(m::SESSION_MODEL, json!({"session":session})).await,
+            }
+        } else {
+            rpc.call(
                 m::SESSION_MODEL,
                 json!({"session": session, "alias": alias.unwrap_or("auto")}),
             )
-            .await;
+            .await
+        };
         match result {
             Ok(view) => {
                 let toast = match alias {
+                    _ if view["hybrid"].is_string() => "Cible mise à jour".into(),
                     Some(a) => format!("Session épinglée sur {a}"),
                     None => "Session en automatique".to_string(),
                 };

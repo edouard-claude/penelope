@@ -44,7 +44,7 @@ const LIVE_RUNS: &str = "SELECT session_id FROM workflow_runs
 fn finished_sql() -> String {
     format!(
         "SELECT id FROM sessions
-          WHERE kind IN ('scheduled', 'workflow_run') AND state = 'active'
+          WHERE kind = 'scheduled' AND state = 'active'
             AND closed_at IS NULL AND updated_at < ?1
             AND id NOT IN (SELECT session_id FROM turn_queue
                            WHERE state IN ('pending', 'leased') OR kind = 'message')

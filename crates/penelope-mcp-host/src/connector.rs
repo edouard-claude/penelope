@@ -144,6 +144,26 @@ pub fn stdio_spec(
     spec
 }
 
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn keychain_home(
+    s: &Services,
+    cfg: &ServerConfig,
+    spec: &mut penelope_platform::ProcessSpec,
+    home: &std::path::Path,
+) {
+    if cfg.effective_transport() == "stdio"
+        && declared_for_keychain(s, cfg)
+        && home.is_absolute()
+        && home.is_dir()
+        && home.canonicalize().is_ok_and(|p| p == home)
+        && let Some(home) = home.to_str()
+    {
+        spec.env
+            .entry("HOME".into())
+            .or_insert_with(|| home.to_owned());
+    }
+}
+
 #[async_trait::async_trait]
 impl Connector for ProcessConnector {
     async fn open(&self, cfg: &ServerConfig) -> Result<Arc<dyn Transport>, String> {
@@ -172,6 +192,14 @@ impl Connector for ProcessConnector {
                     }
                 }
                 let spec = stdio_spec(s.platform.dirs.as_ref(), &resolved);
+                #[cfg(target_os = "macos")]
+                let spec = {
+                    let mut configured = spec;
+                    if let Some(home) = std::env::var_os("PENELOPE_KEYCHAIN_HOME") {
+                        keychain_home(s, cfg, &mut configured, std::path::Path::new(&home));
+                    }
+                    configured
+                };
                 let profile = self.profile(cfg)?;
                 let t =
                     penelope_mcp::StdioTransport::spawn(self.host.clone(), spec, Some(&profile))

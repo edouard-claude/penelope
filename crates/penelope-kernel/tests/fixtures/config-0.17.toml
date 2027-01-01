@@ -328,14 +328,6 @@ shell_allow = ["cargo test", "npm run lint"]
 shell_allow_network = ["git push"]
 inventory_extra = []
 
-[workflows]
-workspace_retention_days = 7
-max_depth = 3
-default_max_iterations = 40
-step_max_calls = 60
-step_max_turns = 2
-resume_on_quota = true
-
 [upgrade]
 channel = "stable"
 base_url = ""
@@ -356,6 +348,12 @@ narrator = ""
 tts_voice = "fr_female"
 max_chars = 1500
 reply_in_kind = false
+endpoint_ms = 500
+partial_ms = 800
+response = "match_input"
+speed_percent = 100
+retain_input = false
+conversations.s_exemple = "text"
 
 [voice.postprocess]
 enabled = false

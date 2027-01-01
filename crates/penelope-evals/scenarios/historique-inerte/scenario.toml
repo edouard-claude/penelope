@@ -1,0 +1,94 @@
+name = "historique-inerte"
+description = """Les anciennes commandes ne lancent ni modèle ni action.
+Les boutons de contrôle, le lancement et une cible de calendrier V1 échouent côté serveur."""
+pin_model = "main"
+
+[[observe]]
+name = "aucune_activation"
+sql = "SELECT (SELECT COUNT(*) FROM workflow_runs) AS runs,(SELECT COUNT(*) FROM schedules) AS schedules,(SELECT COUNT(*) FROM effects) AS effects,(SELECT COUNT(*) FROM turn_queue) AS turns"
+
+[[steps]]
+kind = "telegram"
+text = "/wf"
+
+[[steps]]
+kind = "telegram"
+text = "/run"
+
+[[steps]]
+kind = "telegram"
+text = "/runs"
+
+[[steps]]
+kind = "telegram"
+text = "/resume"
+
+[[steps]]
+kind = "telegram"
+text = "/schedules"
+
+[[steps]]
+kind = "rpc"
+method = "wf.control"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.run"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.plan.go"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "schedule.add"
+params = {kind="cron",spec={expr="0 8 * * *"},target={type="workflow",workflowId="old"}}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.list"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.show"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.validate"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.runs"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.trace"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.worktrees"
+params = {id="ancien"}
+error = true
+
+[[steps]]
+kind = "rpc"
+method = "wf.plan.show"
+params = {id="ancien"}
+error = true

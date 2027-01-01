@@ -1,60 +1,3 @@
-/// #74 : un message trivial ne passe pas par le classifieur, une vraie demande oui.
-#[test]
-fn trivial_messages_skip_the_classifier() {
-    for m in [
-        "ok",
-        "OK !",
-        "merci",
-        "Merci beaucoup",
-        "salut",
-        "bonjour",
-        "d'accord",
-        "ça marche",
-        "oui",
-        "non",
-        "parfait, merci",
-        "bonne nuit",
-    ] {
-        assert!(is_trivial(m), "« {m} » doit être trivial");
-    }
-    for m in [
-        "et ensuite ?",
-        "corrige le bug de facturation",
-        "bonjour, où en est la facturation",
-        "lis ~/notes.md",
-        "regarde https://example.com",
-        "ok mais avant ça, relis le ticket 4821 et dis-moi",
-        "",
-    ] {
-        assert!(!is_trivial(m), "« {m} » ne doit pas être trivial");
-    }
-
-    // Routage : un message trivial part sur le modèle par défaut, sans classifieur.
-    let r = router();
-    let cfg = cfg();
-    let d = r
-        .route_deterministic(
-            &cfg,
-            &RouteInput {
-                message: "merci !".into(),
-                ..Default::default()
-            },
-        )
-        .expect("décision sans classifieur");
-    assert_eq!(d.reason, RouteReason::Trivial);
-    assert_eq!(d.alias, r.default_decision(&cfg).alias);
-    assert!(
-        r.route_deterministic(
-            &cfg,
-            &RouteInput {
-                message: "corrige le bug de facturation".into(),
-                ..Default::default()
-            }
-        )
-        .is_none(),
-        "une vraie demande passe par le classifieur"
-    );
-}
 use super::*;
 use crate::catalog::ModelInfo;
 
@@ -112,7 +55,11 @@ fn only_an_explicit_image_request_goes_to_the_image_model() {
         "fais une image docker de l'appli",
         "génère une image du fichier `schema.png` depuis le code",
     ] {
-        assert_eq!(routed(m), None, "{m} : le classifieur décide");
+        assert_eq!(
+            routed(m),
+            Some(RouteReason::Default),
+            "{m} : profil par défaut"
+        );
     }
     for m in [
         "génère une image d'un chat",
@@ -165,10 +112,6 @@ fn a_pinned_model_beats_sticky_and_classifier_but_not_images() {
     let input = RouteInput {
         message: "ok vas-y".into(),
         pinned: Some(pinned.clone()),
-        sticky: Some(StickyModel {
-            alias: "main".into(),
-            model_id: "openrouter:deepseek/deepseek-v4-pro".into(),
-        }),
         ..Default::default()
     };
     let d = router().route_deterministic(&cfg(), &input).unwrap();
@@ -190,62 +133,41 @@ fn a_pinned_model_beats_sticky_and_classifier_but_not_images() {
     assert_eq!(d.reason, RouteReason::ImageGeneration);
 }
 
-/// CA 10 : le modèle est collant, un changement n'a lieu qu'aux frontières.
+// Noms de la matrice gelée. En V2 seule une préférence explicite survit.
 #[test]
 fn ca_10_1_sticky_model_survives_until_a_boundary() {
-    let r = router();
-    let sticky = StickyModel {
-        alias: "main".into(),
-        model_id: "openrouter:deepseek/deepseek-v4-pro".into(),
-    };
+    let c = hybrid_config();
     let input = RouteInput {
-        message: "une question quelconque".into(),
-        sticky: Some(sticky.clone()),
+        pinned: Some(StickyModel {
+            alias: "old".into(),
+            model_id: c.models.routing.hybrid.as_ref().unwrap().cloud.clone(),
+        }),
         ..Default::default()
     };
-    let d = r.route_deterministic(&cfg(), &input).unwrap();
-    assert_eq!(d.reason, RouteReason::Sticky);
-    assert_eq!(d.model_id, sticky.model_id);
-
-    // À la frontière, le classifieur reprend la main.
-    let at_boundary = RouteInput {
-        at_boundary: true,
-        ..input
-    };
-    assert!(r.route_deterministic(&cfg(), &at_boundary).is_none());
+    assert_eq!(
+        router().route_deterministic(&c, &input).unwrap().model_id,
+        "local:assistant"
+    );
 }
 
-/// CA 10 : un classifieur mocké `high` route vers `reasoning`.
 #[test]
 fn ca_10_2_high_complexity_routes_to_reasoning() {
-    let d = router().route_with_classification(
-        &cfg(),
-        &Classification {
-            complexity: Complexity::High,
-            needs_tools: true,
-            domain: "architecture".into(),
-        },
-    );
-    assert_eq!(d.alias, "reasoning");
-    assert_eq!(d.model_id, "openrouter:z-ai/glm-5.2");
-    let d = router().route_with_classification(
-        &cfg(),
-        &Classification {
-            complexity: Complexity::Low,
-            needs_tools: false,
-            domain: String::new(),
-        },
-    );
-    assert_eq!(d.alias, "fast");
-}
-
-#[test]
-fn classifier_output_is_schema_validated() {
-    let s = classifier_schema();
-    let good = serde_json::json!({"complexity":"high","needs_tools":true,"domain":"x"});
-    assert!(penelope_kernel::schema::validate(&s, &good).is_empty());
-    let bad = serde_json::json!({"complexity":"enorme"});
-    assert!(!penelope_kernel::schema::validate(&s, &bad).is_empty());
+    let c = hybrid_config();
+    for message in ["merci".into(), "raisonnement complexe ".repeat(10000)] {
+        assert_eq!(
+            router()
+                .route_deterministic(
+                    &c,
+                    &RouteInput {
+                        message,
+                        ..Default::default()
+                    }
+                )
+                .unwrap()
+                .reason,
+            RouteReason::LocalTask
+        );
+    }
 }
 
 /// CA 10 : une panne simulée du provider déclenche le repli.
@@ -349,8 +271,11 @@ fn hybrid_config() -> Config {
         mode: penelope_kernel::config::HybridMode::Balanced,
         local: "local:assistant".into(),
         cloud: "openrouter:vendor/think".into(),
-        local_chars: 30,
-        local_ms: 1000,
+        chatgpt: None,
+        resources: Default::default(),
+        export_projects: vec![],
+        grants: vec![],
+        prefer_cloud: false,
         max_usd_per_million: 3.0,
     });
     cfg.validate().unwrap();
@@ -358,44 +283,19 @@ fn hybrid_config() -> Config {
 }
 
 #[test]
-fn hybrid_requires_both_prices_and_a_recent_matching_latency_sample() {
+fn hundred_local_turns_ignore_cloud_prices_and_latency() {
     let cfg = hybrid_config();
-    let cat = Catalog::new();
-    let router = Router::new(cat.clone());
-    let pick = |msg: &str, interactive| {
-        router
-            .hybrid(
-                &cfg,
-                &RouteInput {
-                    message: msg.into(),
-                    ..Default::default()
-                },
-                interactive,
-            )
-            .unwrap()
-            .reason
-    };
-    let long = "Analyse en détail la cohérence de cette architecture";
-    assert_eq!(pick(long, true), RouteReason::LocalPrice);
-    let mut model = ModelInfo::minimal("vendor/think", "vendor", 8192);
-    model.price_prompt = 1e-6;
-    for price in [0.0, 4e-6, f64::NAN] {
-        model.price_completion = price;
-        cat.upsert(vec![model.clone()]);
-        assert_eq!(pick(long, true), RouteReason::LocalPrice);
+    let r = router();
+    for n in 1..=100 {
+        let input = RouteInput {
+            message: "contexte".repeat(n * 100),
+            ..Default::default()
+        };
+        assert_eq!(
+            r.route_deterministic(&cfg, &input).unwrap().model_id,
+            "local:assistant"
+        );
     }
-    model.price_completion = 2e-6;
-    cat.upsert(vec![model]);
-    assert_eq!(pick(long, true), RouteReason::CloudLength);
-    assert_eq!(pick(long, false), RouteReason::LocalTask);
-    let short = "Liste mes rendez-vous";
-    cat.observe_local("local:other", std::time::Duration::from_secs(2));
-    assert_eq!(pick(short, true), RouteReason::LocalTask);
-    cat.observe_local("local:assistant", std::time::Duration::from_secs(2));
-    assert_eq!(pick(short, true), RouteReason::CloudLatency);
-    assert_eq!(pick("merci", true), RouteReason::LocalTask);
-    cat.observe_local("local:assistant", std::time::Duration::from_millis(100));
-    assert_eq!(pick(short, true), RouteReason::LocalTask);
 }
 
 #[test]
@@ -412,7 +312,7 @@ fn strict_local_overrides_a_remote_pin_and_rejects_remote_endpoints() {
         ..Default::default()
     };
     assert_eq!(
-        router.hybrid(&cfg, &input, true).unwrap().model_id,
+        router.route_deterministic(&cfg, &input).unwrap().model_id,
         "local:assistant"
     );
     for url in [

@@ -17,12 +17,33 @@ référence est annulé par le suivant (`concurrency: ci-<ref>`).
 
 | Job | Machine | Ce qu'il fait |
 |---|---|---|
-| `tests` | `ubuntu-latest` | « La branche porte sa version » (sur `main`, la version du workspace est 1.x ; sur `v1`, `1.0.0-` ; #208, #212), puis `cargo test --workspace --no-fail-fast` : la suite entière, dix fois moins cher que macOS, et chacun peut la rejouer (issue #102 : sans bac à sable sur Linux, les tests de logique tournent sans profil imposé) ; puis le cliquet du gel, `scripts/check-budget.sh` (#209 : `budget.toml` ne remonte jamais sans le trailer `Dérogation-budget: #N`) |
-| `verification` | `macos-15` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, la plateforme (`penelope-platform`, Seatbelt réellement appliqué, `--ignored` compris), **`cargo test --workspace` une seconde fois** (la même suite que la release, #151 : les tests réservés à macOS ne sont compilés que là), le relais launchd contre le vrai `launchd` (issue #36, `PENELOPE_LAUNCHD_TESTS=1`), puis `cargo build --release --locked -p penelope-cli` |
+| `tests` | `ubuntu-latest` | « La branche porte sa version » (sur `main`, la version du workspace doit être au moins 1.0.0 ; sur `v1`, `1.0.0-` ; #208, #212), puis `cargo test --workspace --no-fail-fast` : la suite entière, dix fois moins cher que macOS, et chacun peut la rejouer (issue #102 : sans bac à sable sur Linux, les tests de logique tournent sans profil imposé) ; puis le cliquet du gel, `scripts/check-budget.sh` (#209 : `budget.toml` ne remonte jamais sans le trailer `Dérogation-budget: #N`) |
+| `lint` | `ubuntu-latest` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, puis clippy sur `penelope-platform` pour `aarch64-apple-darwin` : le backend macOS relu sans Mac |
+| `version` | `ubuntu-latest` | dit si la version du workspace a déjà son tag ; sinon, une version est à livrer |
+| `verification` | `macos-15` | **seulement sur `main` quand une version est à livrer**, ou à la main ; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, la plateforme (`penelope-platform`, Seatbelt réellement appliqué, `--ignored` compris), **`cargo test --workspace` une seconde fois** (la même suite que la release, #151 : les tests réservés à macOS ne sont compilés que là), le relais launchd contre le vrai `launchd` (issue #36, `PENELOPE_LAUNCHD_TESTS=1`), puis `cargo build --release --locked -p penelope-cli` |
 | `dependances` | `ubuntu-latest` | `cargo deny --locked check` et avis toutes fonctionnalités, puis recette Git locale |
-| `livraison` | `ubuntu-latest` | après les trois autres, sur un push vers `main` seulement, un seul à la fois : pose le tag et lance la release (ci-dessous) |
+| `livraison` | `ubuntu-latest` | après `tests`, `lint`, `verification` et `dependances`, sur un push vers `main` seulement, un seul à la fois ; sauté si `verification` l'est : pose le tag et lance la release (ci-dessous) |
 
-Les tests tournent donc sur Linux **et** sur macOS. Seul le cache du registre cargo est
+### Quand un Mac est demandé
+
+Les Mac hébergés par GitHub manquent : un job reste en file, puis il est annulé au bout de
+quinze minutes sans machine. La CI n'en demande donc un que pour livrer.
+
+| Événement | Linux | macOS |
+|---|---|---|
+| Pull request | oui | non |
+| Push sur `main`, version déjà taguée | oui | non |
+| Push sur `main`, version sans tag | oui | oui, avant le tag |
+| `gh workflow run ci.yml --ref <branche>` | oui | oui |
+
+Un défaut propre à macOS (test sous `#[cfg(target_os = "macos")]`, Seatbelt, launchd) ne se
+voit donc plus sur la pull request, mais au moment de livrer : aucun tag n'est posé tant que
+`verification` n'est pas verte. Avant de fusionner un lot qui touche ce code, lancer
+`cargo test --workspace` sur un Mac, ou la CI à la main sur la branche. Si `verification`
+échoue sur `main`, pousser le correctif sans changer de version suffit : le tag manque
+toujours, la suite macOS repart. `signature.yml` garde son propre déclencheur.
+
+Avant de livrer, les tests tournent donc sur Linux **et** sur macOS. Seul le cache du registre cargo est
 conservé entre les runs : `target/` dépassait 7 Gio compressé et sa restauration saturait
 le disque du runner.
 
@@ -36,23 +57,22 @@ n'existe pas, il le pose (annoté, par `github-actions[bot]`) et appelle `releas
 `on: push: tags`. Un push qui ne change pas la version ne fait rien ; un tag déjà présent
 n'est jamais déplacé.
 
-Dans le lot, la seule commande est donc :
+Pour la prochaine version, après avoir enregistré les notes dans `docs/progress.md`, utiliser le numéro prévu pour le lot.
 
 ```bash
-make bump V=1.0.4       # vérifie la section de docs/progress.md, réécrit les lignes de version, commite
-git push                # la CI pose v1.0.4 et publie la release
+make bump V=2.0.1       # exemple pour un correctif de la 2.0.0
+git push                # la CI de main vérifie, tague puis publie
 ```
 
 `git tag` à la main est interdit (`CLAUDE.md`). Une section de version écrite dans
 `docs/progress.md` sans bump fait échouer le test `docs`.
 
-Depuis la bascule (#208), `main` porte les versions 1.x ; la variable de dépôt
-`V1_RELEASES=1` autorise `release.yml` à les publier (#212). La branche `0.17` ne publie
-qu'à la main, par `workflow_dispatch` avec son tag.
+`main` porte désormais la V2. La variable de dépôt `V1_RELEASES` ne concerne
+que les versions 1.x historiques. La branche `0.17` reste sur déclenchement manuel.
 
 Les workflows utilisent des SHA complets. Dependabot propose les mises à jour chaque
 semaine. Vérifier le dépôt d’origine et la révision de chaque action en revue, puis
-rejouer `python3 scripts/test-release.py` et `actionlint` avant intégration.
+rejouer `cargo test --locked -p penelope-archtest --test release` et `actionlint` avant intégration.
 
 ## `release.yml`
 
@@ -65,7 +85,7 @@ Sur un tag `vX.Y.Z`, ou à la main avec le tag en paramètre (c'est ainsi que `l
 l'appelle).
 
 ```
-tag v1.0.4
+tag v2.0.0
    │
    ├── verification   le tag = la version du workspace, fmt + clippy + tests   (macos-15)
    │                  banc d'essai de la mémoire (rapport joint, issue #37)
@@ -84,11 +104,11 @@ Le job `verification` refuse un tag qui ne correspond pas à la version du works
 `macos-universal` (celle à recommander), `macos-aarch64` et `macos-x86_64`, plus
 `SHA256SUMS` et le rapport du banc d'essai de la mémoire.
 
-`SHA256SUMS` est signé avec minisign dès que le secret `MINISIGN_SECRET_KEY` existe ; la
-variable de dépôt `MINISIGN_PUBLIC_KEY` est alors intégrée aux binaires, qui refusent
-ensuite toute mise à jour non signée. Une clé publique sans secret fait échouer la release
-plutôt que de publier des binaires qui ne pourraient plus se mettre à jour. Création des
-clés : `docs/install-headless.md`, section « Mise à jour ».
+Les archives V2 utilisent le préfixe `penelope-cli-` pour empêcher le programme
+de mise à jour V1 de remplacer son exécutable. La publication exige le secret
+`MINISIGN_SECRET_KEY` et la variable `MINISIGN_PUBLIC_KEY`. Le workflow signe
+`SHA256SUMS`, vérifie la signature et intègre la clé publique aux binaires.
+Voir `docs/install-headless.md`, section « Mise à jour ».
 
 Les binaires ne sont ni signés par Apple ni notarisés : au premier lancement, Gatekeeper
 demandera confirmation. Le faire proprement suppose un compte développeur Apple et deux

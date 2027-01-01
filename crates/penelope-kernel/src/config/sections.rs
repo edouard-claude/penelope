@@ -9,7 +9,7 @@ pub struct Budget {
     pub daily_usd: f64,
     /// Plafond de dépense par session, en dollars.
     pub session_usd: f64,
-    /// Plafond de dépense par run de workflow, en dollars.
+    /// Plafond de dépense par délégation, en dollars.
     pub run_usd: f64,
     /// Part d'un plafond à partir de laquelle une alerte part.
     pub alert_ratio: f64,
@@ -172,7 +172,7 @@ pub struct Memory {
     /// Temps accordé au rappel automatique avant de répondre sans lui, en millisecondes.
     pub recall_timeout_ms: u64,
     /// Temps accordé au rappel automatique d'un tour que personne n'attend (planification,
-    /// relance, étape de workflow), en millisecondes.
+    /// relance, sous-agent), en millisecondes.
     pub recall_timeout_unattended_ms: u64,
     /// Pertinence minimale d'une entrée pour être rappelée automatiquement, entre 0 et 1 :
     /// part des termes de la requête retrouvés, ou similarité vectorielle calibrée (#411).
@@ -441,7 +441,7 @@ impl Default for McpPolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runners {
-    /// Tours traités en parallèle.
+    /// Tours traités en parallèle, avec un minimum de quatre fils indépendants.
     pub count: usize,
     /// Durée du bail d'un tour réclamé ; au-delà, un autre runner le reprend.
     pub lease_ttl: String,
@@ -614,38 +614,6 @@ impl Default for Tools {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Workflows {
-    /// Durée de conservation de l'espace de travail d'un run terminé, en jours.
-    pub workspace_retention_days: i64,
-    /// Profondeur maximale de sous-workflows.
-    pub max_depth: u32,
-    /// Itérations au plus d'un run sans réglage propre. Sans effet dans cette version.
-    pub default_max_iterations: u32,
-    /// Appels au modèle d'un tour d'étape `agent` ou `sub_agent` sans `maxCalls` (#337).
-    pub step_max_calls: u32,
-    /// Tours de reprise d'une étape arrivée au plafond d'appels sans `step_done()`, sans
-    /// `maxTurns` (#337) : chacun lui redonne son plafond après un point d'étape.
-    pub step_max_turns: u32,
-    /// Un run mis en pause faute de crédits (quota Codex, budget journalier) reprend seul
-    /// au retour annoncé (#339) ; `false` : à la main, par « Reprendre ».
-    pub resume_on_quota: bool,
-}
-
-impl Default for Workflows {
-    fn default() -> Self {
-        Workflows {
-            workspace_retention_days: 7,
-            max_depth: 3,
-            default_max_iterations: 40,
-            step_max_calls: 60,
-            step_max_turns: 2,
-            resume_on_quota: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Upgrade {
     /// Canal de mise à jour. Sans effet dans cette version.
     pub channel: String,
@@ -717,8 +685,53 @@ pub struct Voice {
     pub max_chars: usize,
     /// Répondre en vocal quand le propriétaire vient d'envoyer un vocal.
     pub reply_in_kind: bool,
+    /// Silence avant validation de la prise, de 300 à 3 000 ms.
+    pub endpoint_ms: u32,
+    /// Intervalle des hypothèses locales sur préfixe, 0 pour la finale seule.
+    pub partial_ms: u32,
+    /// Vitesse du lecteur, en pourcentage (50 à 200).
+    pub speed_percent: u16,
+    /// Réponse par défaut du dialogue continu.
+    pub response: VoiceResponse,
+    /// Préférences par identifiant de conversation.
+    pub conversations: BTreeMap<String, VoiceResponse>,
+    /// Conserver les originaux reçus, soumis à la purge des médias.
+    pub retain_input: bool,
     /// Post-traitement local du vocal avant l'encodage OGG/Opus (#299) ; éteint par défaut.
     pub postprocess: VoicePostprocess,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceResponse {
+    Text,
+    MatchInput,
+    Voice,
+}
+
+impl Voice {
+    pub fn aloud(&self, sid: &str, live: bool, quiet: bool, text: &str) -> bool {
+        let request = text.to_lowercase();
+        if quiet
+            || [
+                "par écrit",
+                "en texte",
+                "en silence",
+                "sans parler",
+                "ne parle pas",
+                "text only",
+            ]
+            .iter()
+            .any(|s| request.contains(s))
+        {
+            return false;
+        }
+        match self.conversations.get(sid).unwrap_or(&self.response) {
+            VoiceResponse::Text => false,
+            VoiceResponse::Voice => true,
+            VoiceResponse::MatchInput => live || self.reply_in_kind || request.contains("en vocal"),
+        }
+    }
 }
 
 impl Default for Voice {
@@ -730,6 +743,12 @@ impl Default for Voice {
             tts_voice: "fr_female".into(),
             max_chars: 1_500,
             reply_in_kind: false,
+            endpoint_ms: 500,
+            partial_ms: 800,
+            speed_percent: 100,
+            response: VoiceResponse::MatchInput,
+            conversations: BTreeMap::new(),
+            retain_input: false,
             postprocess: VoicePostprocess::default(),
         }
     }

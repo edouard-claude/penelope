@@ -1,103 +1,62 @@
 <img align="right" src="docs/assets/penelope.png" width="72" height="72" alt="">
 
-# Pénélope
+# Pénélope V2
 
 [![CI](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml/badge.svg)](https://github.com/edouard-claude/penelope/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/v/release/edouard-claude/penelope?label=version)](https://github.com/edouard-claude/penelope/releases/latest)
 
-**Une assistante personnelle qui travaille sur ton Mac et que tu pilotes depuis ton téléphone.**
-Tu lui parles depuis [Pénélope UI sur Mac et iPhone](https://github.com/edouard-claude/penelope-ui), sur Telegram, au micro du Mac ou dans un terminal. Elle peut retrouver
-une décision, surveiller un travail en cours et te demander ton accord quand une étape l’exige.
+**Une assistante personnelle sur ton Mac.** Commence une conversation en local, confie une question à un modèle distant puis reprends le même fil sur MLX. Le Mac conserve les messages, exécute les outils et vérifie les autorisations.
 
-[Installer sur macOS](docs/install-headless.md) · [Utiliser Telegram](docs/telegram.md) · [Documentation](docs/README.md) · [Comparer avec OpenClaw et Hermes](docs/comparaison.md)
-
-## Utiliser Pénélope sur Mac et iPhone
-
-Le [moteur sur le Mac](docs/install-headless.md) exécute les outils et vérifie les autorisations. [Pénélope UI](https://github.com/edouard-claude/penelope-ui) affiche le chat, les approbations et l’éditeur de workflows. Tu peux commencer sur le Mac seul, puis ajouter les fonctions à distance selon tes besoins.
-
-| Tu veux… | Composants à installer |
-| --- | --- |
-| Parler au Mac ou valider une action depuis l’iPhone | [Pénélope Relay](https://github.com/edouard-claude/penelope-relay) met les appareils en relation. WebRTC utilise une liaison directe ou passe par TURN. Le Mac doit être éveillé. |
-| Retrouver les mêmes fils sur les deux appareils | [Pénélope Sync](crates/penelope-sync) réplique les fils et notes partagés depuis [NATS JetStream sur le VPS](docs/sync.md#installation-du-vps). L’iPhone accède au journal par la [passerelle HTTPS](https://github.com/edouard-claude/penelope-relay/blob/main/docs/passerelle.md). |
-
-**Quand le Mac dort**, le [secours facultatif](docs/sync.md#comportement-à-la-coupure) peut envoyer le message, l’historique récent et les notes partagées à OpenRouter. Au retour, le Mac rattrape le journal avant de reprendre la main.
-
-## Une journée avec Pénélope
-
-> **8 h 30** — « Chaque matin, regarde mon agenda et mes tickets ouverts. Qu’est-ce qui mérite mon attention avant midi ? »
-
-Une règle planifiée lance le bilan. Une fois [l’agenda CalDAV](docs/install-headless.md#agenda-caldav)
-et le [serveur MCP](docs/mcp.md) du gestionnaire de tickets connectés, elle peut croiser les deux sources.
-Tu peux aussi déclencher un suivi sur un événement et grouper les notifications pendant les heures calmes.
-
-> **10 h** — « Pourquoi avait-on repoussé la migration d’Atlas en septembre ? Qu’est-ce qui a changé depuis ? »
-
-Elle peut remonter de la décision actuelle aux versions précédentes du projet et citer les passages
-datés qui les justifient. Si tes notes donnent la date du report sans en expliquer la raison, elle
-doit te le dire. Tu peux lire et corriger sa [mémoire Markdown](docs/install-headless.md#mémoire-qui-apprend) toi-même.
-
-> **14 h** — « Prends le premier ticket, reproduis le bug dans une branche et prépare un correctif avec un test. »
-
-Une [mission de code](docs/decisions/0025-workflows-pipelines-missions-code.md) peut travailler dans
-un répertoire Git isolé, lancer les tests et préparer une PR. Pendant ce temps, tu peux continuer
-à discuter. Tu retrouves le résultat dans la conversation, avec les vérifications effectuées.
-
-> **17 h** — « Où en est la livraison ? Si elle prend plus de temps que d’habitude, préviens-moi. »
-
-Un [workflow](docs/workflows.md) conserve l’étape atteinte, ses résultats et les délais de relance.
-La [surveillance](docs/install-headless.md#surveillance-et-apprentissage) peut ajuster son seuil
-aux exécutions réussies. Après une coupure, si une action a pu aboutir sans laisser de confirmation,
-Pénélope te demande de trancher avant de la répéter.
-
-## Ce que tu peux lui confier
-
-| Besoin | Ce que fait Pénélope |
-|---|---|
-| [Traiter tes messages](docs/install-headless.md#photos-et-documents) | Transcrire un vocal Telegram, examiner une photo avec un modèle compatible ou ajouter un PDF ou un fichier `.docx` aux sources de ta mémoire. |
-| [Organiser ta journée](docs/install-headless.md#rappels-et-tâches-planifiées) | Lire un calendrier, proposer un déplacement de rendez-vous, attendre ton accord pour le modifier, te rappeler un sujet quand tu en reparles. |
-| [Garder le fil](docs/install-headless.md#mémoire-qui-apprend) | Distinguer un essai d’une préférence, relier les corrections, retirer un souvenir du rappel même après réindexation. Les sauvegardes restent distinctes. |
-| [Repérer une habitude](docs/install-headless.md#surveillance-et-apprentissage) | Proposer une procédure après avoir observé la même suite de consultations réussies dans deux conversations. Tu décides de l’adopter. |
-| [Suivre un projet](docs/workflows.md#workflows-livrés) | Parcourir un backlog GitHub, ClickUp ou Redmine, confier chaque tâche à une mission et s’arrêter si une vérification manque. |
-| [Intervenir en cours de route](docs/install-headless.md#jobs-doutils) | Suivre une commande en direct, reprendre la main sur son terminal ou partager le tien en lecture seule. |
-| [Brancher tes outils](docs/mcp.md) | Interroger tes services via MCP, charger des compétences et appliquer tes propres contrôles avec des [hooks](docs/hooks.md). |
-| [Comprendre un résultat](docs/context.md#relire-ce-que-le-modèle-a-lu) | Relire le contexte disponible pour un tour, suivre les appels d’outils et examiner les [coûts](docs/install-headless.md#coûts) par modèle ou par session. |
-
-## Ce qui reste sur ton Mac
-
-Le service, écrit en Rust, tourne sous ton compte macOS avec `launchd`. Une instance répond
-à un seul propriétaire. Le journal et l’état des travaux sont dans SQLite. Les notes sont des
-fichiers Markdown. Tu choisis séparément où s’exécutent les modèles.
-
-- **Local** — Avec [MLX](docs/install-headless.md#inférence-locale-sur-mac) et `local_only`,
-  le service refuse les fournisseurs d’inférence distants. Telegram et les outils connectés utilisent toujours le réseau.
-- **Hybride** — En mode [`balanced`](docs/install-headless.md#routage-hybride-du-chat-10128),
-  le chat choisit entre le Mac et OpenRouter. La commande Telegram `/model` explique le dernier choix.
-  La consolidation de la mémoire reste locale. Un tour envoyé au cloud peut inclure des souvenirs rappelés.
-- **Profils** — Tu peux aussi choisir un modèle par session et utiliser [Codex](docs/install-headless.md#codex--les-modèles-dun-abonnement-chatgpt) selon les règles de ton profil.
-- **Voix** — [`penelope voice`](docs/install-headless.md#parler-à-pénélope-sur-le-mac) écoute le micro
-  et coupe la lecture si tu reprends la parole. La transcription et la synthèse utilisent des services
-  locaux. Le texte suit le routage du chat. La synthèse attend la réponse complète. Prévois un casque,
-  car il n’y a ni annulation d’écho ni mot de réveil.
-
-Les [règles d’approbation](docs/install-headless.md#shell-et-bac-à-sable), les budgets et le choix des
-outils déterminent ce qu’elle peut faire seule. Le Mac héberge l’assistante. Une mission peut aussi
-exécuter ses commandes sur un hôte Linux distant via SSH.
+[Prise en main](docs/v2/PRISE-EN-MAIN.md) · [Passer de V1 à V2](docs/v2/MIGRATION.md) · [Mac et iPhone](https://github.com/edouard-claude/penelope-ui) · [Documentation](docs/README.md)
 
 ## Démarrer
 
-Pour compiler depuis les sources, ouvre un terminal sur un Mac équipé de Rust et Git.
+**Tu utilises déjà la V1 ?** Conserve son binaire et son profil. [Sauvegarde tes données](docs/v2/ROLLBACK.md), simule l’import sur une copie et vérifie les résultats avant la bascule. N’ouvre jamais la base V1 avec le daemon V2. Un seul service doit relever [Telegram](docs/v2/TELEGRAM.md).
 
-```bash
-git clone https://github.com/edouard-claude/penelope.git
-cd penelope
-cargo build --release --locked -p penelope-cli
-./target/release/penelope paths
+| Besoin | Installation |
+|---|---|
+| CLI et daemon | Télécharge une [archive signée par son manifeste](https://github.com/edouard-claude/penelope/releases/tag/v2.0.0). Vérifie la signature minisign et la somme, puis [extrais le binaire dans un nouveau répertoire](docs/v2/PRISE-EN-MAIN.md#archive-du-cœur). |
+| Application Mac, voix et services | Suis [l’installation depuis les sources](docs/v2/PRISE-EN-MAIN.md#installation-depuis-les-sources) avec les dépôts `penelope` et `penelope-ui` côte à côte. Le script crée un profil séparé et laisse les services arrêtés. |
+| iPhone | [Appaire le téléphone au Mac](docs/v2/PRISE-EN-MAIN.md#voix-et-iphone) avec le QR Wi-Fi temporaire. Les décisions restent soumises à authentification. |
+
+Le cœur et le compagnon sont en Rust. Ils fonctionnent sans Python. Les [moteurs MLX](docs/v2/QWEN.md) restent facultatifs. Le profil local fourni attend un serveur d’inférence compatible sur le Mac.
+
+Pour vérifier une installation complète déjà démarrée, lance ces commandes sur le Mac.
+
+```sh
+b="$HOME/.local/penelope-v2"
+r="$HOME/.penelope-v2-local"
+"$b/bin/penelope-admin" service status
+"$b/bin/penelope-v2" --home "$r" status
+open "$HOME/Applications/Pénélope V2.app"
 ```
 
-La commande `paths` affiche les répertoires du profil. Pour continuer, suis le
-[guide d’installation](docs/install-headless.md#2-compiler-et-installer), configure un
-[modèle](docs/install-headless.md#6-modèles) et fais un [premier essai en ligne de commande](docs/install-headless.md#7-premier-essai-en-cli).
-Tu peux aussi télécharger un [binaire précompilé](https://github.com/edouard-claude/penelope/releases/latest).
+## Changer de modèle dans le même fil
+
+MLX est le choix initial du profil hybride. Le mode `local_only` interdit toute inférence distante. En mode `balanced`, sélectionne un modèle depuis le Mac, l’iPhone appairé ou le terminal. Remplace `sid` par l’identifiant du fil, puis utilise l’une des commandes du tableau à la place de `status`.
+
+```sh
+sid="identifiant-du-fil"
+"$b/bin/penelope-v2" --home "$r" session model status --session "$sid"
+```
+
+| Choix | Effet |
+|---|---|
+| `mlx` | Revenir au modèle local pour la conversation. |
+| `dialogue` ou `dialogue-once` | Utiliser OpenRouter pour le fil ou le prochain message écrit. |
+| `codex` ou `codex-once` | Utiliser [Codex via ChatGPT](docs/v2/PRISE-EN-MAIN.md#codex-via-chatgpt) pour le fil ou le prochain message écrit, selon le forfait. |
+| `openrouter` ou `once` | Préparer un export réduit avec aperçu et accord ponctuel. |
+
+Le choix du modèle ne donne aucun droit d’export. Le propriétaire autorise le projet, le fil, le modèle, la durée et les dépenses. Pour [partager l’historique admissible](docs/v2/PRISE-EN-MAIN.md#continuité-entre-fournisseurs), configure les droits avant le premier message concerné. Les réponses de MLX restent locales car elles peuvent inclure des souvenirs privés. Les transcriptions, les outils et leurs résultats ont leurs propres autorisations.
+
+## Ce que tu peux lui confier
+
+- **Retrouver une décision.** « Pourquoi avons-nous reporté le lancement ? » Consulte les sources du projet et corrige une note devenue obsolète.
+- **Suivre une mission.** « Reproduis le bug dans une branche et prépare un test. » Le fil garde la progression et les preuves. Une action au résultat incertain doit être vérifiée avant toute nouvelle tentative.
+- **Organiser un rappel.** Choisis une échéance ou un événement. Les tâches importées de V1 restent suspendues jusqu’à leur examen.
+- **Parler au Mac.** La transcription et la synthèse peuvent rester locales, même quand un modèle distant traite du texte autorisé.
+
+Les missions remplacent les anciens graphes de workflows. Utilise les clients V2 avec le daemon V2. Les [connecteurs MCP](docs/mcp.md), les commandes et les canaux réseau restent soumis à leurs propres réglages.
 
 ## Tests
 

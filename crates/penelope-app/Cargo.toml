@@ -24,6 +24,8 @@ async-trait.workspace = true
 # Heure locale du propriétaire (`helpers::local_now`).
 # Pièces jointes encodées pour le modèle (`media`).
 base64.workspace = true
+# OAuth PKCE, random challenges and OIDC signature verification.
+ring.workspace = true
 # Validation des adresses que présente une élicitation MCP (`elicitation`), règle
 # HTTPS des points d'accès OAuth et des releases (`helpers::check_endpoint`).
 url.workspace = true
@@ -54,7 +56,6 @@ penelope-tools.workspace = true
 # Approbations et politiques.
 penelope-hitl.workspace = true
 # Registre des workflows, runs, planifications ; plan présenté par `Messenger`.
-penelope-workflow.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -26,9 +26,21 @@ async fn python_and_node_packages_are_probed() {
         missing[1]
     );
 
-    // Un module de la bibliothèque standard est présent dès que `python3` l'est.
-    if in_path("python3") {
-        assert!(missing_for(&["pip:json".into()]).await.is_empty());
-    }
+    assert!(!external_module("../escape"));
+    assert!(!external_module("package..module"));
     assert!(!in_path("penelope-binaire-absent-xyz"));
+}
+
+#[test]
+fn detect_external_packages_without_importing_them() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = d.path().join("bin/interpreter");
+    let lib = d.path().join("lib/python3.13");
+    let pkg = lib.join("site-packages/local");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(lib.join("json.py"), "").unwrap();
+    std::fs::write(pkg.join("__init__.py"), "").unwrap();
+    assert!(module_at(&bin, "json"));
+    assert!(module_at(&bin, "local"));
+    assert!(!module_at(&bin, "absent"));
 }

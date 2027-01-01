@@ -18,12 +18,6 @@ pub(super) fn slot(sid: &str) -> String {
     format!("turn.followup.{sid}")
 }
 
-fn current(tx: &Transaction<'_>, sid: &str) -> penelope_store::Result<Option<Mission>> {
-    Ok(kv_get(tx, &key(sid))?
-        .map(|raw| serde_json::from_str(&raw))
-        .transpose()?)
-}
-
 /// Associe la génération observée avant le tour à son issue, sous le bail.
 pub async fn close(
     s: &Services,
@@ -174,7 +168,7 @@ pub(super) async fn pause_failed(
                 return Ok(None);
             }
             suspend(&mut m);
-            kv_set(tx, &key(&session), &serde_json::to_string(&m)?)?;
+            save_in(tx, &m)?;
             Ok(Some(m))
         })
         .await?;
@@ -278,7 +272,7 @@ async fn apply(
                     queued = Some((payload, dedup));
                 }
             }
-            kv_set(tx, &key(sid), &serde_json::to_string(&m)?)?;
+            save_in(tx, &m)?;
             Ok(Some((m, queued)))
         })
         .await?;
@@ -334,6 +328,11 @@ fn reconcile(tx: &Transaction<'_>) -> penelope_store::Result<Vec<String>> {
                 continue;
             }
         };
+        // Une occurrence déterministe n'attend aucun tour. Sa preuve
+        // reste dans le registre des effets, même au redémarrage.
+        if scheduled::owns(&m) {
+            continue;
+        }
         let mut uncertain = false;
         let receipt = match raw {
             Some(value) => match serde_json::from_str::<Receipt>(&value) {

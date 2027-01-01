@@ -6,7 +6,7 @@ deux et `mcp.list` les montre `ready`, sans erreur. Seuls les contrôles propres
 sont comparés, par une liste explicite (`only`) dans l'ordre où `doctor` les rend :
 propriétaire, conversations, secrets attendus, intégrité de la base et chaîne d'audit,
 écrivain, clés inconnues, rétention, stabilité du prompt, journal, jobs d'outils, jour
-budgétaire, bac à sable, workflows, skills (la skill déposée comptée), juge, rédacteur,
+budgétaire, bac à sable, skills (la skill déposée comptée), juge, rédacteur,
 mémoire, retour OAuth et serveur MCP, embeddings, cohérence de la configuration, secrets
 des journaux, vault, mises à jour, planifications, sauvegarde, boucles de fond.
 
@@ -89,7 +89,6 @@ only = { id = [
     # Pas de "sandbox.*" : le bac à sable dépend de l'OS (macOS : chemins refusés ;
     # Linux, sans backend : « profil full »), la CI Linux le rendait différent.
     "effects",
-    "workflows",
     "skills",
     "telegram_forms",
     "shell_lines",

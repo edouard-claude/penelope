@@ -9,7 +9,6 @@ async fn a_text_message_gets_an_html_answer_as_a_reply() {
         .kv_set("tg.onboard.proposed", "test")
         .await
         .unwrap();
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("Bonjour, **Edouard**.");
     g.process_update(&updates::text_message(
         1,
@@ -213,7 +212,6 @@ async fn a_turn_out_of_calls_offers_to_continue() {
 #[tokio::test]
 async fn a_failed_turn_offers_a_retry_button() {
     let (_d, g, t, p) = gateway().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::Error(
         penelope_llm::types::LlmErrorKind::Other,
         "panne du fournisseur".into(),
@@ -450,40 +448,19 @@ fn stopping_cuts_the_tool_jobs_and_says_so() {
 /// qu'un run était **bloqué** dans le sujet depuis vingt minutes, et que la dernière
 /// réponse le disait « en cours ». Un run ouvert n'est jamais « rien ».
 #[test]
-fn an_open_run_is_never_nothing_to_stop() {
+fn a_stopped_mission_is_never_nothing_to_stop() {
     use super::StopReport;
 
     // Rien du tout : la réponse d'avant reste juste.
     assert_eq!(StopReport::default().render(), "Rien à arrêter.");
 
-    // Le cas de l'incident : aucun tour, mais un run bloqué dans le chat.
-    let blocked = StopReport {
-        open: vec![("r_01M318PC88".into(), "blocked".into())],
+    let out = StopReport {
+        stopped: 1,
         ..Default::default()
-    };
-    let out = blocked.render();
-    assert!(!out.contains("Rien à arrêter"), "{out}");
-    assert!(
-        out.contains("r_01M318PC88") && out.contains("blocked"),
-        "{out}"
-    );
-    assert!(out.contains("/stop tout"), "{out}");
-
-    // `/stop tout` sur ce même run : il est nommé, pas annulé à la place du
-    // propriétaire — un run annulé ne se reprend pas.
-    let all = StopReport {
-        left: vec!["`r_01M318PC88` (blocked)".into()],
-        open: vec![("r_01M318PC88".into(), "blocked".into())],
-        tout: true,
-        ..Default::default()
-    };
-    let out = all.render();
-    assert!(out.contains("laissé(s) ouvert(s)"), "{out}");
-    assert!(out.contains("/run cancel"), "{out}");
-    assert!(!out.contains("Rien à arrêter"), "{out}");
+    }
+    .render();
+    assert!(!out.contains("Rien à arrêter") && out.contains("1 mission(s) arrêtée(s)"));
 }
-
-/// #155 : ce qui est annoncé est ce qui a été fait. L'ingestion n'était pas
 /// interrompue malgré la phrase qui l'annonçait ; elle l'est désormais, et n'est dite
 /// que lorsqu'il y en avait une.
 #[test]
@@ -494,13 +471,13 @@ fn stop_promises_only_what_it_did() {
     let plain = StopReport {
         running: true,
         queued: 3,
-        paused: 2,
+        stopped: 2,
         tout: true,
         ..Default::default()
     };
     let out = plain.render();
     assert!(out.contains("Tour arrêté, 3 message(s)"), "{out}");
-    assert!(out.contains("2 run(s) de workflow mis en pause"), "{out}");
+    assert!(out.contains("2 mission(s) arrêtée(s)"), "{out}");
     assert!(
         !out.to_lowercase().contains("ingestion"),
         "rien à dire sur l'ingestion : {out}"

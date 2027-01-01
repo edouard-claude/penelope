@@ -51,7 +51,6 @@ async fn a_host_mission_works_on_the_host_through_the_protocol() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: Vec::new(),
-            in_workflow: false,
             turn_model: None,
         },
     );

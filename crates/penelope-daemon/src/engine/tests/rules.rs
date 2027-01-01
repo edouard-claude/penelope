@@ -7,8 +7,8 @@ use super::*;
 #[tokio::test]
 async fn invalid_calls_are_refused_before_any_approval_card() {
     let (_dir, d, out, sid) = tool_turn(vec![(
-        "workflow_start",
-        json!({"id": "build-verify", "params": "objectif : corriger la pagination"}),
+        "schedule_create",
+        json!({"kind":"cron","spec":{"expr":"0 9 * * *"}, "target": "objectif : corriger la pagination"}),
     )])
     .await;
     assert!(
@@ -23,14 +23,14 @@ async fn invalid_calls_are_refused_before_any_approval_card() {
     assert!(
         results
             .iter()
-            .any(|r| r.contains("params") && r.contains("`params` (object)")),
+            .any(|r| r.contains("target") && r.contains("`target` (object, requis)")),
         "{results:?}"
     );
 
     let (_dir, d, _out, sid) = tool_turn(vec![(
-        "workflow_start",
-        json!({"id": "build-verify",
-               "params": "<arg_key>objectif</arg_key> <arg_value>Corriger la pagination</arg_value>"}),
+        "schedule_create",
+        json!({"kind":"cron","spec":{"expr":"0 9 * * *"},
+               "target": "<arg_key>objectif</arg_key> <arg_value>Corriger la pagination</arg_value>"}),
     )])
     .await;
     assert!(d.services.approvals.pending(10).await.unwrap().is_empty());
@@ -43,8 +43,8 @@ async fn invalid_calls_are_refused_before_any_approval_card() {
     );
 
     let (_dir, d, out, _sid) = tool_turn(vec![(
-        "workflow_start",
-        json!({"id": "build-verify", "params": {"objectif": "corriger la pagination"}}),
+        "schedule_create",
+        json!({"kind":"cron","spec":{"expr":"0 9 * * *"}, "target": {"type":"notify","template":"corriger la pagination"}}),
     )])
     .await;
     assert!(
@@ -55,16 +55,16 @@ async fn invalid_calls_are_refused_before_any_approval_card() {
 
     let (_dir, d, out, sid) = tool_turn(vec![
         (
-            "workflow_start",
-            json!({"id": "build-verify", "params": "a"}),
+            "schedule_create",
+            json!({"kind":"cron","spec":{"expr":"0 9 * * *"}, "target": "a"}),
         ),
         (
-            "workflow_start",
-            json!({"id": "build-verify", "params": "b"}),
+            "schedule_create",
+            json!({"kind":"cron","spec":{"expr":"0 9 * * *"}, "target": "b"}),
         ),
         (
-            "workflow_start",
-            json!({"id": "build-verify", "params": "c"}),
+            "schedule_create",
+            json!({"kind":"cron","spec":{"expr":"0 9 * * *"}, "target": "c"}),
         ),
     ])
     .await;
@@ -619,7 +619,6 @@ async fn a_copied_key_is_stored_masked_and_executed_whole() {
             run_id: None,
             origin: Origin::Cli,
             workspaces: vec![ws.clone()],
-            in_workflow: false,
             turn_model: None,
         },
     );
@@ -702,7 +701,6 @@ async fn config_set_asks_twice_for_sensitive_settings_even_with_an_always_rule()
             run_id: None,
             origin: Origin::Cli,
             workspaces: penelope_executor::executor::default_workspaces(s),
-            in_workflow: false,
             turn_model: None,
         },
     );

@@ -34,6 +34,25 @@ fn sums_and_versions_are_parsed_strictly() {
     assert!(asset_name("v1.0.0", "linux").is_err());
 }
 
+#[test]
+fn v2_archives_cannot_be_selected_by_the_v1_installer() {
+    assert_eq!(
+        asset_name("v1.0.159", "macos").unwrap(),
+        "penelope-v1.0.159-macos-universal.tar.gz"
+    );
+    for tag in ["v2.0.0", "v2.0.1-rc.1", "v2.1.0"] {
+        let archive = asset_name(tag, "macos").unwrap();
+        assert_eq!(
+            archive,
+            format!("penelope-cli-{tag}-macos-universal.tar.gz")
+        );
+        let sums = format!("{}  ./{archive}\n", "a".repeat(64));
+        let legacy = format!("penelope-{tag}-macos-universal.tar.gz");
+        assert!(expected_sum(&sums, &legacy).is_none());
+        assert!(expected_sum(&sums, &archive).is_some());
+    }
+}
+
 /// #212 : une pré-release n'est jamais « plus récente ». `parse_version` coupait le
 /// suffixe, donc une `v1.0.0-alpha.1` publiée par erreur valait `1.0.0 > 0.17.59` et
 /// toutes les instances 0.17 l'auraient installée à leur prochaine vérification.
@@ -342,7 +361,7 @@ async fn install_verifies_the_archive_then_swaps_the_binary() {
         .unwrap();
     assert!(status.success());
     let bytes = std::fs::read(&archive).unwrap();
-    let name = "penelope-v9.9.9-macos-universal.tar.gz";
+    let name = "penelope-cli-v9.9.9-macos-universal.tar.gz";
     let good_sums = format!(
         "{}  ./{name}\n",
         penelope_kernel::canonical::sha256_hex(&bytes)

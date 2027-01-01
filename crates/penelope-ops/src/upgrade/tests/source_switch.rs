@@ -68,7 +68,7 @@ async fn source_install(dir: &Path) -> (PathBuf, PathBuf, String, String) {
             .success()
     );
     let bytes = std::fs::read(&archive).unwrap();
-    let name = "penelope-v9.9.9-macos-universal.tar.gz";
+    let name = "penelope-cli-v9.9.9-macos-universal.tar.gz";
     let sums = format!(
         "{}  ./{name}\n",
         penelope_kernel::canonical::sha256_hex(&bytes)

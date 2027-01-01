@@ -21,6 +21,12 @@ git push
 version du workspace n'a pas encore son tag, il le pose et appelle `release.yml`. Un push
 qui ne change pas la version ne fait rien.
 
+**La suite macOS ne tourne en CI que pour livrer** : sur `main`, quand la version n'a pas
+encore son tag. Une pull request n'a que Linux et `cargo deny`. Lance donc
+`cargo test --workspace` sur un Mac avant de fusionner, ou
+`gh workflow run ci.yml --ref <branche>` si tu n'en as pas : sinon un défaut propre à macOS
+ne se voit qu'au moment de livrer.
+
 Deux conséquences :
 
 - une section de version **sans** bump fait échouer la CI (`the_highest_progress_section_is_the_workspace_version`) ;
@@ -59,12 +65,13 @@ Linux : `cargo check -p penelope-platform --target aarch64-apple-darwin` le reli
 Cette ligne ne couvre pas tout : les **tests** sous `#[cfg(target_os = "macos")]`, nombreux
 dans `penelope-daemon`, ne sont compilés par aucune commande locale, et les crates qui
 embarquent SQLite ne se compilent pas en croisé faute de SDK C. La CI macOS, elle, les
-compile. Quand une signature change, relis-en les appels à la main :
+compile, mais seulement au moment de livrer. Quand une signature change, relis-en les
+appels à la main :
 `grep -rn 'cfg(target_os = "macos")' crates/`. La 0.17.40 a manqué sa release ainsi.
 
 Le test rapide `cargo test -p penelope-kernel --test recovery_sequences` rejoue
 les graines 502, 513 et 516. Pour la campagne manuelle sur le dernier commit,
-lancer `python3 scripts/critical-mutations.py > target/mutations.jsonl` depuis
+lancer `cargo run -p penelope-evals --example critical_mutations > target/mutations.jsonl` depuis
 la racine, après compilation des dépendances. Voir le [guide des évaluations](crates/penelope-evals/README.md#contrôles-critiques).
 
 ## Gel de la dette
@@ -139,7 +146,7 @@ installe et les workflows qu'elle écrit. Ce n'est ni un agent de code ni un out
 
 ## Conventions
 
-- Commentaires, messages de commit et documentation en français ; noms de code en anglais.
+- Messages de commit et documentation en français. Noms de code et commentaires en anglais.
 - `#![forbid(unsafe_code)]` partout ; pas de dépendance nouvelle sans raison écrite dans
   `Cargo.toml`.
 - Un commit dit ce qui change **et pourquoi**, avec l'incident ou l'issue qui l'a motivé.

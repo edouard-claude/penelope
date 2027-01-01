@@ -435,7 +435,6 @@ pub const CHANNEL_AGNOSTIC_CRATES: &[&str] = &[
     "penelope-memory",
     "penelope-mcp",
     "penelope-skills",
-    "penelope-workflow",
     "penelope-daemon",
     "penelope-app",
     "penelope-mcp-host",

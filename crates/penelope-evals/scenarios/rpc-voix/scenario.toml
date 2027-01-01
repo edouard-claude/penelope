@@ -1,0 +1,12 @@
+name = "rpc-voix"
+description = "La sonde vocale retrouve le fil local et refuse le mode non local avant capture. Aucun appel au modèle."
+[[steps]]
+kind = "rpc"
+method = "chat.voice"
+params = { session = "$session" }
+
+[[steps]]
+kind = "rpc"
+method = "chat.voice"
+params = { session = "$session", turn = "inconnu", played = 1 }
+error = true

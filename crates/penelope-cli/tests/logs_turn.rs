@@ -26,7 +26,6 @@ async fn logs_of_a_turn_show_its_attempts() {
     );
     let d = Arc::new(Daemon::from_services(s.clone()));
     let p = Arc::new(MockProvider::new());
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(Scripted::MidStreamError(
         "Voici le début de la réponse".into(),
         "connexion perdue".into(),

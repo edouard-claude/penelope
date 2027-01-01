@@ -534,7 +534,6 @@ async fn sessions_get_a_readable_title() {
     };
     let sid = g.daemon.chat_session_for(&origin).await.unwrap();
 
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("On garde la maquette verte pour Zéphyr.");
     p.reply("« Refonte du site Zéphyr. »");
     g.process_update(&updates::text_message(

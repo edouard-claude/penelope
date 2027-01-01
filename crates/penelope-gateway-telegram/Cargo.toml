@@ -14,6 +14,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Isolated local token bridge. Use the existing HTTP stack, URL parser and SHA-256.
+reqwest.workspace = true
+url.workspace = true
+sha2.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
@@ -38,7 +43,6 @@ penelope-llm.workspace = true
 # Pratiques et niveaux de la mémoire (écrans et commandes du vault).
 penelope-memory.workspace = true
 # Runs, planifications et formulaires des workflows.
-penelope-workflow.workspace = true
 # Caviardage des journaux montrés au propriétaire, texte non fiable encadré.
 penelope-observe.workspace = true
 # Nom de fichier d'une pratique du vault (`slugify`).
@@ -61,10 +65,10 @@ penelope-orchestrator.workspace = true
 penelope-vault.workspace = true
 penelope-mcp-host.workspace = true
 
-[dev-dependencies]
+# Fichiers privés éphémères de l’encodeur OGG, supprimés à la sortie.
 tempfile.workspace = true
-# Motif des champs JSON relus par `no_bubble_ever_shows_null`.
-regex.workspace = true
+
+[dev-dependencies]
 # Transport en boucle locale des serveurs MCP simulés.
 penelope-mcp.workspace = true
 # Catalogue des outils natifs : chacun doit avoir sa famille dans la trace (#222).

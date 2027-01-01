@@ -133,12 +133,15 @@ impl Profile {
     /// Vrai si le processus confiné ne joint pas le trousseau : il y verra « introuvable »
     /// ce qui y est pourtant rangé (issue #122).
     pub fn closes_keychain(&self) -> bool {
-        self.enforced() && !self.allow_keychain
+        self.kind != ProfileKind::Full && self.enforced() && !self.allow_keychain
     }
 
     /// Vrai si ce profil doit être imposé par le backend.
     pub fn enforced(&self) -> bool {
-        !self.waived && self.kind != ProfileKind::Full
+        !self.waived
+            && (self.kind != ProfileKind::Full
+                || (cfg!(target_os = "macos")
+                    && (!self.allow_network || !self.deny_read.is_empty())))
     }
 }
 
@@ -206,6 +209,21 @@ fn with_real_path(p: &std::path::Path) -> Vec<PathBuf> {
 /// Le profil part d'un refus global, puis autorise le strict nécessaire. Les chemins sont
 /// insérés sous forme de littéraux `subpath`, avec échappement des guillemets.
 pub fn seatbelt_profile(p: &Profile) -> String {
+    // Le profil full ouvre la session du propriétaire. Il ne vaut pas
+    // approbation réseau et ne lève pas les exclusions explicites du lanceur.
+    if p.kind == ProfileKind::Full {
+        let mut rules = String::from("(version 1)\n(allow default)\n");
+        if !p.allow_network {
+            rules.push_str("(deny network*)\n");
+        }
+        for d in p.deny_read.iter().flat_map(|d| with_real_path(d)) {
+            rules.push_str(&format!(
+                "(deny file-read* file-write* (subpath \"{}\"))\n",
+                esc(&d)
+            ));
+        }
+        return rules;
+    }
     let mut s = String::from("(version 1)\n(deny default)\n");
     s.push_str("(allow process-exec)\n(allow process-fork)\n(allow sysctl-read)\n");
     s.push_str("(allow mach-lookup)\n(allow signal (target self))\n");

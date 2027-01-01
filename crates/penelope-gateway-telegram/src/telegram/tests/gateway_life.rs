@@ -222,3 +222,50 @@ async fn a_requested_title_is_taken_from_the_next_message() {
     );
     assert_eq!(s.turns.pending_count().await.unwrap(), 0, "pas de tour");
 }
+
+#[tokio::test]
+async fn blocked_catalog_preserves_topic_order_and_contiguous_offset() {
+    let (_dir, g, t, _) = gateway().await;
+    let s = &g.daemon.services;
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    s.publish_config("test",|cfg|{
+        cfg.providers.local.enabled=true;
+        cfg.providers.openrouter.base_url=base;
+        cfg.providers.openrouter.api_key="dummy".into();
+        cfg.models.routing.hybrid=Some(serde_json::from_value(json!({"mode":"balanced","local":"local:assistant","cloud":"openrouter:test/model","max_usd_per_million":5.0})).unwrap());
+        Ok(vec!["models.routing.hybrid".into()])
+    }).unwrap();
+    for (id, topic, text) in [
+        (701, 7, "Actualiser les modèles OpenRouter"),
+        (702, 7, "Après le catalogue"),
+        (703, 8, "Autre sujet"),
+    ] {
+        t.push_update(updates::in_topic(
+            updates::text_message(id, OWNER, OWNER, text),
+            topic,
+        ))
+        .await;
+    }
+    let poll = tokio::spawn(g.clone().poll_loop());
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(5), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(eventually(|| async { s.turns.pending_count().await.unwrap() == 1 }).await);
+    let first = s.turns.claim("other").await.unwrap().unwrap();
+    assert!(first.payload.to_string().contains("Autre sujet"));
+    s.turns.complete(&first).await.unwrap();
+    assert_eq!(s.kv_get("tg.offset").await.unwrap(), None);
+    drop(socket);
+    assert!(
+        eventually(|| async { s.kv_get("tg.offset").await.unwrap().as_deref() == Some("704") })
+            .await
+    );
+    let next = s.turns.claim("after").await.unwrap().unwrap();
+    assert!(next.payload.to_string().contains("Après le catalogue"));
+    assert_ne!(next.session_id, first.session_id);
+    s.turns.complete(&next).await.unwrap();
+    g.daemon.handle.shutdown();
+    poll.await.unwrap();
+}

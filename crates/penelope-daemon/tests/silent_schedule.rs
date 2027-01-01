@@ -12,9 +12,9 @@ use penelope_app::bus::{ChannelDelivery, Origin};
 use penelope_app::services::Services;
 use penelope_daemon::runtime::Daemon;
 use penelope_kernel::clock::TestClock;
+use penelope_kernel::schedules::TriggerKind;
 use penelope_llm::mock::{MockProvider, Scripted};
 use penelope_llm::types::ToolCall;
-use penelope_workflow::schedules::TriggerKind;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -119,7 +119,7 @@ async fn fire(w: &World, target: Value) -> (String, TurnOutcome) {
         .await
         .unwrap();
     w.clock.advance_ms(3_600_500);
-    let cx = penelope_daemon::workflow::context_of(&w.d.core);
+    let cx = penelope_daemon::runtime::context_of(&w.d.core);
     penelope_orchestrator::scheduler::tick(&cx, &w.d.slots.scheduler())
         .await
         .unwrap();

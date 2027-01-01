@@ -19,7 +19,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("9", "HITL (Human in the Loop)"),
     ("10", "LLM : providers et routage"),
     ("11", "Outils natifs"),
-    ("12", "Workflows, triggers et jobs"),
+    ("12", "Missions, archives, déclencheurs et jobs"),
     ("13", "Sécurité"),
     ("14", "Telegram : implémentation complète"),
     ("15", "CLI et SSH"),

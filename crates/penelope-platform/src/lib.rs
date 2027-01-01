@@ -20,15 +20,22 @@ pub mod handoff;
 pub mod host;
 pub mod image;
 pub mod ipc;
+pub mod loopback;
 pub mod ocr;
 pub mod power;
 pub mod process;
 pub mod sandbox;
 pub mod secrets;
 pub mod service;
+pub mod session;
 pub mod terminal;
 pub mod watcher;
 
+/// Verrou non bloquant. La fermeture du descripteur libère le créneau, même sur panne.
+#[cfg(unix)]
+pub fn try_exclusive(file: &std::fs::File) -> bool {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok()
+}
 pub use dirs::{Dir, Directories, RootedDirs, resolve_directories, slugify, validate_slug};
 pub use image::ImageShrinker;
 pub use power::{PowerManager, SleepGuard};
@@ -195,7 +202,7 @@ impl Platform {
         }
 
         // Dépendances MCP : trouvées dans le PATH effectif, puis interrogées.
-        for dep in ["git", "npx", "uvx", "docker"] {
+        for dep in ["git", "npx", "docker"] {
             let item = match which(dep) {
                 Some(path) => {
                     match process::probe_version(&path, std::time::Duration::from_secs(3)) {

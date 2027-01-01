@@ -204,13 +204,13 @@ pub async fn exchange(j: &mut Journal) -> Result<Value> {
         .pending
         .iter()
         .find_map(|id| match j.state.requests.get(id) {
-            Some(Event::Ask { session, .. }) if allowed(session) => Some(
-                if j.state.active.is_some() && j.state.pending.front() == Some(id) {
+            Some(Event::Ask { session, .. }) if allowed(session) => {
+                Some(if j.state.active.contains_key(id) {
                     "started"
                 } else {
                     "pending"
-                },
-            ),
+                })
+            }
             _ => None,
         });
     let presence = super::presence::probe(j).await;

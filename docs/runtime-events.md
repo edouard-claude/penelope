@@ -140,7 +140,7 @@ photo reçue, gardée intacte), `before_bytes`, `after_bytes`, `before` et `afte
 D'autres événements suivent la conversation hors de la boucle : le préfixe et les skills
 (écrits par le moteur de contexte et l'exécuteur, attachés à la session), la mémoire
 (écrits par le tour suivant et par la consolidation nocturne ; ceux de la consolidation ne
-sont pas attachés à une session) et la livraison d'un plan (attachés à la session du run).
+sont pas attachés à une session).
 
 | Kind | Écrit quand | Payload |
 |---|---|---|
@@ -151,7 +151,6 @@ sont pas attachés à une session) et la livraison d'un plan (attachés à la se
 | `memory.contested_kept` | la carte a répondu « Rien » : l'entrée reste et ses signaux repartent de zéro | `uid`, `approval` |
 | `memory.contested_retired` | la carte a répondu « Tout » : l'entrée est retirée | `approval`, `uid`, `retired` |
 | `memory.reclaimed` | `penelope mem reclaim` a fini un passage réel (#285) ; jamais en `--dry-run`, ni quand chaque passage demandé avait déjà été fait | `dry_run`, `rejected` (`examined`, `requeued`, `kept`, `unreadable`, `already`), `source` (`file`, `facts`, `recorded`, `skipped`, `already` ; `null` sans `--source`) |
-| `workflow.delivery` | une étape `delivery` d'un plan livré s'est terminée (PR, CI, E2E, bilan ou PR prod) | `run`, `stage`, `result`, `content` |
 | `trace.narrated` | le modèle du rôle `trace` a été appelé pour la phrase de la bulle de trace des outils (`telegram.tool_trace = "narre"`, #273), réussi ou replié ; écrit par la passerelle, attaché à la session | `turn_id`, `alias`, `model`, `budget_ms` (500), `duration_ms`, `fallback` ; réussi : `prompt_tokens`, `completion_tokens`, `cost_usd` (0 en local), `kept` (la phrase précédente rendue à l'identique) ; replié : `reason` (`indisponible`, `erreur`, `delai`, `phrase_invalide`) et `detail` caviardé |
 
 Les événements `conv.*` portent le **contenu** de la conversation, pour que le journal
@@ -185,31 +184,10 @@ en `{ "truncated": true, "bytes": … }`. Un consommateur filtre par kind exact 
 reçoit aucun `conv.*` qu'il n'a pas nommé, sauf avec une liste `kinds` vide. Ces
 événements sont des données personnelles, purgées comme les autres.
 
-## Démonstration Pathlayer
+## Démonstration locale
 
-L'endpoint HTTP `POST /ingest` appartient à `HttpIngestAdapter` de Pathlayer :
-Pénélope y envoie `{ "source": "penelope", "payload": <événement> }` via le
-[relais de 48 lignes](../scripts/pathlayer_forwarder.py). Le [récepteur
-Pathlayer](../scripts/pathlayer_listen.py) traduit `runtime.tool` en `ToolEvent`
-et exécute `LoopDetector` en observation passive. Installer Pathlayer depuis son
-dépôt et `websockets>=14,<17` dans le même environnement Python ; le récepteur
-n'a besoin que de Pathlayer.
-
-Pour tester sur une session isolée avec quatre lectures réelles du même fichier :
-
-```bash
-export PENELOPE_EVENTS_TOKEN="$(openssl rand -hex 32)"
-python scripts/pathlayer_listen.py
-# dans un autre terminal, avec le même jeton :
-cargo run -p penelope-daemon --example runtime_pathlayer_demo
-# dans un troisième terminal :
-PENELOPE_EVENTS_URL=ws://127.0.0.1:9466/events \
-PENELOPE_EVENTS_CURSOR="/tmp/penelope-pathlayer-demo-$$.cursor" \
-python scripts/pathlayer_forwarder.py
-```
-
-Le replay transmet les quatre appels même si le relais démarre après leur
-exécution ; le récepteur affiche `LOOP` avec la confiance et le motif. Le fichier
-curseur est écrit en `0600` après chaque réponse HTTP réussie. Pour une instance
-normale, omettre `PENELOPE_EVENTS_URL` et utiliser le jeton configuré ; les
-deux processus restent sur la même machine.
+`cargo run -p penelope-daemon --example runtime_pathlayer_demo` produit quatre
+lectures dans une session isolée. Un consommateur externe autorisé peut suivre
+les événements sur la boucle locale avec le jeton éphémère
+`PENELOPE_EVENTS_TOKEN`. Les adaptateurs Pathlayer installés séparément restent
+sous le contrôle de leur propriétaire.

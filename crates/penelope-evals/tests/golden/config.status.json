@@ -45,10 +45,6 @@
         "telegram": {
           "result": "string",
           "gen": "integer"
-        },
-        "workflows": {
-          "result": "string",
-          "gen": "integer"
         }
       }
     }

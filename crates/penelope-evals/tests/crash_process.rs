@@ -73,7 +73,6 @@ fn barrier(root: &Path, step: u8) {
 #[tokio::test]
 #[ignore = "enfant piloté exclusivement par kill_at_commit_boundaries"]
 async fn crash_child() {
-    use penelope_workflow::model::StepResult;
     let Some(root) = std::env::var_os("PENELOPE_TEST_CHILD") else {
         return;
     };
@@ -82,13 +81,11 @@ async fn crash_child() {
     let s = boot(root).await;
     let d = Arc::new(Daemon::from_services(s.clone()));
     let provider = Arc::new(penelope_llm::mock::MockProvider::new());
-    provider
-        .reply(r#"{"complexity":"low"}"#)
-        .reply(if cut == "15" {
-            "Fini. MISSION TERMINÉE"
-        } else {
-            "Je poursuis."
-        });
+    provider.reply(if cut == "15" {
+        "Fini. MISSION TERMINÉE"
+    } else {
+        "Je poursuis."
+    });
     d.set_provider_override(provider);
     let sid = s
         .sessions
@@ -214,27 +211,28 @@ async fn crash_child() {
         .await
         .unwrap();
     barrier(root, 9);
-    let wf = s.workflows.get("ticket-to-deploy").unwrap();
-    let run = s
-        .runs
-        .create(&wf, &sid, json!({"ticket":4312}), None, None, 0)
+    let sid = s
+        .sessions
+        .create(SessionKind::Chat, None)
         .await
-        .unwrap();
-    fs::write(root.join("run"), &run.id).unwrap();
-    let first = run.current_step.unwrap();
-    let next = &wf.step(&first).unwrap().transitions[0].goto;
-    fs::write(root.join("first"), &first).unwrap();
-    fs::write(root.join("next"), next).unwrap();
+        .unwrap()
+        .id
+        .to_string();
+    let (m, _) = penelope_app::mission::start(
+        &s,
+        &sid,
+        penelope_app::mission::Request {
+            goal: "ticket 4312".into(),
+            ..Default::default()
+        },
+        &penelope_app::bus::Origin::Cli,
+    )
+    .await
+    .unwrap();
+    fs::write(root.join("mission"), m.public_id().unwrap()).unwrap();
+    fs::write(root.join("session-mission"), &sid).unwrap();
     barrier(root, 10);
-    s.runs
-        .advance(
-            &run.id,
-            &first,
-            &StepResult::Success,
-            json!({"ok":true}),
-            next,
-            None,
-        )
+    penelope_app::mission::block(&s, &sid, "relecture")
         .await
         .unwrap();
     barrier(root, 11);
@@ -337,16 +335,37 @@ async fn verify(root: &Path, step: u8) {
         );
     }
     if step >= 10 {
-        let id = fs::read_to_string(root.join("run")).unwrap();
-        let run = s.runs.get(&id).await.unwrap().unwrap();
+        let sid = fs::read_to_string(root.join("session-mission")).unwrap();
+        let m = penelope_app::mission::read(&s, &sid)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            run.current_step.unwrap(),
-            fs::read_to_string(root.join(if step == 10 { "first" } else { "next" })).unwrap()
+            m.public_id().unwrap(),
+            fs::read_to_string(root.join("mission")).unwrap()
         );
         assert_eq!(
-            s.runs.trace(&id).await.unwrap().len(),
-            usize::from(step >= 11)
+            m.state,
+            if step == 10 {
+                assert!(m.note.contains("incertaine"));
+                assert_eq!(s.turns.queued_for(&sid).await.unwrap(), 0);
+                penelope_app::mission::State::Waiting
+            } else {
+                penelope_app::mission::State::Blocked
+            }
         );
+        let n = s
+            .store
+            .read(move |c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM events WHERE session_id=?1 AND kind='mission.finished'",
+                    [sid],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(n, i64::from(step >= 11));
     }
     check_delivery(&root.join("registre"), usize::from(step >= 8)).unwrap();
 }

@@ -320,7 +320,6 @@ mod tests {
         let p = Arc::new(MockProvider::new());
         d.set_provider_override(p.clone());
         let sid = d.chat_session_for(&Origin::Cli).await.unwrap();
-        p.reply(r#"{"complexity":"medium"}"#);
         p.reply("Voilà.");
         d.enqueue_message(&sid, text, &Origin::Cli, None)
             .await
@@ -400,7 +399,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        p.reply(r#"{"complexity":"medium"}"#);
         p.reply("Voilà.");
         d.enqueue_message(&sid, "où en es-tu ?", &Origin::Cli, None)
             .await

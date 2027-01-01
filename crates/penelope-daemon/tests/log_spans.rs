@@ -24,7 +24,6 @@ async fn every_log_line_of_a_turn_carries_the_turn() {
     );
     let d = Arc::new(Daemon::from_services(s.clone()));
     let p = Arc::new(MockProvider::new());
-    p.reply(r#"{"complexity":"low"}"#);
     p.reply("fait");
     d.set_provider_override(p.clone());
     let sid = d.chat_session_for(&Origin::Cli).await.unwrap();

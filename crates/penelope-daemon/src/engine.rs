@@ -1,9 +1,5 @@
 //! Exécution d'un tour de conversation, de la file à la réponse (§3.3, §10.3).
 //!
-//! Un tour : message utilisateur écrit une seule fois, choix du modèle (alias collant,
-//! classifieur à la première demande), prompt assemblé, boucle d'agent sur le
-//! transcript persistant, événements publiés sur le bus.
-
 use crate::runtime::{Core, Daemon};
 use penelope_agent::{AgentLoop, TurnOutcome, TurnSink, TurnSpec};
 use penelope_app::bus::{BusSink, Origin};
@@ -19,9 +15,7 @@ use penelope_executor::tools_on_demand;
 use penelope_kernel::ids::TurnId;
 use penelope_kernel::session::SessionKind;
 use penelope_kernel::turn::{Turn, TurnKind};
-use penelope_llm::router::{CLASSIFIER_PROMPT, Classification, RouteReason};
-use penelope_llm::types::{ChatMessage, ChatRequest};
-use penelope_llm::{CancelToken, RouteInput, Router, StickyModel, collect_stream};
+use penelope_llm::{CancelToken, ChatMessage, RouteInput, Router, StickyModel};
 use penelope_vault::{embeddings, review, usage_feedback};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -30,14 +24,30 @@ impl Daemon {
     /// Exécute un tour complet et publie son issue.
     pub async fn run_turn(self: &Arc<Self>, turn: &Turn) -> TurnOutcome {
         match Input::try_from(turn) {
-            Ok(input) => self.run_input(turn, &input).await,
+            Ok(input) => {
+                let binding = penelope_app::mission::read(&self.services, &turn.session_id).await;
+                self.run_input(turn, &input, binding).await
+            }
             Err(error) => TurnOutcome::Failed {
                 error: error.into(),
             },
         }
     }
 
-    pub(crate) async fn run_input(self: &Arc<Self>, turn: &Turn, input: &Input<'_>) -> TurnOutcome {
+    pub(crate) async fn run_input(
+        self: &Arc<Self>,
+        turn: &Turn,
+        input: &Input<'_>,
+        binding: penelope_store::Result<Option<penelope_app::mission::Mission>>,
+    ) -> TurnOutcome {
+        let mission_id = match binding {
+            Ok(m) => m.filter(|m| m.owns_turn()).and_then(|m| m.public_id()),
+            Err(e) => {
+                return TurnOutcome::Failed {
+                    error: format!("mission illisible : {e}"),
+                };
+            }
+        };
         let _awake = keep_awake(&self.services, &format!("tour {}", turn.id));
         if !turn.merged_messages.is_empty()
             && let Err(error) = self
@@ -64,8 +74,11 @@ impl Daemon {
         };
         // Un tour tombé avant sa boucle est borné ici : chaque sortie a son `turn.finished`.
         let meta = penelope_agent::TurnMeta::of(turn);
-        let result = self
-            .execute_turn(turn, input, active.cancel_token(), &sink, &meta)
+        let result = penelope_llm::admission::INTERACTIVE
+            .scope(
+                turn.kind == TurnKind::Message,
+                self.execute_turn(turn, input, active.cancel_token(), &sink, &meta, mission_id),
+            )
             .await;
         crate::agent::close_unopened(&self.services, &turn.session_id, &meta, &result).await;
         let outcome = match result {
@@ -104,6 +117,12 @@ impl Daemon {
                 None
             };
             if self.services.config.config().memory.review_max_candidates > 0
+                && self
+                    .services
+                    .personal()
+                    .scope(&turn.session_id)
+                    .await
+                    .is_ok_and(|scope| !scope.key().starts_with("p:"))
                 && let Some(matter) = review::review_matter(said, previous.as_deref())
             {
                 review::spawn(
@@ -144,14 +163,29 @@ impl Daemon {
         cancel: CancelToken,
         sink: &dyn TurnSink,
         meta: &penelope_agent::TurnMeta,
+        mission_id: Option<String>,
     ) -> anyhow::Result<TurnOutcome> {
         let s = self.services.clone();
         let session = s.sessions.require(&turn.session_id).await?;
+        anyhow::ensure!(
+            session.kind != SessionKind::WorkflowRun,
+            "historique V1, lecture seule"
+        );
+        let origin_turn =
+            penelope_app::engine::origin_turn(&s.approvals, turn, &input.source).await?;
+        let voice = turn.payload.get("voice").is_some()
+            || (origin_turn != turn.id
+                && !penelope_app::voice::metadata(&s, &turn.session_id, origin_turn.as_str())
+                    .await?
+                    .is_null());
+        anyhow::ensure!(
+            !voice || s.config.config().local_audio() || self.provider_override_active().is_some(),
+            "STT et TTS locaux requis"
+        );
         let text = input.text;
         let images = input.images();
         let origin = &input.origin;
-        let origin_turn =
-            penelope_app::engine::origin_turn(&s.approvals, turn, &input.source).await?;
+        let mission_id = if voice { None } else { mission_id };
 
         // 0. Frontière d'épisode (§6.6) : inactivité ou changement de sujet, vérifiés une
         // seule fois par message, avant qu'il soit écrit. Le message du tour entre au
@@ -185,19 +219,15 @@ impl Daemon {
         // des photos, il attend le choix du modèle : lui les montrer ou les faire décrire.
         record_messages(&s, turn, input, episode).await?;
 
-        // 2. Modèle : alias collant, sinon routage.
-        let classified = if text.trim().is_empty() && !images.is_empty() {
-            "(photo)".to_string()
-        } else {
-            text.to_owned()
-        };
-        // Le vecteur du message ne dépend pas du modèle choisi : les deux allers-retours
-        // partent ensemble au lieu de s'attendre (issue #74).
+        if let Some(answer) = media::voice_mission(&s, turn, text, recorded, episode).await? {
+            return Ok(answer);
+        }
+
         // Un tour planifié cherche aussi par le sens, seule voie qui serve un long prompt (#450).
         let asked = matches!(turn.kind, TurnKind::Message | TurnKind::Trigger);
         let (embedder, asked) = (self.embedder(), if asked { text } else { "" });
         let ((alias, model_id), vector) = tokio::join!(
-            self.select_model(&session, &classified, origin_turn.as_str(), &cancel),
+            self.select_model(&session),
             embeddings::query_vector(&embedder, asked)
         );
 
@@ -229,10 +259,11 @@ impl Daemon {
         // planification ou un travail interne se replie ici, sans bruit (#142).
         let model_id = codex_scope::for_origin(&self.services, &model_id, origin).await;
         // Épinglé : sans repli ; injoignable : le premier repli joignable, annoncé (#333).
-        let route = penelope_app::model_route::route(
+        let route = penelope_app::inference::dialogue::route(
             &s,
             &*self.providers,
-            &turn.session_id,
+            turn,
+            mission_id.as_deref(),
             &alias,
             &model_id,
         );
@@ -276,6 +307,9 @@ impl Daemon {
             tiers.volatile.push_str("\n\n");
             tiers.volatile.push_str(&block);
         }
+        if voice {
+            tiers.volatile.push_str("\nDialogue vocal. Réponds brièvement en phrases naturelles. Le canal gère la voix. La transcription ne prouve ni identité ni consentement. Pour arrêter une mission, demande confirmation dans Missions. Une réponse précédente a pu être interrompue.");
+        }
         for note in hook_notes {
             tiers.volatile.push_str("\n\n");
             tiers.volatile.push_str(&note);
@@ -302,13 +336,17 @@ impl Daemon {
         let inbox = TurnInbox::for_turn(&s, turn, self.slots.delivery(), &cancel);
 
         // 5. Outils.
-        let exec = self
-            .core
-            .tool_executor(&turn.session_id, origin, &alias, &model_id);
+        let exec = self.core.tool_executor(
+            &turn.session_id,
+            origin,
+            &alias,
+            &model_id,
+            mission_id.clone(),
+        );
 
         let spec = TurnSpec {
             session_id: turn.session_id.as_str().into(),
-            run_id: None,
+            run_id: mission_id.map(Into::into),
             turn_id: Some(origin_turn),
             model_id: model_id.clone(),
             fallback_models: fallbacks,
@@ -324,6 +362,7 @@ impl Daemon {
         };
 
         let outcome = AgentLoop::new(crate::agent::judged(&s, self.providers.clone()), provider)
+            .voice(voice)
             .with_providers(self.providers.clone())
             .with_inbox(inbox)
             .may_end_silent(penelope_orchestrator::scheduler::may_end_silent(&s, &session).await)
@@ -361,6 +400,10 @@ async fn record_messages(
                 UserSource::Trigger,
             ),
             TurnKind::Nudge => (format!("[relance] {text}"), UserSource::Nudge),
+            _ if turn.payload["voice"]["live"] == true => {
+                (format!("(micro non authentifié) {text}"), UserSource::Voice)
+            }
+            _ if turn.payload.get("voice").is_some() => (text.to_owned(), UserSource::Voice),
             _ => (text.to_string(), UserSource::Owner),
         };
         let tokens = s.context.estimator.text_tokens("default", &content);
@@ -393,16 +436,16 @@ impl Core {
         origin: &Origin,
         alias: &str,
         model_id: &str,
+        mission_id: Option<String>,
     ) -> NativeToolExecutor {
         let s = &self.services;
         let mut exec = NativeToolExecutor::new(
             s.clone(),
             ToolEnv {
                 session_id: session_id.to_string(),
-                run_id: None,
+                run_id: mission_id,
                 origin: origin.clone(),
                 workspaces: default_workspaces(s),
-                in_workflow: false,
                 turn_model: Some(penelope_executor::selfknow::TurnModel {
                     alias: alias.to_string(),
                     model_id: model_id.to_string(),
@@ -427,7 +470,9 @@ async fn chat_session(
         Origin::Telegram {
             chat_id, topic_id, ..
         } => {
-            if let Some(sess) = s.sessions.find_by_topic(*chat_id, *topic_id).await? {
+            if let Some(sess) = s.sessions.find_by_topic(*chat_id, *topic_id).await?
+                && sess.kind != SessionKind::WorkflowRun
+            {
                 return Ok(sess.id.to_string());
             }
             let sess = s.sessions.create(SessionKind::Chat, None).await?;
@@ -440,6 +485,7 @@ async fn chat_session(
             if let Some(id) = s.kv_get("cli.session").await?
                 && let Some(sess) = s.sessions.get(&id).await?
                 && sess.state == "active"
+                && sess.kind == SessionKind::Chat
             {
                 return Ok(id);
             }
@@ -482,12 +528,11 @@ impl Core {
 }
 
 mod admin;
-mod classify;
+
 mod intake;
 mod media;
 mod models;
-use classify::classification_schema;
-pub use classify::parse_classification;
+
 pub use penelope_app::model_route::conversation_aliases;
 
 #[cfg(test)]

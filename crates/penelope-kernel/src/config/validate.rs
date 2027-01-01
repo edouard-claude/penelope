@@ -6,6 +6,10 @@ use super::*;
 /// encore, il se lit sans erreur. Une section retirée en entier est nommée seule.
 pub const RETIRED_KEYS: &[(&str, &str)] = &[
     (
+        "workflows",
+        "La section [workflows] est retirée en V2. Les anciens graphes ne sont plus exécutés.",
+    ),
+    (
         "history",
         "`history.source` est retirée en 1.0 (épopée #208, T16) : la conversation se relit \
          toujours depuis le journal d'événements ; la ligne peut être effacée",
@@ -217,14 +221,36 @@ impl Config {
                     "models.routing.hybrid.local exige un modèle local actif sur 127.0.0.1 ou [::1] avec port",
                 ));
             }
+            if !(1..=64).contains(&h.resources.slots)
+                || !(1..=64).contains(&h.resources.backend_slots)
+                || h.resources
+                    .max_load
+                    .is_some_and(|n| !n.is_finite() || n <= 0.)
+                || h.resources.output_tokens == 0
+                || h.resources.margin_tokens == 0
+            {
+                return Err(KernelError::config("créneaux, sortie ou marge invalides"));
+            }
+            if let Some(model) = &h.chatgpt
+                && !model.strip_prefix("codex:").is_some_and(|slug| {
+                    !slug.is_empty()
+                        && slug.len() <= 128
+                        && slug
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                })
+            {
+                return Err(KernelError::config(
+                    "models.routing.hybrid.chatgpt exige codex:<slug>",
+                ));
+            }
             if h.mode == HybridMode::Balanced
+                && (h.chatgpt.is_none() || !h.cloud.is_empty() || h.prefer_cloud)
                 && (!h.cloud.starts_with("openrouter:")
                     || check_model_id(&h.cloud).is_err()
                     || !self.providers.openrouter.enabled
                     || !h.max_usd_per_million.is_finite()
-                    || h.max_usd_per_million <= 0.0
-                    || h.local_chars == 0
-                    || h.local_ms == 0)
+                    || h.max_usd_per_million <= 0.0)
             {
                 return Err(KernelError::config(
                     "models.routing.hybrid exige OpenRouter actif, cloud explicite et seuils positifs",
@@ -396,6 +422,12 @@ impl Config {
     /// Post-traitement vocal (#299) : moteur et périphérique connus, délai lisible et non
     /// nul. Vérifié même éteint : une clé fausse se voit avant d'allumer.
     fn validate_voice_postprocess(&self) -> Result<()> {
+        if !(300..=3000).contains(&self.voice.endpoint_ms)
+            || !(50..=200).contains(&self.voice.speed_percent)
+            || !matches!(self.voice.partial_ms, 0 | 200..=10000)
+        {
+            return Err(KernelError::config("temporisation ou débit vocal invalide"));
+        }
         let p = &self.voice.postprocess;
         if !VOICE_ENGINES.contains(&p.engine.trim()) {
             return Err(KernelError::config(format!(

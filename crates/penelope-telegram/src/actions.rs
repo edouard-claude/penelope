@@ -212,12 +212,6 @@ pub mod kind {
     pub const DENY: &str = "deny";
     pub const DENY_REASON: &str = "deny_reason";
     pub const CONFIRM_DESTRUCTIVE: &str = "confirm_destructive";
-    pub const RUN_PAUSE: &str = "run_pause";
-    pub const RUN_RESUME: &str = "run_resume";
-    pub const RUN_CANCEL: &str = "run_cancel";
-    pub const RUN_TRACE: &str = "run_trace";
-    pub const RUN_RETRY_STEP: &str = "run_retry_step";
-    pub const RUN_SKIP_STEP: &str = "run_skip_step";
     pub const REGENERATE: &str = "regenerate";
     pub const ESCALATE_MODEL: &str = "escalate_model";
     pub const MEMORISE: &str = "memorise";
@@ -238,8 +232,6 @@ pub mod kind {
     /// l'avait provoquée (issue #143).
     pub const ELICIT_RETRY: &str = "elicit_retry";
     pub const SCHEDULE_ENABLE: &str = "schedule_enable";
-    pub const WORKFLOW_SAVE: &str = "workflow_save";
-    pub const WORKFLOW_RUN_ONCE: &str = "workflow_run_once";
     pub const SKILL_ACTIVATE: &str = "skill_activate";
     pub const MEMORY_ACCEPT: &str = "memory_accept";
     pub const MEMORY_AS_EXCEPTION: &str = "memory_as_exception";
@@ -287,12 +279,6 @@ pub mod kind {
         DENY,
         DENY_REASON,
         CONFIRM_DESTRUCTIVE,
-        RUN_PAUSE,
-        RUN_RESUME,
-        RUN_CANCEL,
-        RUN_TRACE,
-        RUN_RETRY_STEP,
-        RUN_SKIP_STEP,
         REGENERATE,
         ESCALATE_MODEL,
         MEMORISE,
@@ -308,8 +294,6 @@ pub mod kind {
         ELICIT_CANCEL,
         ELICIT_DONE,
         SCHEDULE_ENABLE,
-        WORKFLOW_SAVE,
-        WORKFLOW_RUN_ONCE,
         SKILL_ACTIVATE,
         MEMORY_ACCEPT,
         MEMORY_AS_EXCEPTION,
@@ -393,7 +377,7 @@ mod tests {
     async fn multi_use_tokens_can_be_clicked_repeatedly() {
         let s = actions(TestClock::default());
         let a = s
-            .create(kind::RUN_TRACE, "r_1", json!({}), 86_400_000, false)
+            .create(kind::SCREEN, "r_1", json!({}), 86_400_000, false)
             .await
             .unwrap();
         for _ in 0..3 {

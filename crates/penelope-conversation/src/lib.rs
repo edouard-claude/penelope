@@ -91,7 +91,13 @@ impl SessionConversation {
     fn params(&self) -> CompactionParams {
         let cfg = self.services.config.config();
         let window = self.services.catalog.window_of(&self.model_id);
-        CompactionParams::from_config(&cfg, window, &self.model_id)
+        let mut params = CompactionParams::from_config(&cfg, window, &self.model_id);
+        if penelope_llm::catalog::provider_of(&self.model_id) == "local" {
+            // Reserve room for the tool catalogue, history and subsequent pages.
+            let page = (window / 16).clamp(512, 8192);
+            params.large_payload_tokens = params.tool_group_budget().min(page).max(1);
+        }
+        params
     }
 
     /// Le cache de préfixe explicite (`cache_control`) ne vaut que pour Anthropic.
@@ -109,12 +115,33 @@ impl SessionConversation {
 #[async_trait::async_trait]
 impl Conversation for SessionConversation {
     async fn request_messages(&self) -> anyhow::Result<Vec<ChatMessage>> {
+        self.request_for_route(&self.model_id, &[]).await
+    }
+    async fn request_for_route(
+        &self,
+        model: &str,
+        fallbacks: &[String],
+    ) -> anyhow::Result<Vec<ChatMessage>> {
         let s = &self.services;
         let params = self.params();
         let entries = self.projected_entries().await?;
+        // Le rappel est ajouté après la fixation du préfixe et du message.
+        // Les identifiants sont volatils, les extraits restent sur le Mac.
+        let mut tiers = self.tiers.clone();
+        let cfg = s.config.config();
+        if model == self.model_id
+            && cfg.loopback_model(model)
+            && fallbacks.iter().all(|f| cfg.loopback_model(f))
+            && let Some(last) = entries.iter().rev().find(|e| e.message.role == Role::User)
+            && let Some(block) =
+                penelope_app::personal::references(s, &self.session_id, &last.message.text())
+                    .await?
+        {
+            tiers.volatile.push_str(&block);
+        }
         let ctx = s.context.build_from_entries(
             &entries,
-            &self.tiers,
+            &tiers,
             &params,
             &self.model_id,
             self.anthropic_cache(),
@@ -160,7 +187,7 @@ impl Conversation for SessionConversation {
         // la tête, la queue et le moyen de relire le reste (§5.4).
         if message.role == Role::Tool {
             let params = self.params();
-            if tokens > params.large_payload_tokens {
+            if tokens > params.tool_group_budget() {
                 s.context
                     .admit_tool_group(
                         &self.session_id,

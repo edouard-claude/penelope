@@ -90,6 +90,7 @@ pub struct Normaliser {
     /// Suffixes de fichiers de notes de session (`-xa9cdw.md`) et leur jeton.
     note_suffixes: Vec<(String, String)>,
     ulid: Regex,
+    mission: Regex,
     plan_run: Regex,
     marker: Regex,
     /// Une durée mesurée dans un JSON rendu en texte (résultat d'outil relu par le modèle),
@@ -132,6 +133,7 @@ impl Normaliser {
             ))
             .expect("regex durée"),
             ulid: Regex::new(r"\b(?:([a-z]+)_)?([0-9A-HJKMNP-TV-Z]{26})\b").expect("regex ULID"),
+            mission: Regex::new(r"\bm_[a-f0-9]{64}\b").expect("identité mission"),
             plan_run: Regex::new(r"\br_plan_[0-9a-f]{24}\b").expect("regex run de plan"),
             stamp: Regex::new(
                 r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})",
@@ -261,6 +263,12 @@ impl Normaliser {
         out = self
             .version
             .replace_all(&out, "${1}{{version}}${3}")
+            .into_owned();
+        let mission = self.mission.clone();
+        let out = mission
+            .replace_all(&out, |caps: &regex::Captures| {
+                self.token("mission", &caps[0])
+            })
             .into_owned();
         let plan_run = self.plan_run.clone();
         let out = plan_run

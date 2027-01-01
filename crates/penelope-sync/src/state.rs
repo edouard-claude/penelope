@@ -102,7 +102,7 @@ pub struct State {
     pub metrics: HashMap<String, Metrics>,
     pub answers: HashMap<String, (Host, Option<String>)>,
     pub pending: std::collections::VecDeque<String>,
-    pub active: Option<Claim>,
+    pub active: HashMap<String, Claim>,
     pub notes: BTreeMap<(String, String), String>,
     pub history: HashMap<String, Vec<(String, String)>>,
 }
@@ -145,20 +145,20 @@ impl State {
                 self.requests.insert(id, event);
             }
             Event::Start { host, .. } => {
-                ensure!(
-                    self.active.is_none() && self.pending.front() == Some(&id),
-                    "prise hors ordre"
-                );
+                ensure!(self.can_start(&id), "prise hors ordre");
                 self.changed.insert(id.clone(), seq);
-                self.active = Some(Claim {
-                    host,
-                    fence: seq,
-                    seen: Instant::now(),
-                });
+                self.active.insert(
+                    id,
+                    Claim {
+                        host,
+                        fence: seq,
+                        seen: Instant::now(),
+                    },
+                );
             }
             Event::Renew { fence, .. } => {
                 ensure!(self.owns(&id, fence), "bail périmé");
-                self.active.as_mut().context("bail absent")?.seen = Instant::now();
+                self.active.get_mut(&id).context("bail absent")?.seen = Instant::now();
             }
             Event::Expired { fence, .. } => {
                 ensure!(self.owns(&id, fence), "expiration périmée");
@@ -185,12 +185,12 @@ impl State {
                 if let Some(reason) = timeout {
                     ensure!(
                         answer.is_none()
-                            && self.active.as_ref().is_some_and(|c| c.host == Host::Mac),
+                            && self.active.get(&id).is_some_and(|c| c.host == Host::Mac),
                         "motif d’arrêt invalide"
                     );
                     self.timeouts.insert(id.clone(), reason);
                 }
-                let claim = self.active.take().context("bail absent")?;
+                let claim = self.active.remove(&id).context("bail absent")?;
                 if let (Some(response), Some(Event::Ask { session, text, .. })) =
                     (&answer, self.requests.get(&id))
                 {
@@ -209,7 +209,7 @@ impl State {
                 self.widgets.finish(&id, answer.as_deref());
                 self.changed.insert(id.clone(), seq);
                 self.submitted.remove(&id);
-                self.pending.pop_front();
+                self.pending.retain(|p| p != &id);
                 self.answers.insert(id, (claim.host, answer));
             }
         }
@@ -217,8 +217,16 @@ impl State {
         Ok(())
     }
     pub fn owns(&self, id: &str, fence: u64) -> bool {
-        self.pending.front().is_some_and(|k| k == id)
-            && self.active.as_ref().is_some_and(|c| c.fence == fence)
+        self.active.get(id).is_some_and(|c| c.fence == fence)
+    }
+    /// Ordre du journal dans un fil, indépendance entre fils.
+    pub fn can_start(&self, id: &str) -> bool {
+        let Some(Event::Ask { session, .. }) = self.requests.get(id) else {
+            return false;
+        };
+        !self.active.contains_key(id) && self.active.len()<4 &&
+            self.pending.iter().find(|k| matches!(self.requests.get(*k),Some(Event::Ask{session:s,..}) if s==session))
+                .is_some_and(|k| k==id)
     }
     #[cfg(test)]
     pub fn messages(&self, id: &str) -> Result<Vec<ChatMessage>> {
@@ -286,6 +294,55 @@ mod tests {
     }
 
     #[test]
+    fn four_claims_preserve_order_fences_and_context() {
+        let mut s = State::default();
+        for (i, id) in ["a", "b", "c", "d", "a2"].iter().enumerate() {
+            s.apply(
+                i as u64 + 1,
+                Event::Ask {
+                    id: id.to_string(),
+                    session: id[..1].into(),
+                    text: format!("question {id}"),
+                    model: None,
+                },
+            )
+            .unwrap();
+        }
+        let start = |id: &str| Event::Start {
+            id: id.into(),
+            host: Host::Mac,
+        };
+        for id in ["a", "b", "c", "d"] {
+            s.apply(s.seq + 1, start(id)).unwrap();
+        }
+        assert_eq!(s.active.len(), 4);
+        let end = |id: &str, fence| Event::End {
+            id: id.into(),
+            fence,
+            answer: Some(format!("réponse {id}")),
+            metrics: None,
+            timeout: None,
+        };
+        assert!(s.apply(10, end("a", 7)).is_err());
+        s.apply(10, end("b", 7)).unwrap();
+        assert!(s.apply(11, start("a2")).is_err());
+        s.apply(11, end("a", 6)).unwrap();
+        s.apply(12, start("a2")).unwrap();
+        assert!(s.owns("c", 8) && s.owns("d", 9) && s.owns("a2", 12));
+        let words = s
+            .messages("a2")
+            .unwrap()
+            .iter()
+            .map(|m| m.text())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(words.contains("réponse a") && !words.contains("réponse b"));
+        for (id, fence) in [("d", 9), ("a2", 12), ("c", 8)] {
+            s.apply(s.seq + 1, end(id, fence)).unwrap();
+        }
+        assert!(s.active.is_empty() && s.pending.is_empty());
+    }
+    #[test]
     fn expired_request_is_visible_once_and_cannot_be_claimed_again() {
         let mut s = State::default();
         s.apply(1, ask("a")).unwrap();
@@ -315,7 +372,7 @@ mod tests {
         .unwrap();
         assert!(s.expired.contains("a"));
         assert_eq!(s.changed["a"], 3);
-        assert!(s.history.is_empty() && s.pending.is_empty() && s.active.is_none());
+        assert!(s.history.is_empty() && s.pending.is_empty() && s.active.is_empty());
         assert!(s.apply(4, start()).is_err());
     }
 

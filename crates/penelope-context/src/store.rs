@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub struct HistoryStore {
     store: Store,
+    config: Option<std::sync::Arc<penelope_kernel::config::ConfigStore>>,
     pub(crate) clock: SharedClock,
     /// Le journal : chaque écriture y entre avant sa ligne de cache (T5, T16).
     pub(crate) events: penelope_kernel::event::EventLog,
@@ -66,14 +67,62 @@ pub struct Artifact {
     pub sha256: String,
 }
 
+/// Une modification du projet, de la politique ou d'une identité MCP ferme
+/// la relecture. Le journal de droits ne contient ni résultat ni clé de connecteur.
+fn observation_rights(
+    c: &penelope_store::rusqlite::Connection,
+    sid: &str,
+    rights: &str,
+) -> penelope_store::Result<String> {
+    let project = penelope_store::kv_get(c, &format!("session.project.{sid}"))?;
+    let registry: String = c.query_row(
+        "SELECT coalesce(group_concat(qualified || ':' || fingerprint, '|'), '') FROM
+            (SELECT qualified,fingerprint FROM mcp_tools ORDER BY qualified)",
+        [],
+        |r| r.get(0),
+    )?;
+    let grants: String = c.query_row(
+        "SELECT coalesce(group_concat(record, '|'), '') FROM
+         (SELECT json_array(id,scope,tool,server,arg_match,decision,window,window_ref,revoked_at) record
+          FROM policies WHERE window='always' OR window_ref=?1 ORDER BY id)",
+        [sid], |r|r.get(0),
+    )?;
+    Ok(penelope_kernel::canonical::canonical_hash(&json!([
+        project, registry, rights, grants
+    ])))
+}
+
 impl HistoryStore {
     pub fn new(store: Store, clock: SharedClock, events: penelope_kernel::event::EventLog) -> Self {
         HistoryStore {
+            config: None,
             store,
             clock,
             events,
             reads: Default::default(),
         }
+    }
+
+    pub fn with_policy(
+        mut self,
+        config: std::sync::Arc<penelope_kernel::config::ConfigStore>,
+    ) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    fn rights(&self) -> String {
+        let Some(config) = &self.config else {
+            return String::new();
+        };
+        let c = config.config();
+        penelope_kernel::canonical::canonical_hash(&json!([
+            c.mcp,
+            c.tools,
+            c.sandbox,
+            c.approval,
+            c.retention
+        ]))
     }
 
     pub fn store(&self) -> &Store {
@@ -342,6 +391,7 @@ impl HistoryStore {
             summary,
             sha256: sha,
         };
+        let rights = self.rights();
         let row = a.clone();
         let (sid, rid, ts, content) = (
             session_id.map(String::from),
@@ -370,6 +420,10 @@ impl HistoryStore {
                         ts
                     ],
                 )?;
+                if let Some(session) = sid {
+                    let stamp = observation_rights(tx, &session, &rights)?;
+                    penelope_store::kv_set(tx, &format!("observation.{}", row.id), &stamp)?;
+                }
                 Ok(())
             })
             .await?;
@@ -386,17 +440,37 @@ impl HistoryStore {
         cursor: u64,
         max_bytes: u64,
     ) -> penelope_store::Result<Option<(String, u64, bool)>> {
+        self.read_version(id, cursor, max_bytes, None).await
+    }
+
+    /// Une observation historique appartient à son fil. Le contenu est revérifié dans la même lecture.
+    pub async fn read_version(
+        &self,
+        id: &str,
+        cursor: u64,
+        max_bytes: u64,
+        scope: Option<(&str, &str)>,
+    ) -> penelope_store::Result<Option<(String, u64, bool)>> {
+        let scope =
+            scope.map(|(session, hash)| (session.to_owned(), hash.to_owned(), self.rights()));
         let id = id.to_string();
         self.store
             .read(move |c| {
-                let raw: Option<Vec<u8>> = c
-                    .query_row("SELECT inline FROM artifacts WHERE id = ?1", [&id], |r| {
-                        r.get(0)
-                    })
-                    .ok();
-                let Some(raw) = raw else { return Ok(None) };
+                let row:Option<(Vec<u8>,Option<String>,String)>=c.query_row(
+                    "SELECT inline,session_id,sha256 FROM artifacts WHERE id=?1 AND inline IS NOT NULL",
+                    [&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+                ).optional()?;
+                let Some((raw,owner,hash))=row else{return Ok(None)};
+                if let Some((reader,version,rights))=scope {
+                    let observed = penelope_store::kv_get(c,&format!("observation.{id}"))?;
+                    if owner.as_ref()!=Some(&reader) || hash!=version
+                        || observed!=Some(observation_rights(c,&reader,&rights)?)
+                        || penelope_kernel::canonical::sha256_hex(&raw)!=hash {
+                        return Ok(None)
+                    }
+                }
                 let start = (cursor as usize).min(raw.len());
-                let mut end = (start + max_bytes as usize).min(raw.len());
+                let mut end = start.saturating_add(max_bytes as usize).min(raw.len());
                 // Ne pas couper au milieu d'un caractère UTF-8.
                 while end > start && end < raw.len() && (raw[end] & 0xC0) == 0x80 {
                     end -= 1;

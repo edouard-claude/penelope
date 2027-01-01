@@ -4,7 +4,6 @@
   "response": {
     "result": [
       {
-        "next_run": "string",
         "runs": "integer",
         "last_error": "null",
         "failures_in_a_row": "integer",
@@ -21,6 +20,7 @@
         "dedup": {},
         "state": "string",
         "last_run": "null",
+        "next_run": "string",
         "destination_origin": {
           "topic_id": "null",
           "channel": "string",

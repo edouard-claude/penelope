@@ -127,46 +127,7 @@ impl TelegramGateway {
                 penelope_ops::session_ops::silence(&d.services, &d.bus, &session, "arrêt demandé")
                     .await?;
             let mut sessions = 0;
-            let mut runs = 0;
-            // Les runs des plans lancés depuis cette conversation s'arrêtent avec elle
-            // (#191) : mis en pause, ils ne repartent pas seuls. `/stop tout` les compte
-            // avec les autres, plus bas.
-            let mut stopped_plans: Vec<String> = Vec::new();
-            if !tout {
-                let cx = penelope_daemon::workflow::context_of(d);
-                for run in penelope_orchestrator::workflow::plan_runs_of(s, &session).await? {
-                    if run.state == penelope_workflow::RunState::Running
-                        && penelope_orchestrator::workflow::control(
-                            &cx,
-                            &run.id,
-                            &penelope_workflow::Control::Pause,
-                        )
-                        .await
-                        .is_ok()
-                    {
-                        runs += 1;
-                        stopped_plans.push(run.id);
-                    }
-                }
-            }
-            // Les runs ouverts de ce chat, quel que soit leur état : un run `blocked`
-            // paraît « en cours » au propriétaire, et c'est précisément celui que
-            // `/stop tout` ignorait en répondant « Rien à arrêter » (issue #155).
-            let open: Vec<penelope_workflow::runs::Run> = s
-                .runs
-                .list(None, 50)
-                .await?
-                .into_iter()
-                .filter(|r| {
-                    matches!(
-                        r.state,
-                        penelope_workflow::RunState::Running
-                            | penelope_workflow::RunState::Blocked
-                            | penelope_workflow::RunState::Paused
-                    ) && !stopped_plans.contains(&r.id)
-                })
-                .collect();
-            let mut left: Vec<String> = Vec::new();
+            let mut stopped = stop_mission(s, &session).await?;
             if tout {
                 // Sessions du chat, **et** sous-agents dont le parent est dans ce chat :
                 // une session de sous-agent n'a pas de chat Telegram, elle était sautée.
@@ -188,6 +149,7 @@ impl TelegramGateway {
                     if !mine {
                         continue;
                     }
+                    stopped += stop_mission(s, &id).await?;
                     d.bus.cancel_session(&id);
                     ingests += d.bus.ingests_of(&id);
                     cancelled_ingests += d.bus.cancel_ingests(&id);
@@ -204,53 +166,19 @@ impl TelegramGateway {
                     }
                     queued += n;
                 }
-                for run in &open {
-                    if run.state == penelope_workflow::RunState::Running {
-                        if penelope_orchestrator::workflow::control(
-                            &penelope_daemon::workflow::context_of(d),
-                            &run.id,
-                            &penelope_workflow::Control::Pause,
-                        )
-                        .await
-                        .is_ok()
-                        {
-                            runs += 1;
-                        }
-                    } else {
-                        // Ni mis en pause (il l'est déjà ou il attend), ni annulé à la
-                        // place du propriétaire : nommé, avec de quoi décider.
-                        left.push(format!("`{}` ({})", run.id, run.state.as_str()));
-                    }
-                }
             }
-            let has_left = !left.is_empty();
-            let note = StopReport {
+            StopReport {
                 running,
                 queued,
                 burst,
                 sessions,
-                paused: runs,
-                left,
-                open: open
-                    .iter()
-                    .map(|r| (r.id.clone(), r.state.as_str().to_string()))
-                    .collect(),
+                stopped,
                 ingests,
                 cancelled_ingests,
                 cancelled_jobs,
                 tout,
             }
-            .render();
-            // Des runs sont restés ouverts : l'écran `runs` porte un bouton par run
-            // (⏸ ▶️ ⏹, l'arrêt sous confirmation). « Laisser », c'est ne pas cliquer.
-            // Le propriétaire décide, la commande ne décide pas pour lui (issue #155).
-            if tout && has_left {
-                let _ = self.reply(chat_id, topic_id, reply_to, &note).await;
-                return self
-                    .show_screen(chat_id, topic_id, reply_to, "runs", &json!({}), None)
-                    .await;
-            }
-            note
+            .render()
         };
         self.reply(chat_id, topic_id, reply_to, &text).await
     }
@@ -533,4 +461,20 @@ impl TelegramGateway {
             .show_screen(chat_id, topic_id, reply_to, "confirm", &confirm, None)
             .await;
     }
+}
+
+async fn stop_mission(
+    s: &penelope_app::services::Services,
+    session: &str,
+) -> anyhow::Result<usize> {
+    if let Some(m) = penelope_app::mission::read(s, session).await?
+        && m.live()
+    {
+        return Ok(usize::from(
+            penelope_app::mission::stop_expected(s, session, m.public_id().as_deref())
+                .await?
+                .1,
+        ));
+    }
+    Ok(0)
 }

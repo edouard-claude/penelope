@@ -2,8 +2,7 @@ name = "session-froide"
 description = """Session froide (#40) : une longue session dont le dernier appel facturé pesait
 300 000 tokens reprend après une pause plus longue que le cache du fournisseur. Avant
 l'appel au modèle, l'historique est résumé (déclencheur `resume`), puis le message est
-joué avec le résumé en tête. L'historique est semé sans appel au modèle ; le classifieur
-est rappelé à la frontière de cache (#82)."""
+joué avec le résumé en tête. L'historique est semé sans appel au modèle. La frontière de cache ne déclenche aucun routage supplémentaire."""
 
 [[steps]]
 kind = "seed"

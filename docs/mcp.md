@@ -294,7 +294,7 @@ trois méta-outils, et découvre le reste à la demande.
 | `tool_call` | Appelle un outil par son nom qualifié `mcp__<serveur>__<outil>`, arguments (`args`, objet libre, ou `args_json` en chaîne) validés contre son schéma **avant** l'envoi ; un refus rend les paramètres attendus, un nom inconnu les noms proches ; un outil natif par son nom, comme un appel direct |
 
 Les mêmes méta-outils mènent aux outils natifs rares (planification, git, skills,
-intentions, gestion des workflows), sortis de la liste de chaque appel de conversation
+intentions), sortis de la liste de chaque appel de conversation
 pour la garder sous 20 définitions : voir « Outils natifs » dans
 [install-headless.md](install-headless.md#outils-natifs). Un outil natif décrit ou appelé
 rejoint la liste de la session, et un outil sans usage depuis dix tours la quitte, à la
@@ -368,16 +368,14 @@ Un résultat d'outil qui contient `isError: true` est transmis tel quel au modè
 une réponse, pas une panne du harnais, et le modèle doit pouvoir la corriger seul.
 
 Un bloc **`image`** ou **`audio`** d'un résultat (issue #304) est posé sur disque, jamais
-dans le transcript en base64 : dans `mcp-media/` du répertoire du run pour une étape de
-workflow, sinon dans `{data}/media/mcp/<session>/`, sous un nom tiré de son contenu (la
+dans le transcript en base64. Il est dans `{data}/media/mcp/<session>/`, sous un nom tiré de son contenu (la
 même capture rendue deux fois est le même fichier), 10 Mo au plus (au-delà, rien n'est
 écrit et le résultat le dit). Le résultat garde une mention courte avec le chemin, que
 `image_inspect`, les outils de fichiers ou une étape suivante relisent. Si le modèle du tour
 lit les images (d'après le catalogue), la capture lui est aussi montrée, réduite comme une
 photo reçue, à l'appel qui suit le résultat seulement et comme contenu observé. La purge
 d'une session emporte les fichiers que cite son historique ; la rétention quotidienne
-retire ceux de `{data}/media/mcp` plus vieux que `retention.days`, et ceux d'un run partent
-avec son répertoire.
+retire ceux de `{data}/media/mcp` plus vieux que `retention.days`.
 
 Les **descriptions** et les schémas des outils viennent eux aussi du serveur, et le modèle
 les lit comme des consignes (« tool poisoning »). `tool_search` et `tool_describe` les
@@ -779,7 +777,7 @@ ordonnanceur ───────► fenêtre de 30 s (`window_ms`) ─► reso
 
 - `server`, `uri` : la ressource. `item_path`, `id_path`, `filter` : comme `mcp_poll` ;
   sans `id_path`, la ressource entière est l'élément et chaque changement déclenche.
-- `max_per_hour` (20) : un `prompt` ou un `workflow` ne part pas plus souvent ; le surplus
+- `max_per_hour` (20) : un `prompt` ne part pas plus souvent ; le surplus
   est notifié sans modèle, avec la liste des éléments (`schedule.capped`).
 - Repli : un serveur sans `resources.subscribe` (ou qui répond « méthode inconnue ») est
   sondé toutes les `every_ms` (60 s au moins), sans que l'utilisateur ait à choisir.

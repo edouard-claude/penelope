@@ -100,3 +100,52 @@ async fn two_missions_on_one_repo_get_their_own_worktree() {
     .unwrap_err();
     assert!(err.to_string().contains("--cwd"), "{err}");
 }
+
+#[tokio::test]
+async fn a_verification_is_bound_to_the_local_commit_and_generation() {
+    use crate::mission::check::{Verdict, verify};
+    let dir = tempfile::tempdir().unwrap();
+    let s = Services::for_tests(
+        dir.path().into(),
+        Arc::new(penelope_kernel::clock::SystemClock),
+    )
+    .await
+    .unwrap();
+    let repo = crate::helpers::default_workspaces(&s)
+        .remove(0)
+        .join("depot");
+    std::fs::create_dir_all(&repo).unwrap();
+    sh(&repo, &["init", "-q", "-b", "main"]);
+    sh(&repo, &["commit", "--allow-empty", "-qm", "départ"]);
+    let req = Request {
+        goal: "vérifier".into(),
+        cwd: Some(repo.display().to_string()),
+        worktree: true,
+        ..Default::default()
+    };
+    let (a, _) = start(&s, "s1", req.clone(), &Origin::Cli).await.unwrap();
+    let expected = git(&s, &repo, &["rev-parse", "HEAD"]).await.unwrap();
+    assert_eq!(
+        verify(&s, &a, "true").await,
+        Verdict::Green(Some(expected.trim().to_owned()))
+    );
+    let changed = verify(
+        &s,
+        &a,
+        "git -c user.name=test -c user.email=test@example.test commit --allow-empty -qm nouveau",
+    )
+    .await;
+    assert!(
+        matches!(&changed,Verdict::Red(text) if text.contains("HEAD a changé")),
+        "{changed:?}"
+    );
+    stop(&s, "s1").await.unwrap();
+    let (b, _) = start(&s, "s1", req, &Origin::Cli).await.unwrap();
+    assert_ne!(a.branch, b.branch);
+    assert_eq!(verify(&s, &a, "true").await, Verdict::Interrupted);
+    assert_eq!(
+        verify(&s, &b, "true").await,
+        Verdict::Green(Some(expected.trim().to_owned()))
+    );
+    stop(&s, "s1").await.unwrap();
+}

@@ -338,6 +338,26 @@ pub async fn search_mode(emb: &Embedder) -> anyhow::Result<Value> {
     }))
 }
 
+/// Un lot privé ne doit laisser ni extrait ni vecteur dans embeddings_cache.
+/// L'alias est revérifié après la résolution du fournisseur, sans repli.
+pub async fn private_batch(
+    s: &Services,
+    providers: &dyn ProviderSource,
+    id: &str,
+    inputs: &[String],
+) -> Option<Vec<Vec<f32>>> {
+    let permitted = || model(s).as_deref() == Some(id) && s.config.config().loopback_model(id);
+    if !permitted() || inputs.is_empty() || inputs.len() > BATCH {
+        return None;
+    }
+    let p = providers.provider_for(id).await.ok()?;
+    if !permitted() {
+        return None;
+    }
+    let vectors = p.embed(id, inputs).await.ok()?;
+    permitted().then_some(vectors)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

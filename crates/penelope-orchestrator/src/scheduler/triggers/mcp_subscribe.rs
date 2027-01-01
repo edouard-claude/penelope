@@ -8,14 +8,14 @@
 //!   ├─ notification `mcp.resource_updated` au journal ─► ouvre la fenêtre (30 s)
 //!   ├─ fenêtre close, sondage dû, ou reprise ─► resources/read ─► éléments
 //!   └─ nouveaux ou modifiés (seen_items, comme mcp_poll) ─► cible, sous plafond horaire ;
-//!      le surplus d'un prompt ou d'un workflow part en notification sans modèle
+//!      le surplus d'un prompt part en notification sans modèle
 //! ```
 //!
 //! L'état propre au déclencheur (`scheduler.mcp_subscribe.<id>`) : mode, fenêtre, dernière
 //! lecture, tirs de l'heure, depuis quand l'abonnement est perdu.
 
 use super::*;
-use penelope_workflow::schedules::subscribe::{
+use penelope_kernel::schedules::subscribe::{
     DEFAULT_EVERY_MS, DEFAULT_MAX_PER_HOUR, DEFAULT_WINDOW_MS,
 };
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,7 @@ pub struct SubscribeState {
     pub lost_since_ms: Option<i64>,
     /// Ce que le serveur a répondu la dernière fois qu'il était injoignable.
     pub last_error: Option<String>,
-    /// Tirs de l'heure glissante (prompt ou workflow), ms epoch.
+    /// Tirs de l'heure glissante (prompt), ms epoch.
     #[serde(default)]
     pub fired_ms: Vec<i64>,
     /// Les éléments existants ont été marqués vus (ou `backfill` a tiré dessus).
@@ -291,16 +291,14 @@ pub fn resource_payload(read: &Value) -> Value {
 /// `mcp_poll` ; sans `id_path`, la ressource entière, identifiée par son `uri`.
 fn extract(spec: &Value, uri: &str, payload: &Value) -> Vec<PolledItem> {
     let items = match spec.get("id_path").and_then(|p| p.as_str()) {
-        Some(id_path) => penelope_workflow::schedules::extract_items(
+        Some(id_path) => penelope_kernel::schedules::extract_items(
             payload,
             spec["item_path"].as_str().unwrap_or("$"),
             id_path,
         ),
         None => {
             let value = match spec["item_path"].as_str() {
-                Some(p) => {
-                    penelope_workflow::conditions::json_path(payload, p).unwrap_or(Value::Null)
-                }
+                Some(p) => penelope_kernel::schedules::json_path(payload, p).unwrap_or(Value::Null),
                 None => payload.clone(),
             };
             vec![PolledItem {
@@ -312,6 +310,6 @@ fn extract(spec: &Value, uri: &str, payload: &Value) -> Vec<PolledItem> {
     };
     items
         .into_iter()
-        .filter(|i| penelope_workflow::schedules::passes_filter(&i.value, spec.get("filter")))
+        .filter(|i| penelope_kernel::schedules::passes_filter(&i.value, spec.get("filter")))
         .collect()
 }

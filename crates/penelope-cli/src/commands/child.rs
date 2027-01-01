@@ -27,12 +27,21 @@ impl penelope_app::ports::ProviderSource for ChildProviders {
         let mut guard = self.set.lock().await;
         if guard.is_none() {
             let s = &self.services;
-            let codex = penelope_ops::codex_auth::access_passive(s).await;
-            let set = penelope_llm::build_providers(
+            s.catalog.admission.configure(
+                s.config
+                    .config()
+                    .models
+                    .routing
+                    .hybrid
+                    .as_ref()
+                    .map(|h| h.resources.clone())
+                    .unwrap_or_default(),
+                Some(s.platform.dirs.data()),
+            );
+            let set = penelope_llm::build_local_providers(
                 &s.config.config(),
                 s.platform.secrets.as_ref(),
                 s.catalog.clone(),
-                codex,
             )
             .map_err(|e| format!("aucun provider utilisable dans l'enfant : {e}"))?;
             *guard = Some(Arc::new(set));
@@ -40,7 +49,7 @@ impl penelope_app::ports::ProviderSource for ChildProviders {
         guard
             .as_ref()
             .expect("providers construits")
-            .resolve(model_id)
+            .resolve_loopback(model_id)
     }
 
     fn provider_override_active(&self) -> Option<Arc<dyn penelope_llm::Provider>> {
@@ -130,13 +139,13 @@ impl ChildRun for CliChild {
                 .await
                 .map_err(|e| e.to_string());
         }
-        if kind != penelope_orchestrator::workflow::child::KIND {
+        if kind != penelope_orchestrator::agents::child::KIND {
             return Probe.run(kind, payload, ctx).await;
         }
         let m = self.mounted.get_or_try_init(mount).await?;
-        let job: penelope_orchestrator::workflow::child::SubAgentJob =
+        let job: penelope_orchestrator::agents::child::SubAgentJob =
             serde_json::from_value(payload).map_err(|e| format!("tâche illisible : {e}"))?;
-        let ports = penelope_orchestrator::workflow::Ports::default();
+        let ports = penelope_orchestrator::agents::Ports::default();
         ports.mcp.set(Some(Arc::new(penelope_app::child::ChildMcp(
             ctx.relay.clone(),
         ))));
@@ -145,11 +154,11 @@ impl ChildRun for CliChild {
             providers: m.providers.clone(),
             handle: penelope_app::ports::Handle::new(m.services.clock.now_ms()),
             bus: Arc::new(penelope_app::bus::Bus::new()),
-            workflows: Arc::new(penelope_orchestrator::workflow::State::with_ports(ports)),
+            ports,
             embeddings: Arc::default(),
             agent: m.agent.clone(),
             admin: None,
         };
-        penelope_orchestrator::workflow::child::run_job(&cx, job, &ctx.cancel).await
+        penelope_orchestrator::agents::child::run_job(&cx, job, &ctx.cancel).await
     }
 }

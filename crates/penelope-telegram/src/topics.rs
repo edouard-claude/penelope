@@ -1,7 +1,7 @@
 //! Organisation des conversations en topics (§14.3).
 //!
 //! En conversation privée avec topics activés : un topic « Général », un pour les
-//! approbations, un pour le système, un par run de workflow, un par session nommée.
+//! approbations, un pour le système, un par session nommée.
 //! Sans topics : tout dans le chat unique, avec en-têtes et `reply_parameters`.
 
 use penelope_kernel::clock::SharedClock;
@@ -52,24 +52,6 @@ impl Purpose {
 
     /// Les topics fixes, créés au premier démarrage.
     pub const FIXED: [Purpose; 3] = [Purpose::General, Purpose::Approvals, Purpose::System];
-}
-
-/// Nom d'un topic de run : `🔧 <workflow> #<id>`.
-pub fn run_topic_name(workflow: &str, run_id: &str) -> String {
-    let short = run_id.rsplit('_').next().unwrap_or(run_id);
-    let short: String = short
-        .chars()
-        .rev()
-        .take(6)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let mut name = format!("🔧 {workflow} #{short}");
-    if name.chars().count() > 128 {
-        name = name.chars().take(128).collect();
-    }
-    name
 }
 
 /// Nom d'un topic de session nommée.
@@ -327,8 +309,8 @@ mod tests {
         assert_eq!(Purpose::General.default_name(), "🏠 Général");
         assert_eq!(Purpose::Approvals.default_name(), "🔔 Approbations");
         assert_eq!(Purpose::System.default_name(), "⚙️ Système");
-        let n = run_topic_name("ticket-to-deploy", "r_01J8ABCDEF");
-        assert!(n.starts_with("🔧 ticket-to-deploy #"));
+        let n = session_topic_name(&"Suivi du ticket ".repeat(20));
+        assert!(n.starts_with("💬 Suivi du ticket "));
         assert!(n.chars().count() <= 128);
         assert!(session_topic_name(&"x".repeat(500)).chars().count() <= 128);
     }

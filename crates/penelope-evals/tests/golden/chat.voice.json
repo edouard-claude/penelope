@@ -1,0 +1,13 @@
+{
+  "method": "chat.voice",
+  "params": {
+    "session": "$session"
+  },
+  "response": {
+    "result": {
+      "session": "string",
+      "quiet": "bool",
+      "local": "bool"
+    }
+  }
+}

@@ -312,7 +312,7 @@ pub async fn adopt(
             .flatten()
             .is_some_and(|x| x.state == "active");
         match stored(s, sid).await {
-            Some((_, how)) if how == "explicite" => a.kept += 1,
+            Some((_, how)) if matches!(how.as_str(), "explicite" | "registre") => a.kept += 1,
             Some((Some(p), how)) if p == project => {
                 // Le bon projet, trouvé par le titre ou le message : il vient du sujet.
                 if how != "sujet" {

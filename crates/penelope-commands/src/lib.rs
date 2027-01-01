@@ -40,7 +40,7 @@ pub fn all() -> Vec<Command> {
         model_commands(),
         memory_commands(),
         mcp_and_skill_commands(),
-        workflow_commands(),
+        schedule_commands(),
         control_commands(),
     ]
     .concat()
@@ -327,41 +327,14 @@ fn mcp_and_skill_commands() -> Vec<Command> {
     ]
 }
 
-/// Workflows et planification.
-fn workflow_commands() -> Vec<Command> {
-    vec![
-        // Workflows
-        c("wf", "Workflows", "Liste les workflows", "/wf", "wf.list"),
-        c(
-            "run",
-            "Workflows",
-            "Démarre un workflow",
-            "/run ticket-to-deploy ticket_url=…",
-            "wf.run",
-        ),
-        c(
-            "runs",
-            "Workflows",
-            "Runs en cours et récents",
-            "/runs",
-            "wf.runs",
-        ),
-        c(
-            "resume",
-            "Workflows",
-            "Relance un run bloqué",
-            "/resume r_01J8",
-            "wf.control",
-        ),
-        // Planification
-        c(
-            "schedules",
-            "Planification",
-            "Déclencheurs planifiés",
-            "/schedules",
-            "schedule.list",
-        ),
-    ]
+fn schedule_commands() -> Vec<Command> {
+    vec![c(
+        "schedules",
+        "Planification",
+        "Déclencheurs planifiés",
+        "/schedules",
+        "schedule.list",
+    )]
 }
 
 /// Approbations, système et aide.

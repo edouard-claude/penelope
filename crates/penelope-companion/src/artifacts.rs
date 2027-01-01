@@ -1,5 +1,5 @@
 //! Réponses non fiables. Le modèle décrit un dessin ou un brouillon, jamais une action.
-use crate::{Flow, Widget};
+use crate::Widget;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[derive(Deserialize)]
@@ -48,42 +48,29 @@ struct Layer {
     bind: Option<String>,
 }
 pub enum Draft {
-    Flow(Flow),
+    History(String),
     Widget(Widget),
 }
-pub fn decode(v: &Value, thread: usize) -> Option<Draft> {
+pub fn decode(v: &Value, _thread: usize) -> Option<Draft> {
     match serde_json::from_value(v.clone()).ok()? {
         Artifact::Workflow { name, steps } => {
             if name.trim().is_empty() || name.len() > 200 || steps.is_empty() || steps.len() > 40 {
                 return None;
             }
-            let mut f = Flow::new(
-                &name,
-                &format!("wf-{}", uuid::Uuid::new_v4().simple()),
-                &steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-                false,
-            );
-            f.thread = Some(thread);
             let len = steps.len();
-            for (n, s) in f.nodes.iter_mut().zip(steps) {
-                if s.next > len || s.prompt.len() > 8192 || s.name.len() > 200 {
+            let mut text = name;
+            for step in steps {
+                if step.next > len
+                    || step.name.len() > 200
+                    || step.prompt.len() > 8192
+                    || !matches!((&step.choices, step.otherwise), (None, None))
+                        && !matches!((&step.choices,step.otherwise),(Some(_),Some(i)) if i<=len)
+                {
                     return None;
                 }
-                n.kind = 0;
-                n.prompt = s.prompt;
-                n.edges = vec![s.next];
-                match (s.choices, s.otherwise) {
-                    (Some(labels), Some(target)) if target <= len => {
-                        n.labels = labels;
-                        n.kind = 2;
-                        n.edges.push(target);
-                    }
-                    (None, None) => {}
-                    _ => return None,
-                }
+                text.push_str(&format!("\n{} · {}", step.name, step.prompt));
             }
-            f.json().ok()?;
-            Some(Draft::Flow(f))
+            Some(Draft::History(text))
         }
         Artifact::Widget {
             name,
@@ -174,9 +161,11 @@ mod tests {
         assert!(out.contains("&lt;script&gt;42"));
     }
     #[test]
-    fn gate_with_loop_and_exit() {
+    fn historical_gate_is_plain_text() {
         let mut data = json!({"kind":"workflow","name":"A","steps":[{"name":"Lire","prompt":"Lire","next":2},{"name":"OK","prompt":"Valider ?","choices":["Oui","Non"],"next":0,"otherwise":1}]});
-        assert!(matches!(decode(&data, 4), Some(Draft::Flow(_))));
+        assert!(
+            matches!(decode(&data, 4), Some(Draft::History(text)) if text.contains("Valider ?"))
+        );
         data["steps"][1]["next"] = json!(7);
         assert!(decode(&data, 4).is_none());
     }

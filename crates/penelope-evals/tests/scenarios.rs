@@ -38,7 +38,6 @@ scenario_cases! {
     tour_simple => "tour-simple",
     outil_lecture => "outil-lecture",
     outil_terminal => "outil-terminal",
-    pipeline_propose_un_plan => "pipeline-propose-un-plan",
     code_dans_la_conversation => "code-dans-la-conversation",
     lectures_paralleles => "lectures-paralleles",
     niveau_1_et_groupe => "niveau-1-et-groupe",
@@ -61,6 +60,7 @@ scenario_cases! {
     commandes_systeme => "commandes-systeme",
     commande_hooks => "commande-hooks",
     plugins_politique => "plugins-politique",
+    historique_inerte => "historique-inerte",
     commande_mission => "commande-mission",
     commande_secrets => "commande-secrets",
     hooks_avant_outil => "hooks-avant-outil",
@@ -71,7 +71,6 @@ scenario_cases! {
     commandes_reglages => "commandes-reglages",
     commandes_approbations => "commandes-approbations",
     commandes_memoire => "commandes-memoire",
-    commandes_workflows => "commandes-workflows",
     commande_planification_en_echec => "commande-planification-en-echec",
     commandes_extensions => "commandes-extensions",
     // Méthodes RPC (critère 7, R10), une famille par scénario.
@@ -79,11 +78,11 @@ scenario_cases! {
     rpc_config_et_modeles => "rpc-config-et-modeles",
     rpc_approbations => "rpc-approbations",
     rpc_planifications => "rpc-planifications",
-    rpc_workflows => "rpc-workflows",
     rpc_memoire => "rpc-memoire",
     rpc_coffre_et_accueil => "rpc-coffre-et-accueil",
     rpc_controle_du_vault => "rpc-controle-du-vault",
     rpc_conversation => "rpc-conversation",
+    rpc_voix => "rpc-voix",
     rpc_mcp_et_import => "rpc-mcp-et-import",
     rpc_skills => "rpc-skills",
     rpc_exploitation => "rpc-exploitation",
@@ -99,7 +98,6 @@ scenario_cases! {
     outils_environnement => "outils-environnement",
     outils_historique => "outils-historique",
     outils_http_garde => "outils-http-garde",
-    outils_workflows => "outils-workflows",
     outils_question => "outils-question",
     outils_canal => "outils-canal",
     outils_git => "outils-git",
@@ -109,7 +107,6 @@ scenario_cases! {
     // Une commande lancée avant un résumé se retrouve par un mot de ses arguments (#300).
     outils_historique_appels => "outils-historique-appels",
     outils_jobs => "outils-jobs",
-    outils_workflow_run => "outils-workflow-run",
     outils_images => "outils-images",
     outils_sous_agent => "outils-sous-agent",
     // Cache de prompt (#236) : différence en fin, liste d'outils gelée, compaction.
@@ -128,20 +125,12 @@ scenario_cases! {
     trace_des_outils => "trace-des-outils",
     trace_des_outils_resume => "trace-des-outils-resume",
     trace_des_outils_narre => "trace-des-outils-narre",
-    // Plan approuvé exécuté en phases durables (#191), par Telegram puis par la RPC.
-    plan_en_phases => "plan-en-phases",
-    rpc_plans => "rpc-plans",
-    livraison_dev => "livraison-dev",
-    livraison_prod => "livraison-prod",
     // Expérience persévérance (#291) : l'indice `developer` est dans la surface, pas dans
     // le monde.
     indice_perseverance_codex => "indice-perseverance-codex",
     // Lecture d'une ressource MCP par le modèle (#293), le geste d'un tour réveillé par un
     // `mcp_subscribe`.
     outils_ressource_mcp => "outils-ressource-mcp",
-    // Le gate « vas-y » vu depuis la conversation (#302) : clic, « vas-y » tapé, refus
-    // de `workflow_start` avant toute carte, arrêt du tour au deuxième.
-    plan_clic_puis_vas_y_tape => "plan-clic-puis-vas-y-tape",
     // Fenêtre de contexte (#322) : la méthode `context` après un tour, `/context` à vide.
     commande_contexte => "commande-contexte",
 }

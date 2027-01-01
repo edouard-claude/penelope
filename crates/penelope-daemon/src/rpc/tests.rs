@@ -500,46 +500,6 @@ async fn config_set_takes_a_single_value_for_a_list() {
 }
 
 #[tokio::test]
-async fn workflow_validation_reports_paths() {
-    let (_d, r) = rpc().await;
-    let bad = json!({
-        "metadata": {"id":"demo"},
-        "entryStep": "absente",
-        "steps": [{"id":"un","type":"shell","command":"echo x",
-                   "transitions":[{"goto":"$done"}]}]
-    });
-    let resp = call(
-        &r,
-        method::WF_VALIDATE,
-        json!({"json": bad.to_string(), "name":"demo"}),
-    )
-    .await;
-    let v = resp.result.unwrap();
-    assert_eq!(v["valid"], false);
-    assert!(
-        v["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["path"] == "/entryStep")
-    );
-}
-
-#[tokio::test]
-async fn bundled_workflows_are_listed() {
-    let (_d, r) = rpc().await;
-    let v = call(&r, method::WF_LIST, json!({})).await.result.unwrap();
-    let ids: Vec<&str> = v
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|x| x["id"].as_str())
-        .collect();
-    assert!(ids.contains(&"ticket-to-deploy"));
-    assert!(ids.contains(&"deploy-generic"));
-}
-
-#[tokio::test]
 async fn audit_verify_is_reachable() {
     let (_d, r) = rpc().await;
     let v = call(&r, method::AUDIT_VERIFY, json!({}))
@@ -598,21 +558,6 @@ async fn approvals_flow_over_rpc() {
 async fn switching_modes_never_approves_a_pending_call() {
     let (_d, r) = rpc().await;
     let s = r.services();
-    let wf = penelope_workflow::Workflow::from_json(
-        &json!({
-            "metadata": {"id": "serie", "name": "Série", "parameters": []},
-            "entryStep": "faire",
-            "steps": [{"id": "faire", "type": "shell", "command": "true",
-                       "transitions": [{"goto": "$done"}]}]
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let run = s
-        .runs
-        .create(&wf, "s_run", json!({}), None, None, 0)
-        .await
-        .unwrap();
     let a = s
         .approvals
         .create(
@@ -622,51 +567,29 @@ async fn switching_modes_never_approves_a_pending_call() {
             json!({}),
             vec!["Autoriser".into()],
             None,
-            Some(run.id.as_str()),
+            Some("r_old"),
             false,
         )
         .await
         .unwrap();
-    let v = call(
-        &r,
-        method::WF_CONTROL,
-        json!({"run": run.id, "op": "autonomous"}),
-    )
-    .await
-    .result
-    .unwrap();
-    assert_eq!(v["autonomous"], true, "{v}");
-    assert_eq!(v["released"], json!([]));
-    assert_eq!(v["pending"], json!([a.id.0]));
-    let pending = || s.approvals.get(a.id.0.as_str());
-    assert_eq!(
-        pending().await.unwrap().unwrap().state,
-        penelope_hitl::ApprovalState::Pending
-    );
-
-    let v = call(
-        &r,
-        method::WF_CONTROL,
-        json!({"run": run.id, "op": "move", "chat_id": 42, "topic_id": 5869}),
-    )
-    .await
-    .result
-    .unwrap();
-    assert_eq!(v["destination"]["topic_id"], 5869, "{v}");
-    let v = call(
-        &r,
-        method::WF_CONTROL,
-        json!({"run": run.id, "op": "supervised"}),
-    )
-    .await
-    .result
-    .unwrap();
-    assert_eq!(v["autonomous"], false);
-    assert_eq!(
-        pending().await.unwrap().unwrap().state,
-        penelope_hitl::ApprovalState::Pending
-    );
-    assert!(!penelope_app::autonomy::is_autonomous(s, &run.id).await);
+    for op in ["autonomous", "move", "supervised"] {
+        let v = call(
+            &r,
+            "wf.control",
+            json!({"run":"r_old","op":op,"chat_id":42,"topic_id":5869}),
+        )
+        .await;
+        assert!(v.result.is_none() && v.error.is_some());
+        assert_eq!(
+            s.approvals
+                .get(a.id.0.as_str())
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            penelope_hitl::ApprovalState::Pending
+        );
+    }
 }
 
 #[tokio::test]
@@ -961,4 +884,25 @@ async fn approval_cards_scope_and_budget() {
             .0,
         26.0
     );
+}
+
+#[tokio::test]
+async fn retired_methods_cannot_be_dispatched() {
+    let (_d, r) = rpc().await;
+    for name in [
+        "list",
+        "validate",
+        "show",
+        "run",
+        "runs",
+        "trace",
+        "control",
+        "worktrees",
+        "plan.show",
+        "plan.go",
+    ] {
+        let method = format!("wf.{name}");
+        let v = call(&r, &method, json!({"refresh":true,"id":"ticket-to-deploy"})).await;
+        assert!(v.error.is_some() && v.result.is_none(), "{method}");
+    }
 }

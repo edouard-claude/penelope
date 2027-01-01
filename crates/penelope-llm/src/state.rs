@@ -169,9 +169,38 @@ impl LlmStateMachine {
         self.cas(id, LlmState::Planned, LlmState::Dispatching).await
     }
 
+    /// La réservation et le passage en vol survivent ensemble à une coupure.
+    pub async fn dispatch_if(
+        &self,
+        id: &str,
+        admit: impl FnOnce(
+            &penelope_store::rusqlite::Transaction<'_>,
+            &str,
+        ) -> penelope_store::Result<bool>
+        + Send
+        + 'static,
+    ) -> penelope_store::Result<bool> {
+        let (id, ts) = (id.to_owned(), self.clock.now_rfc3339());
+        self.store.write_durable(move |tx|{
+            if tx.execute("UPDATE llm_requests SET state='dispatching',updated_at=? WHERE id=? AND state='planned'",params![ts,id])?!=1 {
+                return Ok(false);
+            }
+            if !admit(tx,&id)? {
+                tx.execute("UPDATE llm_requests SET state='failed',error='admission refusée' WHERE id=?",[id])?;
+                return Ok(false)
+            }
+            Ok(true)
+        }).await
+    }
+
     /// `dispatching → response_started` : les en-têtes sont arrivés, l'appel est parti.
     pub async fn response_started(&self, id: &str) -> penelope_store::Result<bool> {
         self.cas(id, LlmState::Dispatching, LlmState::ResponseStarted)
+            .await
+    }
+
+    pub async fn complete_response(&self, id: &str) -> penelope_store::Result<bool> {
+        self.cas(id, LlmState::ResponseStarted, LlmState::Completed)
             .await
     }
 
@@ -196,6 +225,12 @@ impl LlmStateMachine {
         let (id, err, ts) = (id.to_string(), error.to_string(), self.clock.now_rfc3339());
         self.store
             .write(move |tx| {
+                // Refus certain avant flux seulement. Une récupération au
+                // démarrage ou un échec après en-têtes ne prouve rien.
+                if !maybe_billed {
+                    tx.execute("DELETE FROM call_reservations WHERE request_id=?1 AND usage_id IS NULL
+                        AND EXISTS(SELECT 1 FROM llm_requests WHERE id=?1 AND state='dispatching' AND maybe_billed=0)",[&id])?;
+                }
                 tx.execute(
                     "UPDATE llm_requests SET state='failed', error=?2, maybe_billed=?3,
                      updated_at=?4 WHERE id=?1",

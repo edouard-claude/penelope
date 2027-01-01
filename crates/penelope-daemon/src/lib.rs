@@ -25,7 +25,6 @@ pub mod supervisor;
 pub mod tool_jobs;
 #[cfg(test)]
 mod wiki_e2e;
-pub mod workflow;
 
 /// Version du daemon.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

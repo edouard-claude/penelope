@@ -31,6 +31,12 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Ouvre le profil V2 hors ligne, avec une messagerie en mémoire.
+    #[command(name = "v2-init", hide = true)]
+    V2Init,
+    /// Crée ou réveille un rappel quotidien du profil V2 hors ligne.
+    #[command(name = "v2-rappel", hide = true)]
+    V2Reminder(reminder::Args),
     /// Conversations et mémoire explicitement partagées via JetStream.
     #[command(subcommand)]
     Sync(penelope_sync::Command),
@@ -137,9 +143,6 @@ pub enum Command {
     /// Serveurs MCP déclarés dans `mcp.d`.
     #[command(subcommand)]
     Mcp(McpCmd),
-    /// Workflows.
-    #[command(subcommand)]
-    Wf(WfCmd),
     /// Déclencheurs planifiés.
     #[command(subcommand)]
     Schedule(ScheduleCmd),
@@ -237,7 +240,7 @@ pub enum Command {
     /// L'historique de la conversation contre le journal d'événements.
     #[command(subcommand)]
     History(HistoryCmd),
-    /// Sauvegarde complète chiffrée (base, vault, configuration, skills, workflows,
+    /// Sauvegarde complète chiffrée (base, vault, configuration, skills,
     /// `mcp.d`, workspace, `mcp-data`, secrets), envoyée au fournisseur de `backup.provider`.
     /// `setup` choisit le fournisseur et la phrase de passe ; `kit` réaffiche le kit de
     /// secours.
@@ -513,7 +516,7 @@ pub enum SessionCmd {
         session: String,
         usd: Option<String>,
     },
-    /// Modèle de la session : sans argument l'état, sinon un alias à épingler ou `auto`.
+    /// Cible du fil, `mlx`, `dialogue`, `codex`, `codex-once`, `mission-codex`, `status` ou `refresh`.
     Model {
         alias: Option<String>,
         #[arg(long)]
@@ -619,8 +622,7 @@ pub enum ModelCmd {
         filter: Option<String>,
     },
     /// Donne un modèle (alias ou `fournisseur:modèle`) à `primary`, un rôle
-    /// (`classifier`), une capacité (`vision`), une voix (`stt`), un étage du
-    /// classifieur (`routing.high`) ou un alias (`main`).
+    /// (`compaction`), une capacité (`vision`), une voix (`stt`) ou un alias (`main`).
     Set {
         target: String,
         model: String,
@@ -639,7 +641,7 @@ pub enum ModelCmd {
     /// Profils : basculer, créer, dupliquer, renommer, supprimer, régler la garde Codex.
     #[command(subcommand)]
     Profile(ProfileCmd),
-    /// Connecte un fournisseur à compte (`codex` : abonnement ChatGPT).
+    /// Connecte ChatGPT en mode hybride via `model auth chatgpt`.
     Auth {
         /// Fournisseur à connecter.
         #[arg(default_value = "codex")]
@@ -650,6 +652,9 @@ pub enum ModelCmd {
         /// Affiche l'état de la connexion, sans rien changer.
         #[arg(long)]
         status: bool,
+        /// Actualise le catalogue du compte ChatGPT.
+        #[arg(long, conflicts_with_all=["status","logout"])]
+        refresh: bool,
     },
 }
 
@@ -743,70 +748,6 @@ pub enum McpCmd {
         name: String,
         #[arg(long, default_value_t = 50)]
         lines: u64,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum WfCmd {
-    List {
-        /// Relire les définitions personnelles avant de les lister.
-        #[arg(long)]
-        refresh: bool,
-    },
-    Show {
-        id: String,
-    },
-    /// Valide un fichier de workflow **sans daemon**.
-    Validate {
-        file: PathBuf,
-    },
-    Runs,
-    /// Démarre un run : `penelope wf run ticket-to-deploy --param ticket_url=https://…`.
-    Run {
-        id: String,
-        #[arg(long = "param")]
-        params: Vec<String>,
-    },
-    Trace {
-        run: String,
-    },
-    /// Worktrees des runs (#397) : `list`, ou `prune` pour retirer ceux des runs finis
-    /// (`--force` : aussi ceux qui ont des modifications non commitées).
-    Worktrees {
-        #[arg(default_value = "list", value_parser = ["list", "prune"])]
-        op: String,
-        #[arg(long)]
-        force: bool,
-    },
-    /// `pause`, `resume`, `cancel`, `retry-step`, `skip-step`, `goto:<étape>`,
-    /// `answer --choice <choix> [--input <texte>]` pour une étape qui pose une question, ou
-    /// `budget --usd <montant> --tokens <nombre> --cached-tokens <nombre> --minutes <durée>
-    /// --iterations <nombre>` pour relever les plafonds du run ; `autonomous` (aucun droit
-    /// de plus ; ne lève que les cartes déjà couvertes par une règle) ou `supervised` ; `move --chat <id> --topic
-    /// <id>` pour la destination de ses messages (#346).
-    Control {
-        run: String,
-        op: String,
-        #[arg(long)]
-        choice: Option<String>,
-        #[arg(long)]
-        input: Option<String>,
-        #[arg(long)]
-        usd: Option<f64>,
-        #[arg(long)]
-        tokens: Option<u64>,
-        #[arg(long)]
-        cached_tokens: Option<u64>,
-        #[arg(long)]
-        minutes: Option<u64>,
-        #[arg(long)]
-        iterations: Option<u64>,
-        /// `move` : chat de destination du run (#346).
-        #[arg(long)]
-        chat: Option<i64>,
-        /// `move` : sujet de destination du run (#346).
-        #[arg(long)]
-        topic: Option<i64>,
     },
 }
 
@@ -973,7 +914,13 @@ pub struct VoiceArgs {
     /// Client natif : PCM mono s16le 16 kHz sur stdin, événements et WAV sur stdout.
     #[arg(long, conflicts_with = "input")]
     pub stdio: bool,
-    #[arg(long)]
+    /// Trames de contrôle et transcriptions du client natif.
+    #[arg(long, requires = "stdio")]
+    pub duplex: bool,
+    /// Origine HTTP du client Web local autorisé pour une connexion.
+    #[arg(long, conflicts_with_all=["stdio","input"])]
+    pub web: Option<String>,
+    #[arg(long, conflicts_with_all=["web","duplex"])]
     pub session: Option<String>,
     /// Index du microphone AVFoundation.
     #[arg(long, default_value = "0")]

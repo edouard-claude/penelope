@@ -258,8 +258,10 @@ impl HookGate for ExecHookGate {
         None
     }
 
-    async fn blocked(&self, session_id: &str, _run_id: Option<&str>, reason: &str) {
-        if let Err(e) = penelope_app::mission::block(&self.0, session_id, reason).await {
+    async fn blocked(&self, session_id: &str, run_id: Option<&str>, reason: &str) {
+        if let Err(e) =
+            penelope_app::mission::block_expected(&self.0, session_id, run_id, reason).await
+        {
             tracing::warn!(error = %e, session = session_id, "mission non bloquée");
         }
     }

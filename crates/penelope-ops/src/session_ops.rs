@@ -296,16 +296,15 @@ pub async fn export(s: &Services, what: &str, id: Option<&str>) -> anyhow::Resul
         }
         "run" => {
             let id = id.ok_or_else(|| anyhow::anyhow!("identifiant de run attendu"))?;
-            let run = s
-                .runs
-                .get(id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("run {id} introuvable"))?;
-            let mut lines = vec![json!({"type": "run", "run": run})];
-            for step in s.runs.trace(id).await? {
-                lines.push(json!({"type": "step", "step": step}));
-            }
-            lines.extend(session_lines(s, &run.session_id).await?);
+            anyhow::ensure!(
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+                "identifiant d’archive invalide"
+            );
+            let (sid, mut lines) = archive(s, id).await?;
+            lines.extend(session_lines(s, &sid).await?);
             (dir.join(format!("run-{id}-{stamp}.jsonl")), lines)
         }
         "all" => {
@@ -426,6 +425,31 @@ pub async fn rebuild(s: &Services) -> anyhow::Result<Value> {
         "memory_entries": memory,
         "audit": audit,
     }))
+}
+
+/// Projection en lecture seule. Pas de définition, de paramètres ni de code de reprise.
+async fn archive(s: &Services, id: &str) -> anyhow::Result<(String, Vec<Value>)> {
+    use penelope_store::rusqlite::OptionalExtension;
+    let key = id.to_owned();
+    s.store.read(move|c|{
+        let id=key;
+        let Some(run)=c.query_row("SELECT json_object('id',id,'workflow_id',workflow_id,'session_id',session_id,'state',state,
+            'current_step',current_step,'iterations',iterations,'started_at',started_at,'updated_at',updated_at,
+            'finished_at',finished_at,'spent_usd',spent_usd,'spent_tokens',spent_tokens,'parent_run',parent_run,
+            'result',result,'error',error), session_id FROM workflow_runs WHERE id=?1",[&id],
+            |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? else{return Ok(None)};
+        let mut lines=vec![json!({"type":"run","archive":"V1","run":serde_json::from_str::<Value>(&run.0)?})];
+        let mut q=c.prepare("SELECT step_id,attempt,started_at,ended_at,result,output,error FROM workflow_step_log WHERE run_id=?1 ORDER BY id")?;
+        let mut rows=q.query([&id])?;
+        while let Some(r)=rows.next()?{
+            let output:Option<String>=r.get(5)?;
+            let output=output.map(|t|serde_json::from_str::<Value>(&t).unwrap_or(Value::String(t)));
+            lines.push(json!({"type":"step","step":{"step_id":r.get::<_,String>(0)?,"attempt":r.get::<_,i64>(1)?,
+                "started_at":r.get::<_,String>(2)?,"ended_at":r.get::<_,Option<String>>(3)?,
+                "result":r.get::<_,Option<String>>(4)?,"output":output,"error":r.get::<_,Option<String>>(6)?}}));
+        }
+        Ok(Some((run.1,lines)))
+    }).await?.ok_or_else(||anyhow::anyhow!("run {id} introuvable"))
 }
 
 #[cfg(test)]

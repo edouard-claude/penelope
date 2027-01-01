@@ -11,6 +11,9 @@ pub(super) enum Signal {
 
 pub(super) struct Detector {
     threshold: u16,
+    pause: usize,
+    partial: usize,
+    voiced: usize,
     frames: std::collections::VecDeque<u8>,
     loud: usize,
     silent: usize,
@@ -22,12 +25,29 @@ impl Detector {
     pub(super) fn new(threshold: u16) -> Self {
         Self {
             threshold,
+            pause: 25,
+            partial: 0,
+            voiced: 0,
             frames: Default::default(),
             loud: 0,
             silent: 0,
             speaking: false,
             overflow: false,
         }
+    }
+    pub(super) fn configure(&mut self, pause: u32, partial: u32) {
+        self.pause = pause.clamp(300, 3000).div_ceil(20) as usize;
+        self.partial = partial.div_ceil(20) as usize;
+    }
+    pub(super) fn snapshot(&self) -> Option<Vec<u8>> {
+        (self.speaking
+            && !self.overflow
+            && self.partial > 0
+            && self.voiced > 0
+            && self.silent == 0
+            && self.voiced.is_multiple_of(self.partial)
+            && self.frames.len() <= FRAME * 500)
+            .then(|| self.frames.iter().copied().collect())
     }
     pub(super) fn push(&mut self, frame: &[u8; FRAME]) -> Signal {
         let power = frame
@@ -51,17 +71,23 @@ impl Detector {
             }
             return Signal::Silence;
         }
+        if loud {
+            self.voiced += 1
+        }
         self.frames.extend(frame);
         if !self.speaking {
             if self.frames.len() > FRAME * 12 {
                 self.frames.drain(..FRAME);
+            }
+            if !loud {
+                self.voiced = 0
             }
             self.loud = if loud { self.loud + 1 } else { 0 };
             if self.loud >= 4 {
                 self.speaking = true;
                 return Signal::Start;
             }
-        } else if self.silent >= 25 {
+        } else if self.silent >= self.pause {
             let old = std::mem::replace(self, Self::new(self.threshold));
             return Signal::End(old.frames.into());
         } else if self.frames.len() >= FRAME * 1500 {

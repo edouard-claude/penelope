@@ -867,6 +867,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -888,6 +894,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -1429,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-agenda-mcp"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "base64",
  "penelope-kernel",
@@ -1446,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-agent"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1466,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-app"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1483,8 +1490,8 @@ dependencies = [
  "penelope-skills",
  "penelope-store",
  "penelope-tools",
- "penelope-workflow",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
@@ -1495,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-archtest"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "regex",
  "tempfile",
@@ -1506,15 +1513,18 @@ dependencies = [
 
 [[package]]
 name = "penelope-cli"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "clap",
  "futures",
+ "getrandom 0.2.17",
  "penelope-agenda-mcp",
  "penelope-agent",
  "penelope-app",
+ "penelope-context",
  "penelope-daemon",
  "penelope-evals",
  "penelope-executor",
@@ -1531,26 +1541,32 @@ dependencies = [
  "penelope-sync",
  "penelope-telegram",
  "penelope-tools",
- "penelope-workflow",
+ "regex",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-tungstenite",
+ "toml",
  "tracing",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
 name = "penelope-commands"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "penelope-companion"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "base64",
  "penelope-commands",
@@ -1564,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-context"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "penelope-kernel",
  "penelope-llm",
@@ -1582,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-conversation"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1603,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-daemon"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1632,7 +1648,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
  "reqwest",
  "serde",
@@ -1647,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-dream"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1670,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-evals"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1699,8 +1714,8 @@ dependencies = [
  "penelope-telegram",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1714,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-executor"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1732,7 +1747,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
  "reqwest",
  "serde",
@@ -1745,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-gateway-telegram"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1771,18 +1785,20 @@ dependencies = [
  "penelope-telegram",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "penelope-hitl"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "penelope-kernel",
  "penelope-observe",
@@ -1798,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-kernel"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "arc-swap",
  "base64",
@@ -1820,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-llm"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -1842,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-mcp"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1868,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-mcp-host"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1892,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-memory"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "flate2",
  "lopdf",
@@ -1914,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-observe"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "jiff",
  "regex",
@@ -1929,7 +1945,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-ops"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1961,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-orchestrator"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1983,7 +1999,6 @@ dependencies = [
  "penelope-store",
  "penelope-tools",
  "penelope-vault",
- "penelope-workflow",
  "reqwest",
  "serde",
  "serde_json",
@@ -1994,13 +2009,16 @@ dependencies = [
 
 [[package]]
 name = "penelope-platform"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "argon2",
  "async-trait",
  "base64",
  "chacha20poly1305",
  "getrandom 0.2.17",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "rustix",
  "serde",
@@ -2014,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-skills"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "flate2",
  "penelope-kernel",
@@ -2033,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-store"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "penelope-kernel",
  "rusqlite",
@@ -2047,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-sync"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-nats",
@@ -2063,17 +2081,21 @@ dependencies = [
  "penelope-llm",
  "penelope-observe",
  "penelope-vault",
+ "regex",
  "ring",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "url",
 ]
 
 [[package]]
 name = "penelope-telegram"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -2097,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-tools"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -2125,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-vault"
-version = "1.0.159"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2144,29 +2166,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tracing",
-]
-
-[[package]]
-name = "penelope-workflow"
-version = "1.0.159"
-dependencies = [
- "futures",
- "penelope-hitl",
- "penelope-kernel",
- "penelope-llm",
- "penelope-observe",
- "penelope-platform",
- "penelope-store",
- "penelope-tools",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "toml",
  "tracing",
 ]
 
@@ -2745,6 +2744,12 @@ dependencies = [
  "cpufeatures 0.3.1",
  "digest 0.11.3",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
@@ -3404,6 +3409,7 @@ checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "sha1_smol",
  "uuid-rng-internal",
  "wasm-bindgen",
 ]

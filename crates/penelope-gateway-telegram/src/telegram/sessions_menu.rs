@@ -177,6 +177,12 @@ impl TelegramGateway {
                         .send_sessions_menu(chat_id, topic_id, page, all, Some(message_id))
                         .await;
                 };
+                if sess.kind == penelope_kernel::session::SessionKind::WorkflowRun {
+                    self.bot
+                        .answer_callback(callback_id, Some("Historique V1, lecture seule."), false)
+                        .await?;
+                    return Ok(());
+                }
                 if sess.state != "active" {
                     s.sessions.set_state(&target, "active").await?;
                 }

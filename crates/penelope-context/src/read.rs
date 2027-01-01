@@ -31,6 +31,18 @@ pub struct JournalRead {
 }
 
 impl HistoryStore {
+    /// Les anciens tours restent consultables par le propriétaire dans le journal.
+    pub async fn project_floor(&self, sid: &str) -> penelope_store::Result<i64> {
+        let key = format!("project.floor.{sid}");
+        self.store()
+            .read(move |c| match penelope_store::kv_get(c, &key)? {
+                None => Ok(0),
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| penelope_store::StoreError::other("borne de projet illisible")),
+            })
+            .await
+    }
     /// La conversation de la session pliée depuis son journal, numérotée comme ses
     /// lignes. `Ok(None)` : le journal ne sait pas la redonner, les caches font foi.
     pub async fn read_journal(
@@ -130,6 +142,9 @@ impl ContextEngine {
 
     /// Entrées à projeter dans la requête.
     pub async fn projected_entries(&self, session_id: &str) -> penelope_store::Result<Vec<Entry>> {
+        if self.history.project_floor(session_id).await? > 0 {
+            return self.projected_from_tables(session_id).await;
+        }
         match self.journal_side(session_id).await? {
             Some(read) => Ok(read.projected),
             None => self.projected_from_tables(session_id).await,
@@ -157,9 +172,15 @@ impl ContextEngine {
     ) -> penelope_store::Result<Vec<Entry>> {
         // Les résumés actifs d'abord : ce qu'ils couvrent n'a pas à être relu ni
         // désérialisé pour être aussitôt jeté (issue #55).
-        let nodes = self.lcm.active_nodes(session_id).await?;
+        let floor = self.history.project_floor(session_id).await?;
+        let mut nodes = self.lcm.active_nodes(session_id).await?;
+        nodes.retain(|n| floor == 0 || n.from_seq.is_some_and(|x| x > floor));
         let covered_to = nodes.iter().filter_map(|n| n.to_seq).max().unwrap_or(0);
-        let from_seq = if nodes.is_empty() { 0 } else { covered_to + 1 };
+        let from_seq = if nodes.is_empty() {
+            if floor == 0 { 0 } else { floor + 1 }
+        } else {
+            covered_to + 1
+        };
         let mut entries = self.history.load(session_id, from_seq).await?;
         // Contexte volatil figé avec chaque message utilisateur (issue #17).
         let contexts = self.history.contexts_from(session_id, from_seq).await?;

@@ -12,6 +12,14 @@ pub trait Conversation: Send + Sync {
     /// Messages à envoyer au modèle pour la prochaine itération (projection complète,
     /// prompt système compris).
     async fn request_messages(&self) -> anyhow::Result<Vec<ChatMessage>>;
+    /// Le prompt doit aussi convenir à toutes les destinations de repli.
+    async fn request_for_route(
+        &self,
+        _model: &str,
+        _fallbacks: &[String],
+    ) -> anyhow::Result<Vec<ChatMessage>> {
+        self.request_messages().await
+    }
     /// Ajoute un message au transcript.
     async fn record(&self, message: &ChatMessage, eager: bool) -> anyhow::Result<()>;
     /// Ajoute un message avec sa provenance (tour, étape, appel au modèle), que le

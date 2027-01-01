@@ -51,7 +51,6 @@ pub enum Phase {
     Web,
     Files,
     Memory,
-    Workflow,
     Shell,
     Tool,
     Review,
@@ -70,7 +69,6 @@ fn phase(event: &Value) -> Option<Phase> {
             n if n.starts_with("mcp__") => Mcp,
             n if n.starts_with("fs_") || n == "artifact_read" => Files,
             n if n.starts_with("mem_") || n.starts_with("history_") => Memory,
-            n if n.starts_with("workflow_") => Workflow,
             _ => Tool,
         },
         _ => return None,
@@ -115,7 +113,7 @@ pub async fn chat(
     let mut req = penelope_kernel::api::RpcRequest::new(
         1,
         "chat.stream",
-        json!({"session":session,"text":prompt}),
+        json!({"session":session,"text":prompt,"companion":true}),
     );
     req.auth = Some(auth.trim().into());
     let mut bytes = serde_json::to_vec(&req)?;
@@ -222,9 +220,7 @@ fn no_tool_arguments_or_reasoning_in_presence() {
 // plus long, plus la publication du résultat, avant de le tuer.
 #[test]
 fn launchd_leaves_the_longest_turn_time_to_finish() {
-    let script = include_str!("../../../deploy/sync/agent.py");
-    let (_, rest) = script.split_once("\"ExitTimeOut\": ").unwrap();
-    let delay: u64 = rest.split_once('}').unwrap().0.parse().unwrap();
+    let delay = crate::WORKER_EXIT_TIMEOUT;
     assert!(delay >= LIMIT.as_secs() + 30, "{delay} s");
 }
 

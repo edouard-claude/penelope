@@ -3,7 +3,36 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 29 décembre 2026.
+Dernière mise à jour le 1er janvier 2027.
+
+## Version 2
+
+### 2.0.0
+
+**Installation séparée obligatoire pour passer de V1 à V2.** Conserver le
+binaire, les données et le trousseau V1. Sauvegarder le profil avant tout
+import. La V1 peut signaler cette version, mais son programme de mise à jour
+ne trouvera pas l’archive de remplacement. Ne pas renommer l’archive pour
+forcer la mise à jour. Ne jamais ouvrir la base V1 avec le daemon V2.
+
+Cette release distribue le CLI et le daemon. Pour l’installation complète
+avec l’application Mac et les auxiliaires, suivre la
+[prise en main](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/PRISE-EN-MAIN.md).
+La [migration sélective](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/MIGRATION.md)
+et le [retour arrière](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/ROLLBACK.md)
+préservent la séparation des profils. Un seul consommateur Telegram doit
+être actif.
+
+Une conversation peut alterner entre MLX, OpenRouter et Codex via ChatGPT.
+Le choix du modèle et les droits d’export sont indépendants. Le partage
+d’historique se limite au texte autorisé à partir du consentement.
+Les outils et les approbations restent sous contrôle local. La reconnaissance
+et la synthèse vocales peuvent rester sur le Mac.
+
+Les missions remplacent les graphes de workflows. Les anciens RPC de gestion
+des graphes ont été retirés. Utiliser les clients V2 correspondants.
+Le cœur et les utilitaires Rust fonctionnent sans Python obligatoire.
+Les moteurs MLX externes restent facultatifs.
 
 ## Version 1
 
@@ -14,7 +43,7 @@ La charte et les spécifications sont dans `design/v1/`.
 
 ### 1.0.159
 
-Cinq corrections de sécurité, livrées ensemble.
+Cinq corrections de sécurité, livrées ensemble, et une annulation qui se perdait.
 
 **Publication.** Chaque job vérifie le commit du tag et joint sa référence aux
 sommes signées. Les actions GitHub sont épinglées par commit, et seuls les jobs de
@@ -34,6 +63,10 @@ réussie, et une passe en échec est retentée au bout de cinq minutes.
 **Sauvegarde.** Elle s’arrête avant l’envoi et la rotation si la liste des secrets
 est illisible : une archive incomplète ne remplace plus les anciennes. Sur Mac,
 la liste est verrouillée et remplacée d’un seul coup.
+
+**Annulation.** Fermer la CLI juste après l’envoi arrête toujours le tour. Si le
+client partait entre la réclamation du tour et son démarrage, l’annulation se
+perdait et le tour continuait sans lecteur.
 
 ### 1.0.158
 
@@ -55,7 +88,7 @@ est rejoué sans être redemandé.
 `backlog` (#546). Y passer lève seulement les demandes qu’une règle du
 propriétaire autorise déjà, revérifiées à la reprise. Les accès prévus d’un
 workflow s’affichent avant son lancement. Consulter la
-[migration](workflows.md) avant de lancer une série. Voir la
+migration (V1) avant de lancer une série. Voir la
 [décision 0028](decisions/0028-autorisation-outils.md).
 
 Les workflows retirés disparaissent au rechargement. Une étape `verify` peut

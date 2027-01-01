@@ -16,7 +16,6 @@
 //! cible  prompt  ─► tour « déclencheur » dans une session neuve à chaque exécution, réponse
 //!                   dans le chat (ou le sujet) d'origine ; échec ou annulation : alerte
 //!        notify  ─► message direct au propriétaire, sans modèle
-//!        workflow ─► run du moteur de workflows
 //! ```
 //!
 //! Un schedule `once` (rappel daté) passe en `done` après son tir. Un tir manqué pendant
@@ -25,15 +24,15 @@
 //! propriétaire, une planification sans `urgent` reste due et part à la fin de la plage,
 //! par le même chemin, groupée avec les autres (`quiet.rs`, #296).
 
-use crate::workflow::Context;
+use crate::agents::Context;
 use penelope_app::bus::ChannelDelivery;
 use penelope_app::bus::Origin;
 use penelope_app::helpers::owner_origin_of;
 use penelope_app::ports::{McpAdmin, Messenger, Slot};
 use penelope_app::services::Services;
+use penelope_kernel::schedules::{PolledItem, Schedule, TargetKind, TriggerKind};
 use penelope_kernel::session::SessionKind;
 use penelope_kernel::turn::TurnKind;
-use penelope_workflow::schedules::{PolledItem, Schedule, TargetKind, TriggerKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -71,6 +70,10 @@ pub async fn scheduler_loop(d: Context, ports: Ports) {
     let mut watch = WakeWatch::new(d.services.clock.now_ms());
     let mut live = d.services.events.subscribe();
     while !d.handle.is_shutting_down() {
+        if penelope_app::vigilance::stopped(&d.services).await {
+            tokio::time::sleep(TICK).await;
+            continue;
+        }
         // Au réveil, connexions vérifiées avant que rien ne parte (#228).
         wake_check(&d, &ports, &mut watch).await;
         if !inbox_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -116,6 +119,24 @@ pub async fn tick_after(
     wake: Option<Wake>,
 ) -> anyhow::Result<TickReport> {
     let s = &d.services;
+    if penelope_app::vigilance::stopped(s).await {
+        return Ok(TickReport::default());
+    }
+    let mcp = ports.mcp.get();
+    if let Err(e) = penelope_app::vigilance::tick_with(
+        s,
+        mcp.as_deref()
+            .map(|g| g as &dyn penelope_app::ports::McpGateway),
+    )
+    .await
+    {
+        tracing::warn!(error=%e,"veille différée");
+    }
+    if let Some(channel) = ports.messenger.get()
+        && let Err(e) = penelope_app::vigilance::deliver(s, channel.as_ref()).await
+    {
+        tracing::warn!(error=%e,"avis de veille suspendu");
+    }
     let mut report = TickReport {
         intents_expired: s.intents.expire_due().await?,
         ..Default::default()
@@ -133,6 +154,9 @@ pub async fn tick_after(
     drop(cfg);
     let mut batch = Batch::default();
     for sched in s.schedules.due().await? {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         // Heures calmes (#296) : un créneau sans `urgent` reste dû et partira au premier
         // passage après la plage, une fois, par le chemin des créneaux manqués.
         if quiet::holds(s, &sched) {
@@ -193,6 +217,9 @@ pub async fn tick_after(
     let mut catch_up: Option<Vec<penelope_kernel::event::Event>> = None;
     let mut still_held = false;
     for sched in schedules {
+        if penelope_app::vigilance::schedule_stopped(s, &sched.target).await {
+            continue;
+        }
         if sched.state != "active"
             || !matches!(
                 sched.kind,
@@ -253,9 +280,6 @@ pub async fn tick_after(
     }
     s.kv_set("scheduler.event_cursor", &to.to_string()).await?;
     cancelled_triggers(d, ports).await?;
-    if let Err(error) = crate::workflow::vigilance::check(s, &ports.messenger).await {
-        tracing::warn!(%error, "surveillance des workflows");
-    }
     quiet::flush(d, ports, batch, &mut report).await?;
     Ok(report)
 }
@@ -278,7 +302,7 @@ async fn rearm(d: &Context, ports: &Ports) -> anyhow::Result<()> {
             .await;
     }
     for sched in &stuck {
-        alert(d, ports, sched, penelope_workflow::schedules::NO_NEXT_RUN).await;
+        alert(d, ports, sched, penelope_kernel::schedules::NO_NEXT_RUN).await;
     }
     Ok(())
 }
@@ -291,6 +315,10 @@ pub async fn run_now(d: &Context, ports: &Ports, id: &str) -> anyhow::Result<Val
         .get(id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("déclencheur introuvable : `{id}`"))?;
+    anyhow::ensure!(
+        !penelope_app::vigilance::schedule_stopped(&d.services, &sched.target).await,
+        "autonomie suspendue"
+    );
     // Un déclenchement manuel n'est jamais dédoublonné avec le passage prévu, ni avec une
     // relance précédente (« Relancer maintenant », issue #39).
     let manual: BTreeMap<String, String> = [(
@@ -388,10 +416,11 @@ pub use origin::{destination, due_today, listing, place_name, relocate, retarget
 use origin::{due_today_dated, target_origin};
 use outcome::{cancelled_triggers, save_state};
 pub use outcome::{
-    final_already_sent, may_end_silent, repeats, trigger_outcome, trigger_outcome_of,
+    final_already_sent, may_end_silent, repeats, scheduled_turn, trigger_outcome,
+    trigger_outcome_of,
 };
 use quiet::Batch;
-use templating::{items_lines, substitute, template_params, tool_payload};
+use templating::{items_lines, substitute, tool_payload};
 pub use triggers::mcp_subscribe::{SubscribeState, resource_payload, subscription_state};
 use triggers::{
     backfills, event, event_cursor, events_between, fetch, last_event_id, poll, retriggers,

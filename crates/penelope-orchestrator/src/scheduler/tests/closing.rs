@@ -5,7 +5,6 @@ use crate::scheduler::closing::GRACE_MS;
 use penelope_executor::jobs::NewJob;
 use penelope_hitl::policy::schedule_key;
 use penelope_mcp::tasks::TaskState;
-use penelope_workflow::RunState;
 
 async fn open(s: &Services, kind: SessionKind) -> String {
     s.sessions.create(kind, None).await.unwrap().id.to_string()
@@ -171,22 +170,6 @@ async fn a_session_waiting_on_a_card_a_job_or_a_run_stays_open() {
         })
         .await
         .unwrap();
-    let wf = penelope_workflow::model::Workflow::from_json(
-        &json!({
-            "metadata": {"id": "attente", "name": "Attente", "parameters": []},
-            "entryStep": "patienter",
-            "settings": {"maxIterations": 10},
-            "steps": [{"id": "patienter", "type": "wait", "on": {"duration_ms": 86_400_000},
-                       "transitions": [{"goto": "$done"}]}],
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let waiting = s
-        .runs
-        .create(&wf, &run, json!({}), None, None, 0)
-        .await
-        .unwrap();
 
     clock.advance_ms(3_600_000);
     tick(&d, &ports).await.unwrap();
@@ -211,10 +194,6 @@ async fn a_session_waiting_on_a_card_a_job_or_a_run_stays_open() {
     jobs.finish(&background.id, TaskState::Completed, Some(json!("ok")))
         .await
         .unwrap();
-    s.runs
-        .set_state(&waiting.id, RunState::Done, None)
-        .await
-        .unwrap();
     tick(&d, &ports).await.unwrap();
     for (name, sid) in [("carte", &card), ("run", &run), ("étape", &step)] {
         assert_eq!(state_of(s, sid).await, "active", "{name} : à l'instant");
@@ -226,8 +205,8 @@ async fn a_session_waiting_on_a_card_a_job_or_a_run_stays_open() {
         "closed",
         "carte tranchée, délai passé"
     );
-    assert_eq!(state_of(s, &run).await, "closed", "run fini, délai passé");
-    assert_eq!(state_of(s, &step).await, "closed");
+    assert_eq!(state_of(s, &run).await, "active", "historique non modifié");
+    assert_eq!(state_of(s, &step).await, "active");
     assert_eq!(
         state_of(s, &job).await,
         "active",

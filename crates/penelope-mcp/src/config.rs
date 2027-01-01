@@ -63,6 +63,12 @@ pub struct ServerConfig {
     pub elicitation_timeout: String,
     /// Surcharges de politique par outil : `{"create_pr": "ask_twice"}`.
     pub tool_policy: BTreeMap<String, String>,
+    /// Compte stable fixé par le propriétaire pour un serveur mono-compte.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub observation_account: String,
+    /// Outil, argument de routage effectif, valeur puis identité stable.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub observation_routes: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
     /// Surcharges de classe de risque par outil : les annotations ne sont que des indices.
     pub tool_risk: BTreeMap<String, String>,
     pub timeout_per_tool: BTreeMap<String, String>,
@@ -115,6 +121,8 @@ impl Default for ServerConfig {
             sampling_budget_tokens: 20_000,
             elicitation_timeout: "10m".into(),
             tool_policy: BTreeMap::new(),
+            observation_account: String::new(),
+            observation_routes: BTreeMap::new(),
             tool_risk: BTreeMap::new(),
             timeout_per_tool: BTreeMap::new(),
         }
@@ -151,6 +159,27 @@ impl ServerConfig {
         } else {
             "http"
         }
+    }
+
+    /// Les arguments sont déjà validés et sont ceux envoyés au connecteur.
+    /// Seul le registre local associe une route à une identité de conservation.
+    pub fn memory_account(&self, tool: &str, args: &serde_json::Value) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        if self.observation_routes.is_empty() {
+            return (!self.observation_account.trim().is_empty())
+                .then(|| self.observation_account.clone());
+        }
+        let routes = self.observation_routes.get(tool)?;
+        if routes.len() != 1 || !self.observation_account.is_empty() {
+            return None;
+        }
+        let (key, allowed) = routes.first_key_value()?;
+        allowed
+            .get(args.get(key)?.as_str()?)
+            .filter(|a| !a.trim().is_empty())
+            .cloned()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -246,6 +275,12 @@ impl ServerConfig {
                 "profil de bac à sable inconnu : `{}`",
                 self.sandbox_profile
             )));
+        }
+        if !self.observation_routes.is_empty()
+            && (!self.observation_account.is_empty()
+                || self.observation_routes.values().any(|v| v.len() != 1))
+        {
+            return Err(bad("routage des comptes mémoire ambigu"));
         }
         for (tool, p) in &self.tool_policy {
             if penelope_kernel::risk::PolicyDecision::parse(p).is_none() {
@@ -410,6 +445,29 @@ pub fn write_server(dir: &Path, cfg: &ServerConfig) -> Result<std::path::PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_mcp_routing_is_explicit() {
+        let mut c = ServerConfig::stdio("demo", "demo", &[]);
+        let a = serde_json::json!({"box":"p","account":"autre"});
+        assert!(c.memory_account("read", &a).is_none());
+        c.observation_routes =
+            serde_json::from_value(serde_json::json!({"read":{"box":{"p":"privé","b":"bureau"}}}))
+                .unwrap();
+        assert_eq!(c.memory_account("read", &a).as_deref(), Some("privé"));
+        assert_eq!(
+            c.memory_account("read", &serde_json::json!({"box":"b"}))
+                .as_deref(),
+            Some("bureau")
+        );
+        assert!(
+            c.memory_account("read", &serde_json::json!({"box":"bureau"}))
+                .is_none()
+        );
+        assert!(c.memory_account("other", &a).is_none());
+        c.observation_account = "conflit".into();
+        assert!(c.validate().is_err() && c.memory_account("read", &a).is_none());
+    }
 
     #[test]
     fn stdio_config_validates() {

@@ -39,7 +39,7 @@ async fn a_scheduled_digest_is_delivered_once() {
         let sched = s
             .schedules
             .create(
-                penelope_workflow::TriggerKind::Cron,
+                penelope_kernel::schedules::TriggerKind::Cron,
                 json!({"expr": "33 8 * * *"}),
                 json!({"type": "prompt", "prompt": "Fais la veille",
                        "origin": {"channel": "telegram", "chat_id": OWNER}}),
@@ -60,7 +60,7 @@ async fn a_scheduled_digest_is_delivered_once() {
             DIGEST.split_once('\n').unwrap().1
         ));
         penelope_orchestrator::scheduler::run_now(
-            &penelope_daemon::workflow::context_of(&g.daemon),
+            &penelope_daemon::runtime::context_of(&g.daemon),
             &g.daemon.slots.scheduler(),
             &sched.id,
         )
@@ -174,12 +174,15 @@ async fn routing_and_costs_are_readable_from_telegram() {
     assert_eq!(p.call_count(), 0);
 
     let out = texts(&t.calls_to(tg::SEND_MESSAGE).await);
-    assert!(out[0].contains("Adaptatif"), "{out:?}");
-    assert!(out[0].contains("simple"), "{out:?}");
+    assert!(out[0].contains("Fixe"), "{out:?}");
+    assert!(
+        out[0].contains("Aucune bascule distante automatique"),
+        "{out:?}"
+    );
     assert!(out[1].contains("Routage fixe"), "{out:?}");
     assert!(out[2].contains("Modèle de cette session"), "{out:?}");
     assert!(out[2].contains("tout passe par"), "{out:?}");
-    assert!(!g.daemon.services.config.config().models.routing.classifier);
+    assert!(!out[0].contains("adaptatif"));
     assert!(out[3].contains("0,0123 $"), "{out:?}");
     assert!(out[3].contains("t_x"), "{out:?}");
     assert!(out[4].contains(&sid), "{out:?}");
@@ -352,7 +355,7 @@ async fn a_schedule_is_deleted_after_confirmation() {
     let sched = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * 1"}),
             json!({"type": "notify", "template": "⏰ Revue hebdo"}),
             json!({}),
@@ -420,7 +423,7 @@ async fn a_schedule_is_moved_to_the_topic_it_is_asked_from() {
     let sched = s
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * *"}),
             json!({"type": "notify", "template": "🧭 Veille"}),
             json!({}),
@@ -621,13 +624,13 @@ async fn every_catalog_command_without_arguments_opens_a_screen() {
         499,
         OWNER,
         OWNER,
-        "/start runs_stuck",
+        "/start schedules",
     ))
     .await
     .unwrap();
     g.flush_outbox().await.unwrap();
     let opened = texts(&t.calls_to(tg::SEND_MESSAGE).await.split_off(before)).join("\n");
-    assert!(opened.contains("Runs en pause ou bloqués"), "{opened}");
+    assert!(opened.contains("Aucun déclencheur planifié"), "{opened}");
 }
 
 #[tokio::test]
@@ -638,7 +641,7 @@ async fn schedules_are_listed_paused_and_run_from_telegram() {
         .services
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * 1"}),
             json!({"type": "notify", "template": "⏰ Revue hebdo"}),
             json!({}),
@@ -695,7 +698,7 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
     let created_in = d.chat_session_for(&chat).await.unwrap();
     let sched = penelope_orchestrator::scheduler::create(
         s,
-        penelope_workflow::TriggerKind::Cron,
+        penelope_kernel::schedules::TriggerKind::Cron,
         json!({"expr": "30 8 * * *"}),
         json!({"type": "prompt", "label": "Veille agents IA", "prompt": "Fais la veille du jour",
                "origin_session": created_in, "origin": chat.to_value()}),
@@ -711,10 +714,9 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
         .unwrap();
     g.flush_outbox().await.unwrap();
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Veille du jour : deux annonces à lire.");
     penelope_orchestrator::scheduler::run_now(
-        &penelope_daemon::workflow::context_of(&d),
+        &penelope_daemon::runtime::context_of(&d),
         &d.slots.scheduler(),
         &id,
     )
@@ -731,13 +733,12 @@ async fn a_scheduled_prompt_answers_after_new_and_warns_on_failure() {
 
     // Échec du modèle : alerte avec ses boutons, erreur gardée.
     t.clear().await;
-    p.reply(r#"{"complexity":"low"}"#);
     p.push(penelope_llm::mock::Scripted::Error(
         penelope_llm::types::LlmErrorKind::Other,
         "fournisseur indisponible".into(),
     ));
     penelope_orchestrator::scheduler::run_now(
-        &penelope_daemon::workflow::context_of(&d),
+        &penelope_daemon::runtime::context_of(&d),
         &d.slots.scheduler(),
         &id,
     )
@@ -778,7 +779,7 @@ async fn the_channel_lists_the_telegram_commands() {
     let (_dir, g, _t, _p) = gateway().await;
     let commands = g.daemon.services.channel.commands();
     assert!(
-        commands.iter().any(|c| c["command"] == "/run"),
+        commands.iter().any(|c| c["command"] == "/mission"),
         "{commands:?}"
     );
     assert_eq!(commands.len(), penelope_telegram::commands::all().len());

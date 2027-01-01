@@ -1,6 +1,6 @@
 //! #553 : recette locale à rejouer hors compilation, voir ../mlx-load.md.
 //! Aucune sortie du modèle n'est une commande. Les seules actions du banc sont
-//! la lecture MCP simulée et la restitution d'une étape de workflow.
+//! la lecture MCP simulée et la restitution d'une mission.
 use penelope_agent::TurnOutcome;
 use penelope_app::{bus::Origin, engine::TurnIntake};
 use penelope_daemon::runtime::Daemon;
@@ -10,7 +10,6 @@ use penelope_llm::Provider;
 use penelope_llm::mock::{MockProvider, Scripted};
 use penelope_llm::provider::{CancelToken, ChunkStream};
 use penelope_llm::types::{ChatRequest, FinishReason, StreamChunk, ToolCall, Usage};
-use penelope_orchestrator::workflow;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -20,7 +19,7 @@ use std::time::{Duration, Instant};
 const READ: &str = "mcp__banc__lire";
 const LIMIT: Duration = Duration::from_secs(1800);
 const CASES: [&str; 3] = ["calcul", "mcp", "code"];
-const MODES: [&str; 3] = ["chat", "workflow", "concurrent"];
+const MODES: [&str; 3] = ["chat", "mission", "concurrent"];
 
 fn prompt(case: &str) -> &'static str {
     match case {
@@ -132,7 +131,7 @@ impl Call {
 struct Meter {
     provider: Arc<dyn Provider>,
     calls: Arc<Mutex<Vec<Call>>>,
-    workflow: Option<String>,
+    mission: Option<String>,
     read: bool,
     started: Instant,
 }
@@ -151,11 +150,10 @@ impl Provider for Meter {
         cancel: CancelToken,
     ) -> penelope_llm::Result<ChunkStream> {
         let start = Instant::now();
-        let is_workflow = self.workflow.is_some() && req.session_id == self.workflow;
+        let is_mission = self.mission.is_some() && req.session_id == self.mission;
         let allow_read = self.read;
         let allowed = move |name: &str| {
-            (allow_read && name == READ)
-                || (is_workflow && matches!(name, "return_value" | "step_done"))
+            (allow_read && name == READ) || (is_mission && name == "tool_describe")
         };
         req.tools.retain(|t| allowed(&t.name));
         if req.tools.is_empty() {
@@ -233,29 +231,6 @@ async fn install_mcp(d: &Daemon, token: String) {
     d.slots.set_mcp(sup);
 }
 
-async fn install_workflow(d: &Daemon, case: &str) {
-    let mut tools = vec!["step_done", "return_value"];
-    if case == "mcp" {
-        tools.push(READ);
-    }
-    let raw = json!({
-        "metadata":{"id":"banc","name":"Banc local","description":"Une seule restitution."},
-        "entryStep":"calcul",
-        "steps":[{"id":"calcul","type":"agent","model":"main","tools":tools,"maxCalls":6,"maxTurns":0,
-        "prompt":format!("{} Rends la réponse dans content (chaîne) de return_value(result=\"success\") puis appelle step_done().",prompt(case)),
-        "transitions":[{"goto":"$done","condition":{"type":"step_result","result":"success"}},{"goto":"$blocked"}]}]
-    });
-    let dir = d.services.platform.dirs.workflows();
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("banc.workflow.json"), raw.to_string()).unwrap();
-    d.services.refresh_user_workflows().await.unwrap();
-    assert!(
-        d.services.workflows.get("banc").is_some(),
-        "{:?}",
-        d.services.workflows.errors()
-    );
-}
-
 struct ResultRow {
     sid: String,
     role: &'static str,
@@ -264,47 +239,51 @@ struct ResultRow {
     elapsed: u128,
 }
 
-async fn chat(d: &Arc<Daemon>, case: &str, sid: String) -> ResultRow {
+async fn measure_turn(
+    d: &Arc<Daemon>,
+    case: &str,
+    sid: String,
+    role: &'static str,
+    intake: &tokio::sync::Mutex<()>,
+) -> ResultRow {
     let start = Instant::now();
-    let (reason, answer) =
-        match tokio::time::timeout(LIMIT, live::turn_outcome(d, &sid, prompt(case))).await {
-            Ok(TurnOutcome::Answered { text, .. }) => ("answered", Some(text)),
-            Ok(TurnOutcome::LoopAborted { .. }) => ("loop_aborted", None),
-            Ok(TurnOutcome::BudgetExceeded { .. }) => ("budget_exceeded", None),
-            Ok(TurnOutcome::CallLimit { .. }) => ("call_limit", None),
-            Ok(other) => (other.metric_label(), None),
-            Err(_) => ("timeout", None),
+    // Le daemon jetable n'a pas de runner. Avec deux consommateurs de la
+    // même file, chacun pouvait exécuter le tour de l'autre et perdre son
+    // résultat. Réserver le tour au demandeur, puis libérer avant l'inférence.
+    let run = async {
+        let turn = {
+            let _guard = intake.lock().await;
+            let id = d
+                .enqueue_message(&sid, prompt(case), &Origin::Cli, None)
+                .await
+                .expect("mise en file")
+                .expect("tour créé");
+            let turn = d
+                .services
+                .turns
+                .claim("live")
+                .await
+                .expect("réclamation")
+                .expect("tour du banc disponible");
+            assert_eq!(
+                turn.id, id,
+                "un autre tour a pris la place de celui du banc"
+            );
+            turn
         };
-    ResultRow {
-        sid,
-        role: "chat",
-        reason: reason.into(),
-        answer,
-        elapsed: start.elapsed().as_millis(),
-    }
-}
-
-async fn run_workflow(d: &Arc<Daemon>, run: penelope_workflow::Run) -> ResultRow {
-    let start = Instant::now();
-    let ctx = penelope_daemon::workflow::context_of(&d.core);
-    let (reason, answer) = match tokio::time::timeout(LIMIT, workflow::drive(&ctx, &run.id)).await {
-        Ok(Ok(state)) => {
-            let answer = if state == penelope_workflow::RunState::Done {
-                let done = d.services.runs.get(&run.id).await.unwrap().unwrap();
-                done.step_outputs["calcul"]["content"]
-                    .as_str()
-                    .map(String::from)
-            } else {
-                None
-            };
-            (state.as_str(), answer)
-        }
-        Ok(Err(_)) => ("driver_error", None),
+        penelope_daemon::runner::process(d, turn, Duration::from_secs(30)).await
+    };
+    let (reason, answer) = match tokio::time::timeout(LIMIT, run).await {
+        Ok(TurnOutcome::Answered { text, .. }) => ("answered", Some(text)),
+        Ok(TurnOutcome::LoopAborted { .. }) => ("loop_aborted", None),
+        Ok(TurnOutcome::BudgetExceeded { .. }) => ("budget_exceeded", None),
+        Ok(TurnOutcome::CallLimit { .. }) => ("call_limit", None),
+        Ok(other) => (other.metric_label(), None),
         Err(_) => ("timeout", None),
     };
     ResultRow {
-        sid: run.session_id,
-        role: "workflow",
+        sid,
+        role,
         reason: reason.into(),
         answer,
         elapsed: start.elapsed().as_millis(),
@@ -340,40 +319,61 @@ async fn trial(
     let run = if mode == "chat" {
         None
     } else {
-        install_workflow(&d, case).await;
-        let ctx = penelope_daemon::workflow::context_of(&d.core);
-        Some(
-            workflow::start_run(&ctx, "banc", json!({}), &Origin::Cli, None, 0)
-                .await
-                .unwrap(),
+        let sid = d
+            .services
+            .sessions
+            .create(penelope_kernel::session::SessionKind::Chat, None)
+            .await
+            .unwrap()
+            .id
+            .to_string();
+        penelope_app::mission::start(
+            &d.services,
+            &sid,
+            penelope_app::mission::Request {
+                goal: prompt(case).into(),
+                ..Default::default()
+            },
+            &Origin::Cli,
         )
+        .await
+        .unwrap();
+        Some(sid)
     };
     let calls = Arc::new(Mutex::new(Vec::new()));
     d.set_provider_override(Arc::new(Meter {
         provider,
         calls: calls.clone(),
-        workflow: run.as_ref().map(|r| r.session_id.clone()),
+        mission: run.clone(),
         read: case == "mcp",
         started: Instant::now(),
     }));
+    let intake = tokio::sync::Mutex::new(());
     let results = match (mode, run) {
-        ("chat", _) => vec![chat(&d, case, chat_id).await],
-        ("workflow", Some(r)) => vec![run_workflow(&d, r).await],
+        ("chat", _) => vec![measure_turn(&d, case, chat_id, "chat", &intake).await],
+        ("mission", Some(r)) => vec![measure_turn(&d, case, r, "mission", &intake).await],
         ("concurrent", Some(r)) => {
-            let (a, b) = tokio::join!(chat(&d, case, chat_id), run_workflow(&d, r));
+            let (a, b) = tokio::join!(
+                measure_turn(&d, case, chat_id, "chat", &intake),
+                measure_turn(&d, case, r, "mission", &intake)
+            );
             vec![a, b]
         }
         _ => unreachable!(),
     };
     let mut rows = Vec::new();
     for row in results {
-        let reads = d
-            .services
-            .events
-            .session_events(&row.sid, 0)
-            .await
-            .unwrap()
-            .into_iter()
+        let events = d.services.events.session_events(&row.sid, 0).await.unwrap();
+        let descriptions = events
+            .iter()
+            .filter(|e| {
+                e.kind == "tool.result"
+                    && e.payload["tool"] == "tool_describe"
+                    && e.payload["ok"] == true
+            })
+            .count();
+        let reads = events
+            .iter()
             .filter(|e| {
                 e.kind == "tool.result" && e.payload["tool"] == READ && e.payload["ok"] == true
             })
@@ -390,7 +390,7 @@ async fn trial(
             .is_some_and(|text| correct(case, text, &token, reads));
         rows.push(
             json!({"role":row.role,"finish":row.reason,"duration_ms":row.elapsed,
-            "first_token_ms":first,"attempts":attempts.len(),"calls":attempts,"mcp_reads":reads,
+            "first_token_ms":first,"attempts":attempts.len(),"calls":attempts,"mcp_reads":reads,"descriptions":descriptions,
             "transport_ok":transport,"correct":passed}),
         );
     }
@@ -506,14 +506,18 @@ fn simulated(case: &'static str) -> Arc<MockProvider> {
             name: name.into(),
             arguments,
         };
-        let workflow = req.tools.iter().any(|t| t.name == "step_done");
-        let done = req
-            .messages
-            .iter()
-            .flat_map(|m| &m.tool_calls)
-            .any(|t| t.name == "step_done");
-        if done {
-            return Scripted::Text("Terminé.".into());
+        let mission = req.tools.iter().any(|t| t.name == "tool_describe");
+        if mission
+            && !req
+                .messages
+                .iter()
+                .flat_map(|m| &m.tool_calls)
+                .any(|t| t.name == "tool_describe")
+        {
+            return Scripted::ToolCalls(
+                String::new(),
+                vec![tool("c0", "tool_describe", json!({"names":["fs_read"]}))],
+            );
         }
         let answer = match case {
             "mcp" => {
@@ -531,21 +535,7 @@ fn simulated(case: &'static str) -> Arc<MockProvider> {
             "code" => "c 100 r - * 50 + 100 //".into(),
             _ => "391 Iris".into(),
         };
-        if workflow {
-            Scripted::ToolCalls(
-                String::new(),
-                vec![
-                    tool(
-                        "c2",
-                        "return_value",
-                        json!({"result":"success","content":answer}),
-                    ),
-                    tool("c3", "step_done", json!({})),
-                ],
-            )
-        } else {
-            Scripted::Text(answer)
-        }
+        Scripted::Text(answer)
     })));
     p
 }
@@ -565,6 +555,7 @@ async fn the_two_sessions_have_distinct_counters_and_independent_verdicts() {
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["transport_ok"], true, "{case} {row}");
             assert_eq!(row["correct"], true, "{case} {row}");
+            assert_eq!(row["descriptions"], i, "{row}");
             assert_eq!(row["attempts"], 1 + i + usize::from(case == "mcp"), "{row}");
             assert_eq!(row["calls"][0]["usage"]["cached"], 40);
             assert!(row["first_token_ms"].is_number());

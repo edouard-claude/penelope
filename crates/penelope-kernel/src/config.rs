@@ -33,7 +33,6 @@ pub struct Config {
     pub sandbox: Sandbox,
     pub observability: Observability,
     pub tools: Tools,
-    pub workflows: Workflows,
     pub upgrade: Upgrade,
     pub skills: Skills,
     pub voice: Voice,

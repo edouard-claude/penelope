@@ -79,11 +79,20 @@ async fn the_owner_creates_and_switches_to_a_codex_profile() {
     let v = list(&s, None).await;
     assert_eq!(v["profile"], name);
     assert_eq!(v["codex_background"], "allow");
+    assert!(
+        v["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["role"] != "workflow")
+    );
     for role in [
         "chat_default",
         "classifier",
         "dream",
-        "workflow",
+        "code",
+        "memory_review",
+        "approval_judge",
         "compaction",
     ] {
         assert_eq!(

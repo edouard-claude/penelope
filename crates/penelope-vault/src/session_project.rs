@@ -95,7 +95,7 @@ pub async fn known(s: &Services) -> BTreeSet<String> {
 }
 
 fn key(session_id: &str) -> String {
-    format!("session.project.{session_id}")
+    penelope_app::inference::project_key(session_id)
 }
 
 /// Projet enregistré d'une session : `None` s'il n'a jamais été fixé, `Some(None)` pour
@@ -120,9 +120,20 @@ async fn store(s: &Services, session_id: &str, project: Option<&str>, how: &str)
         key(session_id),
         json!({"project": project, "how": how}).to_string(),
     );
+    // Un canal peut recevoir un renommage pendant la transaction de rattachement.
+    // Tester à nouveau sous le verrou du rédacteur.
+    let automatic = how != "explicite";
     let _ = s
         .store
-        .write(move |tx| penelope_store::kv_set(tx, &k, &v))
+        .write(move |tx| {
+            if let Some(raw) = penelope_store::kv_get(tx, &k)? {
+                let current: Value = serde_json::from_str(&raw)?;
+                if current["how"] == "registre" || (automatic && current["how"] == "explicite") {
+                    return Ok(());
+                }
+            }
+            penelope_store::kv_set(tx, &k, &v)
+        })
         .await;
 }
 
@@ -199,4 +210,23 @@ pub async fn resolve(s: &Services, session_id: &str, user_text: &str) -> Option<
         }
     }
     None
+}
+
+/// Point d'entrée des canaux authentifiés, distinct des outils de l'agent.
+pub async fn command(s: &Services, sid: &str, p: &Value) -> anyhow::Result<Value> {
+    let arg = p["project"].as_str().unwrap_or_default().trim();
+    if let Some(cmd) = arg.strip_prefix(':') {
+        return penelope_app::personal::command(s, sid, cmd).await;
+    }
+    if !arg.is_empty() && s.personal().scope(sid).await?.key().starts_with("p:") {
+        anyhow::bail!("utiliser :lier ID ou :détacher");
+    }
+    match p.get("project").and_then(|m| m.as_str()).map(str::trim) {
+        None | Some("") => {}
+        Some("aucun" | "none" | "-") => set(s, sid, None).await,
+        Some(name) => set(s, sid, Some(name)).await,
+    }
+    let (project, how) = of_session(s, sid).await;
+    let known: Vec<String> = known(s).await.into_iter().collect();
+    Ok(json!({"session": sid, "project": project, "how": how, "known": known}))
 }

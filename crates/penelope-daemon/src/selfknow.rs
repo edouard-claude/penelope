@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 /// dollars n'y veut rien dire — un abonnement ne facture pas l'appel —, c'est le quota
 /// qui borne. Servi par `Admin::codex_view`.
 pub async fn codex_view(s: &Services, cfg: &penelope_kernel::config::Config) -> Value {
+    if cfg.models.routing.hybrid.is_some() {
+        return penelope_app::inference::plan::summary(s);
+    }
     let status = penelope_ops::codex_auth::status(s).ok().flatten();
     let quota = penelope_ops::codex_quota::snapshot(s).await;
     json!({

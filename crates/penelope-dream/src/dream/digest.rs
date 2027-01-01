@@ -242,29 +242,6 @@ pub async fn digest_text(
             }
         ));
     }
-    let runs = s.runs.list(None, 50).await?;
-    let (mut done, mut blocked, mut running) = (0, 0, 0);
-    for r in &runs {
-        match r.state.as_str() {
-            // Par son nom : le rêve ne dépend pas de `penelope-workflow` (T26).
-            "done" => done += 1,
-            "blocked" => blocked += 1,
-            "running" | "paused" => running += 1,
-            _ => {}
-        }
-    }
-    if done + blocked + running > 0 {
-        t.push_str(&format!(
-            "\n🔧 Runs récents : {done} terminé(s), {blocked} bloqué(s), {running} en cours{}\n",
-            match (
-                blocked > 0,
-                crate::helpers::deep_link(s, "runs_stuck").await
-            ) {
-                (true, Some(link)) => format!(" · [reprendre]({link})"),
-                _ => String::new(),
-            }
-        ));
-    }
     if let Some(w) = crate::vault_git::warning(s) {
         t.push_str(&format!("\n⚠️ {w}\n"));
     }

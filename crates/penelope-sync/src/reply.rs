@@ -2,9 +2,7 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-pub const GUIDE: &str = r##"Dans le compagnon, réponds normalement en texte. Si l'utilisateur demande de concevoir ou modifier un workflow, produis uniquement un brouillon JSON sans lancer d'outil, indices de 1 à N, destination 0 = fin :
-{"kind":"workflow","name":"Titre","steps":[{"name":"Étape","prompt":"Instruction précise","next":2},{"name":"Valider","prompt":"Accepter ?","choices":["Accepter","Corriger"],"next":0,"otherwise":1}]}
-1 à 40 étapes, deux choix et otherwise seulement aux décisions, Chaque étape doit être accessible depuis 1 et pouvoir atteindre 0. Si validation finale, Accepter mène directement à 0 et Corriger revient à la rédaction. Ne crée aucune étape Fin. Pour créer un widget ou graphique, produis uniquement un objet JSON :
+pub const GUIDE: &str = r##"Dans le compagnon, réponds normalement en texte. Pour créer un widget ou graphique, produis uniquement un objet JSON :
 {"kind":"widget","name":"Titre","value":50,"layers":[{"kind":"rect","x":25,"y":45,"w":260,"h":24,"color":"#9581fc","bind":"width"},{"kind":"text","x":25,"y":30,"text":"Libellé {value}"}]}
 Zone 360 par 230, origine en haut à gauche. 200 formes maximum, rect, circle (w rayon), line (w,h déplacements), text. bind facultatif width ou height multiplie la dimension par value/100. Utilise les données réelles. Aucun code. Ne prétends pas avoir exécuté un brouillon."##;
 const PREFIX: &str = "\u{1e}penelope.v1:";

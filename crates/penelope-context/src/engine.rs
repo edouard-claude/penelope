@@ -232,7 +232,11 @@ impl ContextEngine {
         model_id: &str,
         anthropic_cache: bool,
     ) -> penelope_store::Result<TurnContext> {
-        let entries = self.history.load(session_id, 0).await?;
+        let floor = self.history.project_floor(session_id).await?;
+        let entries = self
+            .history
+            .load(session_id, if floor == 0 { 0 } else { floor + 1 })
+            .await?;
         Ok(self.build_from_entries(&entries, tiers, params, model_id, anthropic_cache))
     }
 
@@ -357,8 +361,13 @@ impl ContextEngine {
         force: bool,
         cap: Option<u64>,
     ) -> penelope_store::Result<Result<SummaryJob, NothingToSummarise>> {
-        let entries = self.history.load(session_id, 0).await?;
-        let active = self.lcm.active_nodes(session_id).await?;
+        let floor = self.history.project_floor(session_id).await?;
+        let entries = self
+            .history
+            .load(session_id, if floor == 0 { 0 } else { floor + 1 })
+            .await?;
+        let mut active = self.lcm.active_nodes(session_id).await?;
+        active.retain(|n| floor == 0 || n.from_seq.is_some_and(|x| x > floor));
         let covered_to = active.iter().filter_map(|n| n.to_seq).max().unwrap_or(0);
 
         // Reprise : un nœud publié juste avant un arrêt brutal, sans que ses messages
@@ -515,8 +524,13 @@ impl ContextEngine {
         session_id: &str,
         params: &CompactionParams,
     ) -> penelope_store::Result<Vec<ChatMessage>> {
-        let entries = self.history.load(session_id, 0).await?;
-        let nodes = self.lcm.active_nodes(session_id).await?;
+        let floor = self.history.project_floor(session_id).await?;
+        let entries = self
+            .history
+            .load(session_id, if floor == 0 { 0 } else { floor + 1 })
+            .await?;
+        let mut nodes = self.lcm.active_nodes(session_id).await?;
+        nodes.retain(|n| floor == 0 || n.from_seq.is_some_and(|x| x > floor));
         let covered_to = nodes.iter().filter_map(|n| n.to_seq).max().unwrap_or(0);
 
         let mut out = Vec::new();

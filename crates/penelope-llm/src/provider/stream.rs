@@ -53,6 +53,7 @@ pub(crate) async fn stream_from_response(
     cancel: CancelToken,
     provider: String,
     idle: std::time::Duration,
+    permit: Option<crate::admission::Permit>,
     mut acc: Box<dyn EventAccumulator>,
 ) -> Result<ChunkStream> {
     let status = resp.status().as_u16();
@@ -75,6 +76,7 @@ pub(crate) async fn stream_from_response(
 
     let (tx, rx) = mpsc::channel::<StreamChunk>(64);
     tokio::spawn(async move {
+        let _permit = permit;
         let mut decoder = SseDecoder::new();
         let mut bytes = resp.bytes_stream();
         let mut finished = false;
@@ -84,6 +86,9 @@ pub(crate) async fn stream_from_response(
             // L'annulation est vérifiée même quand rien n'arrive (modèle qui réfléchit) :
             // couper la connexion arrête la génération, et sa facturation, chez les
             // providers qui le supportent.
+            if tx.is_closed() {
+                return;
+            }
             let next = match tokio::time::timeout(CANCEL_POLL, bytes.next()).await {
                 Err(_) => {
                     if cancel.is_cancelled() {

@@ -7,6 +7,9 @@
 use crate::{PlatformError, Result};
 use std::path::{Path, PathBuf};
 
+mod v2;
+pub use v2::{connect_v2, open_v2};
+
 /// L'identité de synchronisation reste privée, même avec une ancienne liste explicite.
 pub const SYNC_PRIVATE: [&str; 2] = [
     "~/Library/Application Support/PenelopeSync",
@@ -92,7 +95,6 @@ pub trait Directories: Send + Sync {
             "artifacts",
             "vault",
             "skills",
-            "workflows",
             "templates",
             "mcp.d",
             "hooks.d",
@@ -136,9 +138,6 @@ pub trait Directories: Send + Sync {
     /// Skills livrées avec le binaire, réécrites à chaque chargement.
     fn bundled_skills(&self) -> PathBuf {
         self.state().join("skills-bundled")
-    }
-    fn workflows(&self) -> PathBuf {
-        self.data().join("workflows")
     }
     fn templates(&self) -> PathBuf {
         self.data().join("templates")
@@ -236,7 +235,7 @@ const RESERVED: &[&str] = &[
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Valide un slug de fichier (vault, skills, workflows) : `[a-z0-9-]`, ≤ 64, non réservé.
+/// Valide un slug de fichier (vault, skills) : `[a-z0-9-]`, ≤ 64, non réservé.
 pub fn validate_slug(slug: &str) -> Result<()> {
     if slug.is_empty() {
         return Err(PlatformError::InvalidSlug("slug vide".into()));
@@ -387,10 +386,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = RootedDirs::new(tmp.path());
         d.ensure_all().unwrap();
+        assert!(!d.data().join("workflows").exists());
         for p in [
             "data/vault",
             "data/skills",
-            "data/workflows",
             "data/templates",
             "data/mcp.d",
             "data/hooks.d",

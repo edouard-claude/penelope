@@ -181,7 +181,6 @@ async fn a_turn_over_the_threshold_compacts_in_the_background() {
         .catalog
         .upsert(vec![ModelInfo::minimal(&main, "deepseek", 40_000)]);
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Je reprends où nous en étions.");
     p.reply(SUMMARY);
     d.enqueue_message(&sid, "on continue ?", &Origin::Cli, None)
@@ -211,7 +210,7 @@ async fn a_turn_over_the_threshold_compacts_in_the_background() {
         1,
         "le résumé est attribué au tour qui l'a déclenché"
     );
-    assert_eq!(by_turn[0].calls, 3, "classifieur, réponse, résumé");
+    assert_eq!(by_turn[0].calls, 2, "réponse, résumé");
 }
 
 /// Issue #18 : sur une fenêtre de 1,3 M, le plafond `max_prompt_tokens` suffit à
@@ -232,7 +231,6 @@ async fn max_prompt_tokens_compacts_a_huge_window_in_the_background() {
     })
     .unwrap();
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Je reprends où nous en étions.");
     p.reply(SUMMARY);
     d.enqueue_message(&sid, "on continue ?", &Origin::Cli, None)
@@ -270,7 +268,6 @@ async fn max_prompt_tokens_compacts_a_huge_window_in_the_background() {
 async fn a_proven_overflow_compacts_then_retries_once() {
     let (_dir, d, p) = daemon().await;
     let sid = long_session(&d).await;
-    p.reply(r#"{"complexity":"medium"}"#);
     p.push(Scripted::ContextOverflow);
     p.reply(SUMMARY);
     p.reply("C'est reparti.");
@@ -305,9 +302,7 @@ async fn a_proven_overflow_compacts_then_retries_once() {
     );
 
     // Un second dépassement dans le même tour n'entraîne pas de boucle : une seule
-    // compaction, puis l'échec est dit. La compaction est une frontière : le message
-    // suivant repasse par le classifieur (#82).
-    p.reply(r#"{"complexity":"medium"}"#);
+    // compaction, puis l'échec est dit.
     p.push(Scripted::ContextOverflow);
     p.reply(SUMMARY);
     p.push(Scripted::ContextOverflow);
@@ -352,7 +347,6 @@ async fn the_billed_prompt_size_requests_a_background_compaction() {
         ..Default::default()
     });
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply("Je reprends où nous en étions.");
     p.reply(SUMMARY);
     d.enqueue_message(&sid, "on continue ?", &Origin::Cli, None)
@@ -433,7 +427,6 @@ async fn a_cold_session_is_compacted_before_the_model_call() {
         .unwrap();
     clock.advance_ms(3 * 3_600_000);
 
-    p.reply(r#"{"complexity":"medium"}"#);
     p.reply(SUMMARY);
     p.reply("Me revoilà.");
     d.enqueue_message(&sid, "on reprend ?", &Origin::Cli, None)

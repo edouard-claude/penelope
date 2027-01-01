@@ -7,6 +7,7 @@
   "response": {
     "result": {
       "provider": "string",
+      "conversational": "bool",
       "status": "null",
       "enabled": "bool"
     }

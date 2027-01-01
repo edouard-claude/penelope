@@ -25,7 +25,7 @@ async fn schedule(g: &TelegramGateway, origin: Option<Value>) -> String {
         .services
         .schedules
         .create(
-            penelope_workflow::TriggerKind::Cron,
+            penelope_kernel::schedules::TriggerKind::Cron,
             json!({"expr": "0 9 * * *"}),
             target,
             json!({}),

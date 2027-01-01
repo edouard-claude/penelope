@@ -141,14 +141,6 @@ impl TelegramGateway {
             let _ = self.bot.edit_markup(chat_id, message_id, None).await;
             return self.retry_clicked(action, chat_id).await;
         }
-        if let ClickOutcome::Accepted(action) = &outcome
-            && action.action == k::CHOICE
-            && action.args.get("visit").is_some()
-        {
-            return self
-                .workflow_choice_clicked(callback_id, action, chat_id, topic_id, message_id)
-                .await;
-        }
         // `answerCallbackQuery` d'abord : Telegram attend une réponse sous une seconde.
         let notice = match &outcome {
             ClickOutcome::Accepted(_) => None,
@@ -253,7 +245,6 @@ impl TelegramGateway {
             }
             k::DENY => {
                 let _ = self.bot.edit_markup(chat_id, message_id, None).await;
-                // « Pas encore » d'un lancement de workflow porte sa raison (issue #35).
                 let reason = action.args["reason"].as_str().map(String::from);
                 self.finalize_decision(
                     &approval_id,
@@ -408,7 +399,6 @@ impl TelegramGateway {
         // rien rejouer (#219).
         let first = decided.recorded() && a.decided_via.as_deref() == Some("telegram");
         let checkpoint = a.payload["checkpoint"].as_bool() == Some(true);
-        let launch = a.subject == "workflow_start";
         let effect = a.kind == penelope_hitl::ApprovalKind::EffectUnknown;
         let note = match (first, a.state) {
             (true, _) if effect => match decision.choice.as_str() {
@@ -425,8 +415,6 @@ impl TelegramGateway {
             ),
             (true, ApprovalState::Approved) if checkpoint => "▶️ Je continue.".to_string(),
             (true, _) if checkpoint => "⏹ Tour arrêté.".to_string(),
-            (true, ApprovalState::Approved) if launch => "▶️ Je lance.".to_string(),
-            (true, _) if launch => "⏸ Pas encore : on continue d'en parler.".to_string(),
             (true, ApprovalState::Approved) => format!("✅ {} : `{}`.", decision.choice, a.subject),
             (true, _) => format!("❌ Refusé : `{}`.", a.subject),
         };
@@ -456,11 +444,10 @@ impl TelegramGateway {
         {
             return Some((chat, v["topic_id"].as_i64()));
         }
-        if let Some(run_id) = a.run_id.as_deref()
-            && let Some(destination) =
-                penelope_orchestrator::workflow::origin_of(&self.daemon.services, run_id)
-                    .await
-                    .telegram_chat()
+        if let (Some(id), Some(sid)) = (&a.run_id, &a.session_id)
+            && let Some(m) = penelope_app::mission::load(s, sid).await
+            && m.public_id().as_ref() == Some(id)
+            && let Some(destination) = m.origin().telegram_chat()
         {
             return Some(destination);
         }

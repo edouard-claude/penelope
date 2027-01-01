@@ -111,14 +111,14 @@ UPDATE_CA_MATRIX=1 cargo test -p penelope-evals --test ca_matrix
 | CA 10.3 | Fallback chain is used on transient failure | `crates/penelope-llm/src/router/tests.rs` |
 | CA 10.4 | Daily budget exceeded is detected | `crates/penelope-kernel/src/budget/tests.rs` |
 
-## §12. Workflows, triggers et jobs
+## §12. Missions, archives, déclencheurs et jobs
 
 | CA | Test | Fichier |
 |---|---|---|
 | CA 12.1 | Ticket to deploy runs end to end and survives restarts | `crates/penelope-gateway-telegram/src/ticket_to_deploy_e2e.rs` |
-| CA 12.2 | Runs are recovered at their current step | `crates/penelope-workflow/src/runs/tests.rs` |
-| CA 12.3 | Invalid file is rejected and previous stays | `crates/penelope-workflow/src/registry.rs` |
-| CA 12.4 | Poll fires once per item | `crates/penelope-workflow/src/schedules/tests.rs` |
+| CA 12.2 | Runs are recovered at their current step | `crates/penelope-evals/tests/resilience.rs` |
+| CA 12.3 | Invalid file is rejected and previous stays | `crates/penelope-evals/tests/hot_reload.rs` |
+| CA 12.4 | Poll fires once per item | `crates/penelope-kernel/src/schedules/tests.rs` |
 | CA 12.5 | Workflows reload and reject without losing the previous version | `crates/penelope-evals/tests/hot_reload.rs` |
 
 ## §13. Sécurité

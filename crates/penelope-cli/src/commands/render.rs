@@ -93,7 +93,7 @@ pub(super) fn render_schedule_list(v: &Value) -> String {
                 .as_str()
                 .or(t["prompt"].as_str())
                 .or(t["template"].as_str())
-                .or(t["workflowId"].as_str())
+                .or(t["workflowId"].as_str()) // Affichage seul des cibles V1 inertes.
                 .unwrap_or("")
                 .chars()
                 .take(40)
@@ -105,56 +105,6 @@ pub(super) fn render_schedule_list(v: &Value) -> String {
                 "quoi": quoi,
                 "vers": s["destination"].as_str().unwrap_or(""),
                 "prochain": s["next_run"].as_str().unwrap_or(""),
-            })
-        })
-        .collect();
-    output::table(&rows)
-}
-
-/// `penelope wf runs` : un run par ligne, avec sa consommation face à chacun de ses
-/// plafonds (#337).
-pub(super) fn render_run_list(v: &Value) -> String {
-    let list = v.as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return "Aucun run.".into();
-    }
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r["id"],
-                "workflow": r["workflow_id"],
-                "état": r["state"],
-                "étape": r["current_step"].as_str().unwrap_or("-"),
-                "liste": r["progress"].as_str().unwrap_or(""),
-                "budget": r["budget"].as_str().unwrap_or(""),
-            })
-        })
-        .collect();
-    output::table(&rows)
-}
-
-/// `penelope wf worktrees` (#397) : la liste, ou ce que `prune` a fait de chacun.
-pub(super) fn render_worktrees(v: &Value) -> String {
-    let list = v.as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return "Aucun worktree de run.".into();
-    }
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|w| {
-            let detail = match (w["outcome"].as_str(), w["dirty"].as_bool()) {
-                (Some(o), _) => o.to_string(),
-                (None, Some(true)) => "modifications non commitées".into(),
-                (None, Some(false)) => "propre".into(),
-                (None, None) => "absent".into(),
-            };
-            json!({
-                "run": w["run"],
-                "état": w["state"].as_str().unwrap_or("-"),
-                "branche": w["branch"].as_str().unwrap_or("-"),
-                "chemin": w["path"],
-                "": detail,
             })
         })
         .collect();
@@ -245,32 +195,7 @@ pub(super) fn render_model_list(v: &Value) -> String {
             )
         };
         out.push_str("\n\nRoutage\n");
-        if r["classifier"].as_bool().unwrap_or(false) {
-            out.push_str(&format!(
-                "adaptatif, classifieur {}\n  simple    → {}\n  ordinaire → {}\n  difficile → {}\n",
-                r["classifier_model"].as_str().unwrap_or("?"),
-                step("low"),
-                step("medium"),
-                step("high")
-            ));
-            out.push_str("tout sur main : penelope config set models.routing.classifier false");
-        } else {
-            out.push_str(&format!(
-                "fixe : tout passe par {}\nadaptatif : penelope config set models.routing.classifier true",
-                step("default")
-            ));
-        }
-        if let Some(fb) = r["fallback"].as_object().filter(|f| !f.is_empty()) {
-            out.push_str("\nreplis sur panne :");
-            for (from, to) in fb {
-                let to: Vec<&str> = to
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-                    .unwrap_or_default();
-                out.push_str(&format!(" {from} → {} ;", to.join(", ")));
-            }
-            out.pop();
-        }
+        out.push_str(&format!("fixe · profil {}\nAucune bascule distante automatique. Cible du fil avec penelope session model status",step("default")));
     }
     if let Some(m) = v["models"].as_array().filter(|m| !m.is_empty()) {
         out.push_str("\n\nCatalogue\n");

@@ -20,7 +20,8 @@ const CHECK_TAIL: usize = 6_000;
 /// Ce que rend une vérification.
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
-    Green,
+    /// HEAD local observé avant et après le contrôle, si le dossier est un dépôt.
+    Green(Option<String>),
     /// Rouge, avec la fin de sa sortie.
     Red(String),
     /// Interrompue avant son verdict : arrêt du propriétaire, blocage, arrêt du daemon.
@@ -62,12 +63,14 @@ pub(super) async fn verify(s: &Services, m: &Mission, check: &str) -> Verdict {
         return Verdict::Interrupted;
     }
     let checked = match &m.host {
-        Some(host) => remote(s, host, check, m.cwd.as_deref(), &cancel).await,
+        Some(host) => remote(s, host, check, m.cwd.as_deref(), &cancel)
+            .await
+            .map(|()| None),
         None => local(s, check, m.cwd.as_deref(), &cancel).await,
     };
     match checked {
         _ if cancel.is_cancelled() => Verdict::Interrupted,
-        Ok(()) => Verdict::Green,
+        Ok(head) => Verdict::Green(head),
         Err(output) => Verdict::Red(output),
     }
 }
@@ -161,10 +164,10 @@ pub fn remote_request(
     }
 }
 
-/// Lance la vérification, sans bac à sable (la commande est celle du propriétaire) ;
+/// Lance la vérification dans le profil du shell ;
 /// `Err` porte la fin de sa sortie.
 pub async fn run_check(s: &Services, check: &str, cwd: Option<&str>) -> Result<(), String> {
-    local(s, check, cwd, &CancelToken::new()).await
+    local(s, check, cwd, &CancelToken::new()).await.map(|_| ())
 }
 
 async fn local(
@@ -172,7 +175,7 @@ async fn local(
     check: &str,
     cwd: Option<&str>,
     cancel: &CancelToken,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     // Revérifié à chaque lancement : un lien posé depuis le départ ne le sort pas des
     // workspaces (TOCTOU, revue de sécurité du 14/10).
     let cwd = match cwd {
@@ -186,6 +189,12 @@ async fn local(
     // ouvert (dépendances d'un `cargo test`), les lectures refusées restent refusées.
     let cfg = s.config.config();
     let dir = cwd.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let head = match cwd.as_deref() {
+        Some(path) if path.join(".git").try_exists().map_err(|e| e.to_string())? => {
+            Some(revision(s, path).await?)
+        }
+        _ => None,
+    };
     let profile = penelope_tools::shell::profile_with_denied_reads(
         &cfg.sandbox.default_profile,
         &dir,
@@ -207,7 +216,12 @@ async fn local(
     .await
     .map_err(|e| format!("vérification impossible : {e}"))?;
     if out.exit_code == 0 {
-        return Ok(());
+        if let Some(before) = &head
+            && revision(s, &dir).await? != *before
+        {
+            return Err("HEAD a changé pendant la vérification, résultat périmé".into());
+        }
+        return Ok(head);
     }
     let text = format!("{}{}", out.stdout, out.stderr);
     let chars: Vec<char> = text.chars().collect();
@@ -215,4 +229,13 @@ async fn local(
         .iter()
         .collect();
     Err(format!("code {}\n{tail}", out.exit_code))
+}
+
+async fn revision(s: &Services, dir: &std::path::Path) -> Result<String, String> {
+    let output = super::worktree::git(s, dir, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let hash = output.trim();
+    if !matches!(hash.len(), 40 | 64) || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("révision Git illisible".into());
+    }
+    Ok(hash.to_owned())
 }

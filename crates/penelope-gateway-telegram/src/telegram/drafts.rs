@@ -41,12 +41,7 @@ pub(crate) struct StopReport {
     pub queued: usize,
     pub burst: usize,
     pub sessions: usize,
-    /// Runs mis en pause.
-    pub paused: usize,
-    /// Runs laissés ouverts, nommés : ils ne sont pas annulés à la place du propriétaire.
-    pub left: Vec<String>,
-    /// Tous les runs ouverts du chat : identifiant et état.
-    pub open: Vec<(String, String)>,
+    pub stopped: usize,
     /// Ingestions de documents en cours (issue #155).
     pub ingests: usize,
     /// Celles que `/stop tout` vient d'interrompre.
@@ -60,9 +55,13 @@ pub(crate) struct StopReport {
 impl StopReport {
     pub(crate) fn render(&self) -> String {
         let mut note = match (self.running, self.queued) {
-            // « Rien à arrêter » seulement quand il n'y a vraiment rien : un run ouvert
-            // compte, quel que soit son état.
-            (false, 0) if self.open.is_empty() && self.ingests == 0 && self.cancelled_jobs == 0 => {
+            (false, 0)
+                if self.stopped == 0
+                    && self.sessions == 0
+                    && self.burst == 0
+                    && self.ingests == 0
+                    && self.cancelled_jobs == 0 =>
+            {
                 "Rien à arrêter.".to_string()
             }
             (false, 0) => "⏹ Aucun tour en cours.".to_string(),
@@ -82,11 +81,8 @@ impl StopReport {
                 self.sessions
             ));
         }
-        if self.paused > 0 {
-            note.push_str(&format!(
-                " {} run(s) de workflow mis en pause.",
-                self.paused
-            ));
+        if self.stopped > 0 {
+            note.push_str(&format!(" {} mission(s) arrêtée(s).", self.stopped));
         }
         if self.cancelled_ingests > 0 {
             note.push_str(&format!(
@@ -100,36 +96,10 @@ impl StopReport {
                 self.cancelled_jobs
             ));
         }
-        if !self.left.is_empty() {
+        if !self.tout && self.ingests > 0 {
             note.push_str(&format!(
-                "\n\nRun(s) laissé(s) ouvert(s) : {}. Ils ne sont pas annulés à ta place : \
-                 `/run cancel <id>` pour en finir, la carte du run pour réessayer ou passer \
-                 l'étape.",
-                self.left.join(", ")
-            ));
-        }
-        // Ne promettre que ce qui est fait : l'ingestion n'était pas interrompue malgré la
-        // phrase qui l'annonçait, et les runs ouverts n'étaient pas nommés.
-        if !self.tout && (!self.open.is_empty() || self.ingests > 0) {
-            let mut rest: Vec<String> = Vec::new();
-            if !self.open.is_empty() {
-                rest.push(format!(
-                    "{} run(s) ouvert(s) ({})",
-                    self.open.len(),
-                    self.open
-                        .iter()
-                        .map(|(id, st)| format!("`{id}` {st}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if self.ingests > 0 {
-                rest.push(format!("{} ingestion(s) de document", self.ingests));
-            }
-            note.push_str(&format!(
-                "\n\nContinue : {}. `/stop tout` met en pause ce qui tourne, interrompt les \
-                 ingestions et nomme le reste.",
-                rest.join(", ")
+                "\n\nContinue : {} ingestion(s) de document. /stop tout interrompt les ingestions.",
+                self.ingests
             ));
         }
         note

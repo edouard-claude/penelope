@@ -22,9 +22,6 @@ impl TelegramGateway {
             message_id: None,
         };
         Ok(match op {
-            "wf.run" | "wf.plan.go" | "run.pause" | "run.resume" | "run.retry" | "run.cancel" => {
-                return self.perform_run(chat_id, topic_id, op, p).await;
-            }
             "burst.one" | "burst.ingest" | "burst.each" | "burst.drop" => {
                 return self.perform_burst(chat_id, topic_id, op, p).await;
             }
@@ -192,110 +189,6 @@ impl TelegramGateway {
                 }
             }
             "noop" => Done::quiet("Annulé"),
-            other => Done::quiet(format!("Opération inconnue : {other}")),
-        })
-    }
-
-    /// Workflows : lancer, approuver un plan, piloter un run.
-    async fn perform_run(
-        &self,
-        chat_id: i64,
-        topic_id: Option<i64>,
-        op: &str,
-        p: &Value,
-    ) -> anyhow::Result<Done> {
-        let d = &self.daemon;
-        let s = &d.services;
-        let str_of = |key: &str| p[key].as_str().unwrap_or_default().to_string();
-        Ok(match op {
-            "wf.run" => {
-                let id = str_of("id");
-                let entry = s
-                    .workflows
-                    .get(&id)
-                    .ok_or_else(|| anyhow::anyhow!("workflow `{id}` introuvable"))?;
-                let title = if entry.metadata.name.is_empty() {
-                    id.clone()
-                } else {
-                    entry.metadata.name.clone()
-                };
-                self.run_by_conversation(chat_id, topic_id, 0, &entry, "")
-                    .await?;
-                Done::quiet(format!("Plan de « {title} » en préparation"))
-            }
-            "wf.plan.go" => {
-                let session = str_of("session");
-                let version = p["version"]
-                    .as_u64()
-                    .ok_or_else(|| anyhow::anyhow!("version manquante"))?;
-                let origin = penelope_app::bus::Origin::Telegram {
-                    chat_id,
-                    topic_id,
-                    message_id: None,
-                };
-                // Une carte d'avant l'empreinte (0.17.56) ne porte que la version : elle
-                // ne vaut que pour la révision courante de ce numéro.
-                let fingerprint = match p["fingerprint"].as_str() {
-                    Some(f) => f.to_string(),
-                    None => penelope_workflow::plan::PlanStore::new(s.store.clone())
-                        .get(&session)
-                        .await?
-                        .filter(|draft| draft.plan.version() == version)
-                        .map(|draft| draft.fingerprint())
-                        .unwrap_or_default(),
-                };
-                let launched = penelope_orchestrator::workflow::go_plan(
-                    &penelope_daemon::workflow::context_of(d),
-                    &session,
-                    version,
-                    &fingerprint,
-                    &origin,
-                )
-                .await
-                .map_err(anyhow::Error::msg)?;
-                let plan = &launched.draft.plan;
-                let verb = if launched.created {
-                    "lancé"
-                } else {
-                    "déjà lancé"
-                };
-                Done::note(
-                    "Plan approuvé",
-                    format!(
-                        "✅ Plan v{} de « {} » approuvé : run `{}` {verb}. Une carte d'OK \
-                         suivra chaque phase ; `/stop` l'arrête.",
-                        plan.version(),
-                        plan.goal(),
-                        launched.run.id,
-                    ),
-                )
-            }
-            "run.pause" | "run.resume" | "run.retry" | "run.cancel" => {
-                let run = str_of("run");
-                let control = match op {
-                    "run.pause" => penelope_workflow::Control::Pause,
-                    "run.resume" => penelope_workflow::Control::Resume,
-                    "run.retry" => penelope_workflow::Control::RetryStep,
-                    _ => penelope_workflow::Control::Cancel,
-                };
-                let revision = if op == "run.retry" {
-                    Some(
-                        p["revision"]
-                            .as_i64()
-                            .ok_or_else(|| anyhow::anyhow!("carte de relance périmée"))?,
-                    )
-                } else {
-                    None
-                };
-                let state = penelope_orchestrator::workflow::control_at(
-                    &penelope_daemon::workflow::context_of(d),
-                    &run,
-                    &control,
-                    revision,
-                )
-                .await?;
-                Done::toast(format!("Run {} : {}", run, state.as_str()))
-            }
             other => Done::quiet(format!("Opération inconnue : {other}")),
         })
     }

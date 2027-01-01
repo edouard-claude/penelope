@@ -93,7 +93,10 @@ pub async fn turn_tools(
     boundary: bool,
 ) -> Vec<penelope_llm::ToolDef> {
     let discovered = exposed_for_turn(s, session_id).await;
-    if !boundary && let Some(tools) = penelope_app::frozen_tools::frozen(s, session_id).await {
+    if !boundary
+        && s.config.config().models.routing.hybrid.is_none()
+        && let Some(tools) = penelope_app::frozen_tools::frozen(s, session_id).await
+    {
         return tools;
     }
     let mut tools = crate::executor::chat_tool_defs(&discovered);
@@ -105,6 +108,8 @@ pub async fn turn_tools(
             }
         }
     }
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools.dedup_by(|a, b| a.name == b.name);
     penelope_app::frozen_tools::freeze(s, session_id, &tools).await;
     tools
 }
