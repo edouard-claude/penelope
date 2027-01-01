@@ -187,6 +187,10 @@ fn receive(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             other => other.map_err(|e| ("lecture", transport(&e)))?,
         };
+        // A socket may return data after its deadline when the caller was descheduled.
+        if whole && clock() >= limit {
+            return Err(("lecture", DEADLINE));
+        }
         if count == 0 {
             return Err(("lecture", DISCONNECTED));
         }
@@ -243,9 +247,12 @@ fn send(mut socket: UnixStream, packet: &Value, limit: Duration, trace: &Trace) 
     if reply["id"] != 1
         || reply["jsonrpc"] != "2.0"
         || reply.get("result").is_some() == reply.get("error").is_some()
-        || (doctor && reply.get("result").is_some_and(|v| !v.is_array()))
+        || (doctor && reply.get("result").is_some_and(|v| !valid_checks(v)))
         || (reply.get("error").is_some()
-            && (!reply["error"]["code"].is_number() || !reply["error"]["message"].is_string()))
+            && (!reply["error"]["code"]
+                .as_i64()
+                .is_some_and(|n| i32::try_from(n).is_ok())
+                || !reply["error"]["message"].is_string()))
     {
         return Err(fault(("enveloppe", INVALID)));
     }
@@ -258,6 +265,19 @@ fn send(mut socket: UnixStream, packet: &Value, limit: Duration, trace: &Trace) 
         },
     );
     Ok(reply)
+}
+
+// Keep the host independent of the kernel while checking the DoctorCheck wire format.
+fn valid_checks(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.iter().all(|item| {
+            ["id", "label", "detail", "severity"]
+                .iter()
+                .all(|k| item[k].is_string())
+                && item["ok"].is_boolean()
+                && (item["fix"].is_null() || item["fix"].is_string())
+        })
+    })
 }
 
 fn decode(method: &str, mut reply: Value) -> Result<Value, Failure> {

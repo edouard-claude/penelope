@@ -77,3 +77,7 @@ regex.workspace = true
 base64.workspace = true
 uuid = {version="1",features=["v5"]}
 toml.workspace = true
+
+[dev-dependencies]
+# Horloge simulée du flux local de l’Atelier (#548).
+tokio = { workspace = true, features = ["test-util"] }

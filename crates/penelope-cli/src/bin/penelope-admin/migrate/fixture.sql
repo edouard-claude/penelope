@@ -8,9 +8,9 @@
     create table effects(id,kind,state,attempts,created_at,updated_at);
     insert into effects values ('one','notify','completed',1,'2021','2021'),('two','send','unknown',1,'2021','2021');
     create table workflow_runs(id,state,started_at,finished_at);
-    create table mcp_servers(name,transport,state,tool_count,calls);
+    create table mcp_servers(name,transport,state,tool_count,calls,config);
     create table approval_requests(id,kind,risk,state,created_at,decided_at);
-    create table policies(id,scope,decision,created_at,hits,revoked_at);
+    create table policies(id,scope,decision,created_at,hits,revoked_at,tool,server,arg_match,window,window_ref);
     create table skills(name,version,body_hash,updated_at,valid);
     create table sessions(id,kind,title,created_at,updated_at,parent_id,state,closed_at,tg_topic_id);
     insert into sessions values ('s_01234567890123456789012345','chat','Test','2021','2021',null,'active',null,null);

@@ -92,8 +92,59 @@ pub async fn chat(
     start: Instant,
     update: impl Fn(Phase),
 ) -> Result<Vec<u8>> {
-    let state = dir.join("../Penelope/state");
-    let owner = dir.metadata()?.uid();
+    let reply = stream(
+        &dir.join("../Penelope"),
+        session,
+        prompt,
+        start,
+        update,
+        Client::Sync(dir.metadata()?.uid()),
+    )
+    .await?;
+    Ok(serde_json::to_vec(&reply)?)
+}
+
+enum Client {
+    Sync(u32),
+    Local,
+}
+
+/// A direct local message keeps the same owner semantics as chat.send.
+pub async fn local_chat(root: &Path, session: &str, text: &str) -> Result<Value> {
+    stream(root, session, text, Instant::now(), |_| {}, Client::Local).await
+}
+
+async fn stream(
+    root: &Path,
+    session: &str,
+    text: &str,
+    start: Instant,
+    update: impl Fn(Phase),
+    client: Client,
+) -> Result<Value> {
+    let socket = timeout_at(start + FIRST_PROGRESS, connect(root, session, text, client))
+        .await
+        .map_err(|_| StreamTimeout {
+            reason: ChatTimeout::FirstProgress,
+            last: None,
+            mcp_calls: 0,
+            elapsed: start.elapsed(),
+        })??;
+    update(Phase::Thinking);
+    read_reply(socket, start, update).await
+}
+
+async fn connect(
+    root: &Path,
+    session: &str,
+    prompt: &str,
+    client: Client,
+) -> Result<tokio::net::UnixStream> {
+    let state = root.join("state");
+    let owner = match client {
+        Client::Sync(uid) => uid,
+        Client::Local => root.metadata()?.uid(),
+    };
     for file in ["rpc.sock", "rpc.token"] {
         let m = state.join(file).symlink_metadata()?;
         ensure!(
@@ -113,21 +164,20 @@ pub async fn chat(
     let mut req = penelope_kernel::api::RpcRequest::new(
         1,
         "chat.stream",
-        json!({"session":session,"text":prompt,"companion":true}),
+        json!({"session":session,"text":prompt,"companion":matches!(client, Client::Sync(_))}),
     );
     req.auth = Some(auth.trim().into());
     let mut bytes = serde_json::to_vec(&req)?;
     bytes.push(b'\n');
     socket.write_all(&bytes).await?;
-    update(Phase::Thinking);
-    read_reply(socket, start, update).await
+    Ok(socket)
 }
 
 async fn read_reply(
     socket: impl AsyncReadExt + Unpin,
     start: Instant,
     update: impl Fn(Phase),
-) -> Result<Vec<u8>> {
+) -> Result<Value> {
     let mut bytes = Vec::new();
     let mut input = BufReader::new(socket);
     let mut deadline = start + FIRST_PROGRESS;
@@ -158,11 +208,34 @@ async fn read_reply(
         }
         line.map_err(|_| expired())??;
         ensure!(bytes.last() == Some(&b'\n'), "flux incomplet");
-        let packet: Value = serde_json::from_slice(&bytes)?;
+        let mut packet: Value = serde_json::from_slice(&bytes)?;
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
         if packet["id"] == 1 {
-            ensure!(packet["result"].is_object(), "tour refusé");
-            return Ok(serde_json::to_vec(&packet["result"])?);
+            ensure!(
+                packet["result"].is_object() && packet.get("error").is_none(),
+                "tour refusé"
+            );
+            let result = packet["result"].take();
+            let reason = result["outcome"]
+                .as_str()
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "answered"
+                            | "awaiting_approval"
+                            | "cancelled"
+                            | "failed"
+                            | "loop_aborted"
+                            | "budget_exceeded"
+                            | "call_limit"
+                    )
+                })
+                .unwrap_or("unknown");
+            eprintln!(
+                "chat.stream fin={reason} durée_ms={} dernière_progression={last:?} appels_mcp={mcp_calls}",
+                start.elapsed().as_millis()
+            );
+            return Ok(result);
         }
         if packet["method"] == "event"
             && let Some(next) = phase(&packet["params"])
@@ -251,7 +324,7 @@ async fn isolated_stream() {
 mod tests {
     use super::*;
 
-    async fn replay(events: &[(u64, &str)]) -> (u64, Result<Vec<u8>>) {
+    async fn replay(events: &[(u64, &str)]) -> (u64, Result<Value>) {
         let start = Instant::now();
         let (reader, mut writer) = tokio::io::duplex(4096);
         let stream = read_reply(reader, start, |_| {});

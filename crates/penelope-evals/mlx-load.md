@@ -51,7 +51,7 @@ par l'opérateur. Vérifier les jetons servis depuis le cache dans les résultat
 
 | Variable | Valeurs |
 | --- | --- |
-| `PENELOPE_MLX_CASE` | `calcul`, `mcp`, `code`, `all` |
+| `PENELOPE_MLX_CASE` | `calcul`, `mcp`, `code`, `all`, ou `mcp_code` sur demande |
 | `PENELOPE_MLX_MODE` | `chat`, `mission`, `concurrent`, `all` |
 | `PENELOPE_MLX_START` | `cold`, `warm`, `unknown` |
 | `PENELOPE_MLX_REPEAT` | De 2 à 100 passages par couple |
@@ -59,6 +59,10 @@ par l'opérateur. Vérifier les jetons servis depuis le cache dans les résultat
 Sans filtre, les neuf couples se suivent. Seul le premier passage bénéficie
 de l'étiquette de départ. Le premier passage de chaque autre couple a un état
 de cache inconnu. Les passages répétés portent `warm`.
+
+Le scénario supplémentaire `mcp_code` demande une fonction Rust qui restitue une valeur aléatoire après une seule lecture. Le banc compare le texte sans l’exécuter. `last_progress` indique le dernier fragment utile de chaque requête, avant la fin du flux.
+
+Pour la recette des tâches planifiées, lancer `"$BANC" --ignored --exact morning::live_morning --nocapture`. Le banc prépare quatre tâches synthétiques dans une base jetable, déclenche l’ordonnanceur, puis traite le tri et la veille tech en série, la veille générale et les agendas en parallèle. Il contrôle la réponse, la lecture unique et l’événement final de chaque session. Les mesures sur la sortie d’erreur ne contiennent ni consigne ni réponse. Ce test ne contacte aucune boîte réelle.
 
 ## Lecture du relevé
 

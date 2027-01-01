@@ -343,6 +343,7 @@ impl Admission {
             tokens,
             lock: None,
         };
+        let mut reason = Reason::CapacityUnknown;
         loop {
             let notified = self.0.notify.notified();
             if cancel.is_cancelled() {
@@ -352,15 +353,11 @@ impl Admission {
                 ));
             }
             self.measure().await;
-            let reason = self.try_admit(&mut permit, tokens, since);
             if cancel.is_cancelled() {
                 return Err(LlmError::new(
                     LlmErrorKind::Cancelled,
                     "annulé avant départ",
                 ));
-            }
-            if decide(Target::Mlx, reason, Export::Forbidden, false) == Decision::RunLocal {
-                return Ok(permit);
             }
             if since.elapsed() >= limit {
                 return Err(LlmError::new(
@@ -368,7 +365,12 @@ impl Admission {
                     format!("MLX en attente ({reason:?}), réessayer ou annuler"),
                 ));
             }
-            let _ = tokio::time::timeout(Duration::from_millis(500), notified).await;
+            reason = self.try_admit(&mut permit, tokens, since);
+            if decide(Target::Mlx, reason, Export::Forbidden, false) == Decision::RunLocal {
+                return Ok(permit);
+            }
+            let next = (Instant::now() + Duration::from_millis(500)).min(since + limit);
+            let _ = tokio::time::timeout_at(next, notified).await;
         }
     }
     fn try_admit(&self, p: &mut Permit, tokens: u64, since: Instant) -> Reason {
