@@ -501,6 +501,23 @@ mod tests {
         assert_eq!(a.status()["active_tokens"], 0);
     }
     #[tokio::test(start_paused = true)]
+    async fn a_slot_freed_at_the_deadline_cannot_start_a_request() {
+        let limit = Duration::from_secs(1800);
+        for ms in [1_799_999, 1_800_000, 1_800_001] {
+            let a = Admission::default();
+            let cancel = CancelToken::default();
+            let busy = a.acquire(1, &cancel).await.unwrap();
+            let mut next = Box::pin(a.wait(1, &cancel, limit));
+            assert!(futures::poll!(&mut next).is_pending());
+            tokio::time::advance(Duration::from_millis(ms)).await;
+            drop(busy);
+            assert_eq!(next.await.is_ok(), ms < 1_800_000);
+            assert_eq!(a.status()["queue"], 0);
+            assert_eq!(a.status()["active"], 0);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn scheduled_wait_survives_a_slow_slot_and_cancels_without_leaking() {
         let a = Admission::default();
         let c = CancelToken::default();

@@ -162,8 +162,20 @@ pub async fn call_limited(
 ) -> CliResult<Value> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+    let doctor = method == penelope_kernel::api::method::DOCTOR;
+    let start = tokio::time::Instant::now();
+    let fault = |phase: &'static str| {
+        if doctor {
+            tracing::warn!(
+                phase,
+                duration_ms = start.elapsed().as_millis() as u64,
+                "échec RPC doctor"
+            );
+        }
+    };
     let stream = penelope_platform::ipc::connect(socket)
         .await
+        .inspect_err(|_| fault("connexion"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
     let (read, mut write) = stream.into_split();
 
@@ -173,13 +185,14 @@ pub async fn call_limited(
     write
         .write_all(body.as_bytes())
         .await
+        .inspect_err(|_| fault("écriture"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
     write
         .flush()
         .await
+        .inspect_err(|_| fault("écriture"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
 
-    let doctor = method == penelope_kernel::api::method::DOCTOR;
     const MAX_DIAGNOSTIC: u64 = 8 * 1024 * 1024;
     let mut input = BufReader::new(read).take(if doctor { MAX_DIAGNOSTIC + 1 } else { u64::MAX });
     let mut line = Vec::new();
@@ -191,6 +204,7 @@ pub async fn call_limited(
         Some(limit) => match tokio::time::timeout(limit, next).await {
             Ok(result) if !doctor || started.elapsed() < limit => result,
             _ => {
+                fault("expiration en lecture");
                 return Err(CliError::DaemonUnresponsive(format!(
                     "délai de lecture de `{method}` dépassé après {} ms",
                     started.elapsed().as_millis()
@@ -199,18 +213,29 @@ pub async fn call_limited(
         },
         None => next.await,
     };
-    let n = read.map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
+    let n = read
+        .inspect_err(|_| fault("lecture"))
+        .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
     if doctor && n as u64 > MAX_DIAGNOSTIC && !line.ends_with(b"\n") {
+        fault("taille");
         return Err(CliError::Io("diagnostic trop volumineux".into()));
     }
     if n == 0 || (doctor && !line.ends_with(b"\n")) {
+        fault("rupture en lecture");
         return Err(CliError::DaemonUnreachable(
             "connexion interrompue en lecture".into(),
         ));
     }
     let reply = serde_json::from_slice(&line)
+        .inspect_err(|_| fault("décodage"))
         .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
-    settle(method, reply)
+    settle(method, reply).inspect_err(|e| {
+        fault(if matches!(e, CliError::Rpc { .. }) {
+            "refus"
+        } else {
+            "enveloppe"
+        })
+    })
 }
 
 /// Résultat d'une enveloppe. Un `result` nul est une réponse, son absence non : une
