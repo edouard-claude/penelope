@@ -7,6 +7,29 @@ Dernière mise à jour le 1er janvier 2027.
 
 ## Version 2
 
+### 2.0.1
+
+L’Atelier local V2 suit désormais la progression du flux (#548). Le premier
+événement dispose de 300 s, une pause de 180 s après rédaction ou outil coupe
+le flux et la limite totale reste de 1 800 s. Le motif d’interruption et la
+mention de réponse tronquée restent visibles après réouverture et après un
+autre tour. Aucun outil n’est relancé. Une requête modèle terminée ne garantit
+pas l’achèvement du tour qui la contient.
+
+Le compagnon et la CLI accordent 60 s à la lecture complète de `doctor` (#551).
+Ils distinguent expiration, rupture et réponse invalide, contrôlent la trame
+JSON-RPC et les lignes du diagnostic et isolent chaque tentative.
+
+Le suivi V2 distingue les exécutions en attente d’accord, reprises, terminées
+et échouées (#562). Les mesures incluent les phases interrompues. L’admission
+MLX vérifie l’échéance avant d’accorder la place. La simulation de migration
+compare aussi les définitions et les fichiers de travail et signale les
+blocages par tâche sans exposer les chemins ni les consignes.
+
+Le banc MLX couvre la rédaction après lecture et quatre tâches synthétiques.
+La recette sur le MBP M1 Pro 32 Go et la vérification des accès du profil
+migré restent à effectuer.
+
 ### 2.0.0
 
 **Installation séparée obligatoire pour passer de V1 à V2.** Conserver le

@@ -5,7 +5,7 @@ fn notes_leave_receipts_intact_and_replays_never_send_twice() -> Result<()> {
     let root = tmp.path().canonicalize()?;
     fs::create_dir(root.join("data"))?;
     let source = Connection::open(root.join(DB))?;
-    source.execute_batch("create table sessions(id,title,kind,state);create table messages(session_id,seq,role,content,sealed);insert into sessions values('test','ui-main','chat','active')")?;
+    source.execute_batch("create table sessions(id,title,kind,state);create table messages(session_id,seq,role,content,sealed,event_id);create table events(id,payload);insert into sessions values('test','ui-main','chat','active')")?;
     let mut ledger = Ledger::open(&root)?;
     fs::write(ledger.dir.join("ui-main"), "test")?;
     let ask = json!({"op":"ask","id":thread("ask"),"session":"ui-main","text":"test"});
@@ -13,7 +13,7 @@ fn notes_leave_receipts_intact_and_replays_never_send_twice() -> Result<()> {
     assert!(ledger.accept(&source, &ask)?.is_none());
     for (i, role) in ["user", "assistant"].iter().enumerate() {
         source.execute(
-            "insert into messages values('test',?,?,?,0)",
+            "insert into messages values('test',?,?,?,0,null)",
             params![
                 i as i64 + 1,
                 role,
@@ -107,5 +107,107 @@ async fn web_and_unix_return_the_same_projection_and_reject_cross_site_posts() -
     assert_eq!(serde_json::from_slice::<Value>(&body)?, projected);
     worker.abort();
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_timeout_survives_another_turn_and_restart_without_replay() -> Result<()> {
+    let tmp = tempfile::tempdir_in("/tmp")?;
+    let root = tmp.path().canonicalize()?;
+    fs::create_dir(root.join("data"))?;
+    let state = root.join("state");
+    fs::create_dir(&state)?;
+    let socket = UnixListener::bind(state.join("rpc.sock"))?;
+    fs::write(state.join("rpc.token"), "test")?;
+    for name in ["rpc.sock", "rpc.token"] {
+        fs::set_permissions(state.join(name), fs::Permissions::from_mode(0o600))?;
+    }
+    let source = Connection::open(root.join(DB))?;
+    source.execute_batch(
+        "create table sessions(id,title,kind,state);
+        create table messages(session_id,seq,role,content,sealed,event_id);
+        create table events(id,payload);
+        create table approval_requests(id,session_id,state);
+        insert into sessions values('test','ui-main','chat','active')",
+    )?;
+    let mut ledger = Ledger::open(&root)?;
+    fs::write(ledger.dir.join("ui-main"), "test")?;
+    let ask = |id: &str| json!({"op":"ask","id":thread(id),"session":"ui-main","text":"test"});
+    let append = |seq: i64, role: &str, text: &str| {
+        source.execute(
+            "insert into messages values('test',?,?,?,0,?)",
+            params![
+                seq,
+                role,
+                json!({"blocks":[{"type":"text","text":text}]}).to_string(),
+                seq
+            ],
+        )
+    };
+    let (key, sid, text) = ledger.accept(&source, &ask("a"))?.unwrap();
+    assert_eq!(ledger.projection(&source, None)?["queue"], "started");
+    let host = async {
+        let (peer, _) = socket.accept().await.unwrap();
+        let mut reader = BufReader::new(peer);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "chat.stream");
+        assert_eq!(request["params"]["companion"], false);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(301)).await;
+        tokio::time::resume();
+        assert_eq!(
+            reader.read_u8().await.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    };
+    let (reply, ()) = tokio::join!(penelope_sync::local_chat(&root, &sid, &text), host);
+    append(1, "user", "question")?;
+    append(2, "assistant", "fragment privé")?;
+    ledger.finish(&key, reply)?;
+    ledger.finish(&key, Ok(json!({"outcome":"answered"})))?;
+    let (other, _, _) = ledger.accept(&source, &ask("b"))?.unwrap();
+    append(3, "user", "suite")?;
+    append(4, "assistant", "début")?;
+    source.execute(
+        "insert into events values(4,?)",
+        [json!({"finish":"length"}).to_string()],
+    )?;
+    ledger.finish(&other, Ok(json!({"outcome":"answered"})))?;
+    let (third, _, _) = ledger.accept(&source, &ask("c"))?.unwrap();
+    append(5, "user", "accord")?;
+    source.execute(
+        "insert into approval_requests values('a','test','pending')",
+        [],
+    )?;
+    ledger.finish(
+        &third,
+        Ok(json!({"outcome":"awaiting_approval","approval_id":"a"})),
+    )?;
+    assert_eq!(
+        ledger.projection(&source, None)?["turns"][2]["result"]["approval_id"],
+        "a"
+    );
+    source.execute("update approval_requests set state='approved'", [])?;
+    append(6, "assistant", "après accord")?;
+    drop(ledger);
+    let mut ledger = Ledger::open(&root)?;
+    assert!(ledger.accept(&source, &ask("a"))?.is_none());
+    let state = ledger.projection(&source, None)?;
+    let turns = &state["turns"];
+    assert_eq!(state["queue"], "idle");
+    assert!(turns[2]["result"]["approval_id"].is_null());
+    assert_eq!(turns[2]["result"]["text"], "après accord");
+    assert_eq!(turns[0]["result"]["state"], "uncertain");
+    assert_eq!(turns[0]["result"]["timeout"], "first_progress");
+    assert!(!state.to_string().contains("fragment privé"));
+    assert_eq!(turns[1]["result"]["state"], "answered");
+    assert!(
+        turns[1]["result"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Réponse incomplète")
+    );
     Ok(())
 }

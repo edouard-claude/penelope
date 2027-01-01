@@ -6,6 +6,19 @@ use std::io::ErrorKind;
 
 const VALID: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}\n";
 
+#[test]
+#[ignore = "requires a running local daemon and an explicit PENELOPE_HOME"]
+fn live_doctor_from_settings() {
+    assert!(std::env::var_os("PENELOPE_HOME").is_some());
+    let start = Instant::now();
+    let result = local(
+        "ui.command",
+        json!({"name":"tool","operation":"doctor","input":""}),
+    );
+    eprintln!("doctor duration_ms={}", start.elapsed().as_millis());
+    result.expect("local diagnostic");
+}
+
 /// Un moteur qui envoie chaque fragment après son délai, 10 ms pour une seconde. Rend
 /// le résultat et les lignes du journal.
 fn exchange(
@@ -84,6 +97,21 @@ fn an_invalid_reply_is_told_and_the_next_attempt_succeeds() {
         (b"".as_slice(), "lecture", DISCONNECTED),
         (b"{secret}\n", "décodage", INVALID),
         (b"{}\n", "enveloppe", INVALID),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"detail\":\"secret\"}]}\n",
+            "enveloppe",
+            INVALID,
+        ),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":[]}\n",
+            "enveloppe",
+            INVALID,
+        ),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[],\"error\":null}\n",
+            "enveloppe",
+            INVALID,
+        ),
         (b"{\"jsonrpc\":\"2.0\",\"id\":1}\n", "enveloppe", INVALID),
         (
             b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
@@ -137,10 +165,19 @@ fn the_deadline_is_exact_and_survives_signals() {
     };
     for signals in [0, 3] {
         assert_eq!(run(59_999, signals).unwrap(), VALID[..VALID.len() - 1]);
+        assert_eq!(run(60_000, signals), Err(("lecture", DEADLINE)));
         assert_eq!(run(60_001, signals), Err(("lecture", DEADLINE)));
     }
     // Des signaux répétés ne repoussent pas l'échéance.
     assert_eq!(run(0, 100), Err(("lecture", DEADLINE)));
+}
+
+#[test]
+fn a_failed_check_is_a_valid_diagnostic() {
+    assert!(valid_checks(
+        &json!([{"id":"test","label":"Test","ok":false,
+        "detail":"indisponible","severity":"warn","fix":null}])
+    ));
 }
 
 #[test]

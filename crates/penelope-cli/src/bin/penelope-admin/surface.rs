@@ -89,6 +89,7 @@ impl Ledger {
         let db = Connection::open(root.join(LEDGER))?;
         db.execute_batch("create table if not exists receipts(id text primary key,thread text,fingerprint text,state text,boundary integer,approval text,created integer);
  create table if not exists notes(session text,name text,value text,primary key(session,name));
+ create table if not exists receipt_timeouts(id text primary key references receipts(id), reason text not null);
  update receipts set state='uncertain' where state='started';")?;
         let source = read_database(&root.join(DB))?;
         if source
@@ -175,10 +176,47 @@ impl Ledger {
         )?;
         Ok(Some((key.into(), sid, text.into())))
     }
+    fn finish(&mut self, key: &str, reply: Result<Value>) -> Result<()> {
+        let (state, approval, timeout) = match &reply {
+            Ok(v) if v["outcome"] == "answered" => ("answered", None, None),
+            Ok(v) if v["outcome"] == "awaiting_approval" && v["approval_id"].is_string() => {
+                ("answered", v["approval_id"].as_str(), None)
+            }
+            Err(error) => {
+                let timeout = error
+                    .downcast_ref::<penelope_sync::StreamTimeout>()
+                    .map(|stop| {
+                        eprintln!("chat.stream {stop}");
+                        serde_json::to_string(&stop.reason)
+                    })
+                    .transpose()?;
+                ("uncertain", None, timeout)
+            }
+            _ => ("uncertain", None, None),
+        };
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "update receipts set state=?,approval=? where id=? and state='started'",
+            params![state, approval, key],
+        )? == 1
+            && let Some(reason) = timeout
+        {
+            tx.execute(
+                "insert into receipt_timeouts values(?,?)",
+                params![key, reason],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn projection(&mut self, source: &Connection, since: Option<u64>) -> Result<Value> {
         let mut turns: Vec<Value> = vec![];
         let mut notes = vec![];
-        let mut pending = false;
+        let pending = self
+            .db
+            .prepare("select 1 from receipts where state='started'")?
+            .exists([])?;
         let mut size = 0;
         let mut paths = fs::read_dir(&self.dir)?.collect::<std::io::Result<Vec<_>>>()?;
         paths.sort_by_key(|e| e.file_name());
@@ -202,10 +240,21 @@ impl Ledger {
             if let Some(title) = title.filter(|t| !t.is_empty() && !valid(t)) {
                 notes.push(json!({"session":"ui-titles-v1","name":key,"value":title.chars().take(60).collect::<String>()}));
             }
-            let mut receipt=self.db.query_row("select state,boundary,approval from receipts where thread=? and state<>'note' order by rowid desc limit 1",[&key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<String>>(2)?))).optional()?;
-            pending |= receipt.as_ref().is_some_and(|r| r.0 == "started");
+            // Associate every receipt with the first user message after its boundary.
+            // A later question must never turn an earlier interruption into an answer.
+            let mut receipts = self.db.prepare(
+                "select r.boundary,r.state,r.approval,e.reason
+                 from receipts r left join receipt_timeouts e on e.id=r.id
+                 where r.thread=? and r.state<>'note' order by r.boundary,r.rowid",
+            )?;
+            let mut rows_by_turn = receipts.query([&key])?;
+            let mut receipt = rows_by_turn.next()?;
             let before = turns.len();
-            let mut statement=source.prepare("select seq,role,content from messages where session_id=? and role in ('user','assistant') and sealed<>2 order by seq")?;
+            let mut statement=source.prepare(
+                "select m.seq,m.role,m.content,json_extract(e.payload,'$.finish'),
+                        coalesce(json_extract(e.payload,'$.interrupted'),0)
+                 from messages m left join events e on e.id=m.event_id
+                 where m.session_id=? and m.role in ('user','assistant') and m.sealed<>2 order by m.seq")?;
             let mut rows = statement.query([&sid])?;
             while let Some(row) = rows.next()? {
                 let seq: i64 = row.get(0)?;
@@ -227,19 +276,43 @@ impl Ledger {
                 }
                 if user || before == turns.len() {
                     let mut result = json!({"host":"mac","state":"answered","text":""});
-                    if user
-                        && receipt.as_ref().is_some_and(|r| seq > r.1)
-                        && let Some((state, _, approval)) = receipt.take()
-                    {
-                        result["state"] = json!(state);
-                        result["approval_id"] = json!(approval);
+                    while let Some(r) = receipt {
+                        if !user || seq <= r.get::<_, i64>(0)? {
+                            break;
+                        }
+                        result["state"] = json!(r.get::<_, String>(1)?);
+                        let approval = r.get::<_, Option<String>>(2)?;
+                        result["approval_id"] = match approval {
+                            Some(id) if source.prepare("select 1 from approval_requests where id=? and session_id=? and state='pending'")?.exists([&id,&sid])? => json!(id),
+                            _ => Value::Null,
+                        };
+                        result["timeout"] = r
+                            .get::<_, Option<String>>(3)?
+                            .map(|s| serde_json::from_str(&s))
+                            .transpose()?
+                            .unwrap_or(Value::Null);
+                        receipt = rows_by_turn.next()?;
                     }
                     turns.push(json!({"session":key,"id":thread(&format!("{sid}:{seq}")),"question":if user{&text}else{""},"result":result}));
                 }
                 if !user {
-                    let target = &mut turns.last_mut().context("tour")?["result"]["text"];
+                    let result = &mut turns.last_mut().context("tour")?["result"];
+                    let finish = row.get::<_, Option<String>>(3)?;
+                    if row.get::<_, bool>(4)? || finish.as_deref() == Some("cancelled") {
+                        result["state"] = json!("uncertain");
+                        result["text"] = json!("");
+                    }
+                    if result["state"] == "uncertain" {
+                        continue;
+                    }
+                    let target = &mut result["text"];
                     *target =
                         json!(format!("{}\n{text}", target.as_str().unwrap_or_default()).trim());
+                    if finish.as_deref() == Some("length")
+                        && let Some(note) = penelope_llm::FinishReason::Length.cut_note()
+                    {
+                        *target = json!(format!("{}{note}", target.as_str().unwrap_or_default()));
+                    }
                 }
             }
             if before == turns.len() && key != "ui-main" {
@@ -387,29 +460,11 @@ impl Surface {
                     let pending = state.clone();
                     handle.spawn(async move {
                         let _slot = slot;
-                        let reply = timeout(
-                            Duration::from_secs(300),
-                            rpc(
-                                &pending.root,
-                                "chat.send",
-                                json!({"session":sid,"text":text}),
-                            ),
-                        )
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default();
-                        let approval = reply["approval_id"].as_str();
-                        let status = if reply["outcome"] == "answered" || approval.is_some() {
-                            "answered"
-                        } else {
-                            "uncertain"
-                        };
-                        if let Ok(ledger) = pending.ledger.lock() {
-                            let _ = ledger.db.execute(
-                                "update receipts set state=?,approval=? where id=?",
-                                params![status, approval, key],
-                            );
+                        let reply = penelope_sync::local_chat(&pending.root, &sid, &text).await;
+                        if let Ok(mut ledger) = pending.ledger.lock()
+                            && ledger.finish(&key, reply).is_err()
+                        {
+                            eprintln!("Impossible de clôturer le reçu du tour local");
                         }
                     });
                 }

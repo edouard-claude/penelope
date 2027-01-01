@@ -16,6 +16,9 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "mlx_load/morning.rs"]
+mod morning;
+
 const READ: &str = "mcp__banc__lire";
 const LIMIT: Duration = Duration::from_secs(1800);
 const CASES: [&str; 3] = ["calcul", "mcp", "code"];
@@ -28,6 +31,9 @@ fn prompt(case: &str) -> &'static str {
         }
         "mcp" => {
             "Appelle exactement une fois mcp__banc__lire avec {}. Restitue uniquement la valeur reçue."
+        }
+        "mcp_code" => {
+            "Appelle exactement une fois mcp__banc__lire avec {}. Écris ensuite uniquement une fonction Rust fn exemple() -> &'static str qui renvoie la valeur reçue comme littéral."
         }
         "code" => {
             "Écris un programme en notation polonaise inversée. Il calcule le prix net entier après remise en pourcentage, arrondi au centime le plus proche, demi-centime vers le haut. Les variables sont c (centimes, entier positif ou nul) et r (remise en pourcentage entier de 0 à 100). Opérations binaires disponibles : + - * // (division entière par un entier strictement positif). Exemple de programme pour doubler c : c 2 *. Rends seulement le programme en une ligne, jetons séparés par des espaces."
@@ -77,6 +83,15 @@ fn correct(case: &str, answer: &str, token: &str, reads: usize) -> bool {
     match case {
         "calcul" => answer.trim() == "391 Iris",
         "mcp" => reads == 1 && answer.trim() == token,
+        "mcp_code" => {
+            let body = answer
+                .trim()
+                .trim_start_matches("```rust")
+                .trim_end_matches("```");
+            reads == 1
+                && body.split_whitespace().collect::<String>()
+                    == format!("fnexemple()->&'staticstr{{\"{token}\"}}")
+        }
         "code" => code_correct(answer),
         _ => false,
     }
@@ -92,6 +107,7 @@ struct Call {
     reasoning: Option<String>,
     start_ms: u128,
     first_token_ms: Option<u128>,
+    last_progress: Option<&'static str>,
     total_ms: Option<u128>,
     usage: Option<Usage>,
     finish: Option<FinishReason>,
@@ -101,10 +117,17 @@ struct Call {
 impl Call {
     fn observe(&mut self, chunk: &StreamChunk, ms: u128) {
         match chunk {
+            StreamChunk::Prefill => self.last_progress = Some("prefill"),
             StreamChunk::Delta { text } | StreamChunk::Reasoning { text } if !text.is_empty() => {
+                self.last_progress = Some(if matches!(chunk, StreamChunk::Delta { .. }) {
+                    "delta"
+                } else {
+                    "reasoning"
+                });
                 self.first_token_ms.get_or_insert(ms);
             }
             StreamChunk::ToolCall(_) => {
+                self.last_progress = Some("tool_call");
                 self.first_token_ms.get_or_insert(ms);
             }
             StreamChunk::Usage(u) => self.usage = Some(*u),
@@ -173,15 +196,22 @@ impl Provider for Meter {
             });
             list.len() - 1
         };
-        let mut rx = self
-            .provider
-            .chat_stream(req, cancel)
-            .await
-            .inspect_err(|_| {
-                let mut list = calls.lock().unwrap();
-                list[i].error = Some("request_error".into());
-                list[i].total_ms = Some(start.elapsed().as_millis());
-            })?;
+        let mut rx = async {
+            if penelope_llm::admission::SCHEDULED
+                .try_with(|v| *v)
+                .unwrap_or(false)
+                && let Some(slot) = self.provider.admit_scheduled(&mut req, &cancel).await?
+            {
+                return slot.stream(cancel).await;
+            }
+            self.provider.chat_stream(req, cancel).await
+        }
+        .await
+        .inspect_err(|_| {
+            let mut list = calls.lock().unwrap();
+            list[i].error = Some("request_error".into());
+            list[i].total_ms = Some(start.elapsed().as_millis());
+        })?;
         let (tx, out) = tokio::sync::mpsc::channel(64);
         tokio::spawn(async move {
             while let Some(mut item) = rx.recv().await {
@@ -312,7 +342,8 @@ async fn trial(
         None => d.provider_for(model).await.unwrap(),
     };
     let token = penelope_kernel::ids::Ulid::new().to_string();
-    if case == "mcp" {
+    let read = matches!(case, "mcp" | "mcp_code");
+    if read {
         install_mcp(&d, token.clone()).await;
     }
     let chat_id = d.chat_session_for(&Origin::Cli).await.unwrap();
@@ -345,7 +376,7 @@ async fn trial(
         provider,
         calls: calls.clone(),
         mission: run.clone(),
-        read: case == "mcp",
+        read,
         started: Instant::now(),
     }));
     let intake = tokio::sync::Mutex::new(());
@@ -427,7 +458,7 @@ async fn compare_local_load() {
     assert!((2..=100).contains(&rounds));
     let case = live::model("PENELOPE_MLX_CASE", "all");
     let mode = live::model("PENELOPE_MLX_MODE", "all");
-    assert!(case == "all" || CASES.contains(&case.as_str()));
+    assert!(matches!(case.as_str(), "all" | "mcp_code") || CASES.contains(&case.as_str()));
     assert!(mode == "all" || MODES.contains(&mode.as_str()));
     let initial = live::model("PENELOPE_MLX_START", "unknown");
     assert!(["cold", "warm", "unknown"].contains(&initial.as_str()));
@@ -438,7 +469,11 @@ async fn compare_local_load() {
     let mut file = std::fs::File::create_new(&path).unwrap();
     eprintln!("Relevé {}", path.display());
     let mut first = true;
-    for scenario in CASES.into_iter().filter(|s| case == "all" || case == *s) {
+    for scenario in CASES
+        .into_iter()
+        .chain(["mcp_code"])
+        .filter(|s| (case == "all" && *s != "mcp_code") || case == *s)
+    {
         for load in MODES.into_iter().filter(|s| mode == "all" || mode == *s) {
             for round in 1..=rounds {
                 let before = memory();
@@ -471,6 +506,9 @@ fn the_reference_rejects_truncation_and_invalid_programs() {
     assert!(!correct("calcul", "481 Iris", "", 0));
     assert!(!correct("mcp", "secret", "secret", 0));
     assert!(!correct("mcp", "secret", "secret", 2));
+    let code = "fn exemple() -> &'static str { \"abc\" }";
+    assert!(correct("mcp_code", code, "abc", 1));
+    assert!(!correct("mcp_code", &code[..code.len() - 1], "abc", 1));
 }
 
 #[test]
@@ -488,6 +526,7 @@ fn prefill_does_not_count_as_a_token_and_an_error_is_not_a_completed_call() {
         21,
     );
     assert_eq!(call.total_ms, Some(21));
+    assert_eq!(call.last_progress, Some("delta"));
     assert!(!call.complete());
 }
 

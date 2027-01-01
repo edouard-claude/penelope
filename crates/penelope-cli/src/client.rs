@@ -1,6 +1,7 @@
 //! Client RPC : JSON-RPC 2.0 en NDJSON sur la socket locale (§2.7).
 
 use penelope_kernel::api::{RpcRequest, RpcResponse};
+use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
@@ -159,10 +160,22 @@ pub async fn call_limited(
     params: Value,
     limit: Option<std::time::Duration>,
 ) -> CliResult<Value> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+    let doctor = method == penelope_kernel::api::method::DOCTOR;
+    let start = tokio::time::Instant::now();
+    let fault = |phase: &'static str| {
+        if doctor {
+            tracing::warn!(
+                phase,
+                duration_ms = start.elapsed().as_millis() as u64,
+                "échec RPC doctor"
+            );
+        }
+    };
     let stream = penelope_platform::ipc::connect(socket)
         .await
+        .inspect_err(|_| fault("connexion"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
     let (read, mut write) = stream.into_split();
 
@@ -172,32 +185,57 @@ pub async fn call_limited(
     write
         .write_all(body.as_bytes())
         .await
+        .inspect_err(|_| fault("écriture"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
     write
         .flush()
         .await
+        .inspect_err(|_| fault("écriture"))
         .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
 
-    let mut lines = BufReader::new(read).lines();
+    const MAX_DIAGNOSTIC: u64 = 8 * 1024 * 1024;
+    let mut input = BufReader::new(read).take(if doctor { MAX_DIAGNOSTIC + 1 } else { u64::MAX });
+    let mut line = Vec::new();
     // Un daemon figé accepte la connexion (le noyau la met en file) et ne répond jamais :
     // sans délai, la commande pendait sans un mot (issue #99).
-    let next = lines.next_line();
+    let started = tokio::time::Instant::now();
+    let next = input.read_until(b'\n', &mut line);
     let read = match limit {
-        Some(limit) => tokio::time::timeout(limit, next).await.map_err(|_| {
-            CliError::DaemonUnresponsive(format!(
-                "le daemon accepte la connexion mais ne répond pas à `{method}` depuis {} s",
-                limit.as_secs()
-            ))
-        })?,
+        Some(limit) => match tokio::time::timeout(limit, next).await {
+            Ok(result) if !doctor || started.elapsed() < limit => result,
+            _ => {
+                fault("expiration en lecture");
+                return Err(CliError::DaemonUnresponsive(format!(
+                    "délai de lecture de `{method}` dépassé après {} ms",
+                    started.elapsed().as_millis()
+                )));
+            }
+        },
         None => next.await,
     };
-    let line = read
-        .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?
-        .ok_or_else(|| CliError::DaemonUnreachable("réponse vide".into()))?;
-
-    let reply = serde_json::from_str(&line)
+    let n = read
+        .inspect_err(|_| fault("lecture"))
+        .map_err(|e| CliError::DaemonUnreachable(e.to_string()))?;
+    if doctor && n as u64 > MAX_DIAGNOSTIC && !line.ends_with(b"\n") {
+        fault("taille");
+        return Err(CliError::Io("diagnostic trop volumineux".into()));
+    }
+    if n == 0 || (doctor && !line.ends_with(b"\n")) {
+        fault("rupture en lecture");
+        return Err(CliError::DaemonUnreachable(
+            "connexion interrompue en lecture".into(),
+        ));
+    }
+    let reply = serde_json::from_slice(&line)
+        .inspect_err(|_| fault("décodage"))
         .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
-    settle(method, reply)
+    settle(method, reply).inspect_err(|e| {
+        fault(if matches!(e, CliError::Rpc { .. }) {
+            "refus"
+        } else {
+            "enveloppe"
+        })
+    })
 }
 
 /// Résultat d'une enveloppe. Un `result` nul est une réponse, son absence non : une
@@ -205,6 +243,20 @@ pub async fn call_limited(
 /// liste ; toute autre forme se lisait comme un diagnostic sans défaut.
 fn settle(method: &str, reply: Value) -> CliResult<Value> {
     let answered = reply.get("result").is_some();
+    if method == penelope_kernel::api::method::DOCTOR {
+        let valid = reply["jsonrpc"] == "2.0"
+            && reply["id"] == 1
+            && match (reply.get("result"), reply.get("error")) {
+                (Some(Value::Array(checks)), None) => checks
+                    .iter()
+                    .all(|check| penelope_kernel::api::DoctorCheck::deserialize(check).is_ok()),
+                (None, Some(error)) => penelope_kernel::api::RpcError::deserialize(error).is_ok(),
+                _ => false,
+            };
+        if !valid {
+            return Err(CliError::Io("réponse de diagnostic invalide".into()));
+        }
+    }
     let resp: RpcResponse = serde_json::from_value(reply)
         .map_err(|e| CliError::Io(format!("réponse illisible : {e}")))?;
     if let Some(e) = resp.error {
@@ -218,13 +270,7 @@ fn settle(method: &str, reply: Value) -> CliResult<Value> {
             "réponse invalide : ni résultat ni erreur".into(),
         ));
     }
-    let result = resp.result.unwrap_or(Value::Null);
-    if method == penelope_kernel::api::method::DOCTOR && !result.is_array() {
-        return Err(CliError::Io(
-            "réponse invalide : liste de contrôles attendue".into(),
-        ));
-    }
-    Ok(result)
+    Ok(resp.result.unwrap_or(Value::Null))
 }
 
 /// Appelle une méthode en flux : chaque notification est passée à `on_event`, la
@@ -378,12 +424,38 @@ mod tests {
         let late: Check = |r| matches!(r, Err(CliError::DaemonUnresponsive(_)));
         let closed: Check = |r| matches!(r, Err(CliError::DaemonUnreachable(_)));
         let invalid: Check = |r| matches!(r, Err(CliError::Io(_)));
-        let cases: [(&[(u64, &str)], Check); 9] = [
+        let cases: [(&[(u64, &str)], Check); 14] = [
             (&[(5, valid)], ok),
             (&[(35, valid)], ok),
             (&[(65, valid)], late),
             (&[(30, head), (30, "\"result\":"), (30, "[]}\n")], late),
             (&[(0, "")], closed),
+            (
+                &[(0, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}")],
+                closed,
+            ),
+            (
+                &[(0, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":[]}\n")],
+                invalid,
+            ),
+            (
+                &[(0, "{\"jsonrpc\":\"1.0\",\"id\":1,\"result\":[]}\n")],
+                invalid,
+            ),
+            (
+                &[(
+                    0,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[],\"error\":null}\n",
+                )],
+                invalid,
+            ),
+            (
+                &[(
+                    0,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"detail\":\"secret\"}]}\n",
+                )],
+                invalid,
+            ),
             (&[(0, "{secret}\n")], invalid),
             (&[(0, "{}\n")], invalid),
             (&[(0, "{\"jsonrpc\":\"2.0\",\"id\":1}\n")], invalid),
@@ -407,6 +479,7 @@ mod tests {
                 };
                 let probe = call_limited(&sock, "doctor", serde_json::json!({}), Some(limit));
                 let (result, ()) = tokio::join!(probe, host);
+                assert!(!format!("{result:?}").contains("secret"));
                 assert!(expected(&result), "{parts:?} : {result:?}");
             }
         }
