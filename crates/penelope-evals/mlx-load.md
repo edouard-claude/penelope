@@ -94,3 +94,41 @@ Comparer par corpus, modèle, révision, scénario, phase, mode et rôle. Donner
 effectifs, les deux taux sur tous les essais et la médiane des durées en
 signalant les expirations et les valeurs manquantes séparément. La concurrence
 se mesure en comparant chaque rôle à son témoin isolé.
+
+## Relevé du 1er janvier 2027 (#548, #551, #562)
+
+MacBook Air M2, 24 Gio, modèle local Qwen3.5-9B-heretic-v2-mlx-4Bit
+(`81f59dd`). Le serveur local avec outils est resté chargé. Le profil V2
+passif installé sur ce poste ne proposait ni appels MCP ni comptage de
+jetons. Aucun changement de service ni copie de secret.
+
+Un passage synthétique de `morning::live_morning` par version, avec le même
+banc appliqué à la 2.0.0 (`1270959a`) puis à la 2.0.1. Les quatre réponses
+attendues et les quatre événements `completed` sont présents à chaque passage.
+Deux requêtes modèle et une lecture MCP par tâche. Les deux dernières tâches
+s’exécutent en parallèle.
+
+| Durée du tour en ms | 2.0.0 | 2.0.1 |
+| --- | ---: | ---: |
+| Tri des e-mails | 13 079 | 13 695 |
+| Veille tech | 14 085 | 13 980 |
+| Veille générale | 25 280 | 24 331 |
+| Agendas | 30 736 | 29 566 |
+
+Sur 22 échantillons système par passage, charge CPU moyenne de 30,3 % puis
+29,8 % (`top`), occupation GPU de 94,0 % puis 97,4 % (`ioreg`). Pression
+mémoire de niveau 1 à la fin de chaque tâche. Entre le premier et le dernier
+échantillon de `vm_stat`, 3,58 puis 7,42 Mio relus depuis le swap et aucune
+écriture. Ces mesures incluent les autres processus du Mac. Un seul passage
+ne permet pas de classer les versions.
+
+Sur deux passages de `mcp_code` en mode concurrent, les quatre tours ont
+rendu le code attendu avec une lecture chacun. Dernier fragment `delta`,
+fin du modèle `stop`, issue du tour `answered`. Les arrêts à 300, 180 et
+1 800 s sont testés avec une horloge simulée.
+
+La commande de diagnostic du compagnon a reçu une réponse valide en
+10,9 s au repos et 16,7 s sous charge. L’affichage final dans l’application
+installée reste à confirmer. La reprise après accord est testée hors ligne.
+Restent la recette sur le MBP M1 Pro 32 Go et le contrôle du trousseau
+depuis le profil migré.
