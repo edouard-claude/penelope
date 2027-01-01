@@ -3,7 +3,36 @@
 Tenu à jour conformément au §21 du PRD : étape, critères d'acceptation couverts,
 décisions. Ce fichier dit aussi, sans détour, ce qui **n'est pas** fait.
 
-Dernière mise à jour : 29 décembre 2026.
+Dernière mise à jour le 1er janvier 2027.
+
+## Version 2
+
+### 2.0.0
+
+**Installation séparée obligatoire pour passer de V1 à V2.** Conserver le
+binaire, les données et le trousseau V1. Sauvegarder le profil avant tout
+import. La V1 peut signaler cette version, mais son programme de mise à jour
+ne trouvera pas l’archive de remplacement. Ne pas renommer l’archive pour
+forcer la mise à jour. Ne jamais ouvrir la base V1 avec le daemon V2.
+
+Cette release distribue le CLI et le daemon. Pour l’installation complète
+avec l’application Mac et les auxiliaires, suivre la
+[prise en main](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/PRISE-EN-MAIN.md).
+La [migration sélective](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/MIGRATION.md)
+et le [retour arrière](https://github.com/edouard-claude/penelope/blob/v2.0.0/docs/v2/ROLLBACK.md)
+préservent la séparation des profils. Un seul consommateur Telegram doit
+être actif.
+
+Une conversation peut alterner entre MLX, OpenRouter et Codex via ChatGPT.
+Le choix du modèle et les droits d’export sont indépendants. Le partage
+d’historique se limite au texte autorisé à partir du consentement.
+Les outils et les approbations restent sous contrôle local. La reconnaissance
+et la synthèse vocales peuvent rester sur le Mac.
+
+Les missions remplacent les graphes de workflows. Les anciens RPC de gestion
+des graphes ont été retirés. Utiliser les clients V2 correspondants.
+Le cœur et les utilitaires Rust fonctionnent sans Python obligatoire.
+Les moteurs MLX externes restent facultatifs.
 
 ## Version 1
 

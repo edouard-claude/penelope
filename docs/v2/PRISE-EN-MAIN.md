@@ -1,8 +1,18 @@
-# Pénélope V2 en coexistence passive
+# Pénélope V2 en profil séparé
+
+## Archive du cœur
+
+Les archives `penelope-cli-v2.*` contiennent le CLI et le daemon. Vérifier la signature
+minisign et la somme de l’archive avant extraction dans un répertoire neuf.
+Nommer le binaire `penelope-v2` pour activer le contrôle du profil explicite.
+Vérifier `./penelope-v2 --version`. Ne pas remplacer le binaire V1 ni utiliser
+son répertoire de données. Le client V1 peut annoncer la nouvelle version, mais
+il ne peut pas installer ces archives avec sa commande de mise à jour.
+Voir la [migration](MIGRATION.md) et le [retour arrière](ROLLBACK.md).
 
 ## Installation depuis les sources
 
-La [distribution standard](../install-headless.md) concerne V1. Pour évaluer V2 sur un Mac de test, placer les deux dépôts voisins `penelope` et `penelope-ui` sur leurs branches v2 compatibles. Le cœur utilisé par la CI de l’interface est épinglé dans son workflow. Ne pas associer des générations différentes.
+La [distribution historique](../install-headless.md) concerne V1. Pour installer V2 sur un Mac, placer les deux dépôts voisins `penelope` et `penelope-ui` sur leurs branches v2 compatibles. Le cœur utilisé par la CI de l’interface est épinglé dans son workflow. Ne pas associer des générations différentes.
 
 Le script optionnel `scripts/v2/install.sh` vise macOS Apple Silicon avec Rust 1.98, Xcode, dx, caches Cargo et archive WebRTC déjà disponibles. Prévoir plus de 60 Gio libres. Cette recette crée une application signée localement et une clé privée distincte. Elle ne remplace aucune installation et ne lance aucun service. En cas d’interruption, examiner les destinations partielles avant toute reprise.
 

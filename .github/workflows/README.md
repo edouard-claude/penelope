@@ -105,11 +105,11 @@ Le job `verification` refuse un tag qui ne correspond pas à la version du works
 `macos-universal` (celle à recommander), `macos-aarch64` et `macos-x86_64`, plus
 `SHA256SUMS` et le rapport du banc d'essai de la mémoire.
 
-`SHA256SUMS` est signé avec minisign dès que le secret `MINISIGN_SECRET_KEY` existe ; la
-variable de dépôt `MINISIGN_PUBLIC_KEY` est alors intégrée aux binaires, qui refusent
-ensuite toute mise à jour non signée. Une clé publique sans secret fait échouer la release
-plutôt que de publier des binaires qui ne pourraient plus se mettre à jour. Création des
-clés : `docs/install-headless.md`, section « Mise à jour ».
+Les archives V2 utilisent le préfixe `penelope-cli-` pour empêcher le programme
+de mise à jour V1 de remplacer son exécutable. La publication exige le secret
+`MINISIGN_SECRET_KEY` et la variable `MINISIGN_PUBLIC_KEY`. Le workflow signe
+`SHA256SUMS`, vérifie la signature et intègre la clé publique aux binaires.
+Voir `docs/install-headless.md`, section « Mise à jour ».
 
 Les binaires ne sont ni signés par Apple ni notarisés : au premier lancement, Gatekeeper
 demandera confirmation. Le faire proprement suppose un compte développeur Apple et deux

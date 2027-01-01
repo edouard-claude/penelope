@@ -113,8 +113,14 @@ pub struct Release {
 
 /// Nom de l'archive publiée pour un OS.
 pub fn asset_name(tag: &str, os: &str) -> Result<String, String> {
+    // V1 selects the highest stable tag across major versions. A distinct archive
+    // name makes those clients stop before downloading or replacing the binary.
+    let prefix = match version_parts(tag) {
+        Some(((2.., _, _), _)) => "penelope-cli",
+        _ => "penelope",
+    };
     match os {
-        "macos" => Ok(format!("penelope-{tag}-macos-universal.tar.gz")),
+        "macos" => Ok(format!("{prefix}-{tag}-macos-universal.tar.gz")),
         other => Err(format!(
             "pas d'artefact publié pour {other} : mettre à jour depuis les sources (`make deploy`)"
         )),

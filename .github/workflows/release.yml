@@ -285,19 +285,20 @@ jobs:
             binaires/penelope-x86_64-apple-darwin/penelope
           chmod +x universel/penelope
           lipo -info universel/penelope
-          tar -czf "dist/penelope-${VERSION}-macos-universal.tar.gz" -C universel penelope
+          # V1 clients look for the exact legacy asset name, even on a major upgrade.
+          tar -czf "dist/penelope-cli-${VERSION}-macos-universal.tar.gz" -C universel penelope
 
           for arch in aarch64 x86_64; do
             src="binaires/penelope-${arch}-apple-darwin"
             chmod +x "${src}/penelope"
-            tar -czf "dist/penelope-${VERSION}-macos-${arch}.tar.gz" -C "$src" penelope
+            tar -czf "dist/penelope-cli-${VERSION}-macos-${arch}.tar.gz" -C "$src" penelope
           done
 
           # L'hôte Linux d'une mission `--host` (#395), s'il a été construit.
           linux="binaires/penelope-x86_64-unknown-linux-musl"
           if [ -f "${linux}/penelope" ]; then
             chmod +x "${linux}/penelope"
-            tar -czf "dist/penelope-${VERSION}-linux-x86_64.tar.gz" -C "$linux" penelope
+            tar -czf "dist/penelope-cli-${VERSION}-linux-x86_64.tar.gz" -C "$linux" penelope
           else
             echo "::warning::pas de binaire Linux pour cette release"
           fi
@@ -318,13 +319,9 @@ jobs:
           MINISIGN_PUBLIC_KEY: ${{ vars.MINISIGN_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${MINISIGN_SECRET_KEY}" ]; then
-            if [ -n "${MINISIGN_PUBLIC_KEY}" ]; then
-              echo "::error::clé publique configurée sans MINISIGN_SECRET_KEY : les binaires refuseraient cette release"
-              exit 1
-            fi
-            echo "::warning::MINISIGN_SECRET_KEY absent : release non signée"
-            exit 0
+          if [ -z "${MINISIGN_SECRET_KEY}" ] || [ -z "${MINISIGN_PUBLIC_KEY}" ]; then
+            echo "::error::La publication V2 exige les deux clés minisign."
+            exit 1
           fi
           brew install minisign
           umask 077
@@ -332,9 +329,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "${MINISIGN_SECRET_KEY}" > "$key"
           minisign -S -s "$key" -m dist/SHA256SUMS -t "penelope ${VERSION}" < /dev/null
-          if [ -n "${MINISIGN_PUBLIC_KEY}" ]; then
-            minisign -V -P "${MINISIGN_PUBLIC_KEY}" -m dist/SHA256SUMS
-          fi
+          minisign -V -P "${MINISIGN_PUBLIC_KEY}" -m dist/SHA256SUMS
           cat dist/SHA256SUMS.minisig
 
       - name: Rédiger les notes
@@ -380,8 +375,10 @@ jobs:
             fi
             echo
             echo '```bash'
-            echo "tar -xzf penelope-${VERSION}-macos-universal.tar.gz"
-            echo "sudo mv penelope /usr/local/bin/ && penelope doctor"
+            echo 'dir=$(mktemp -d)'
+            echo "tar -xzf penelope-cli-${VERSION}-macos-universal.tar.gz -C \"\$dir\""
+            echo 'mv "$dir/penelope" "$dir/penelope-v2"'
+            echo '"$dir/penelope-v2" --version'
             echo '```'
             echo
             echo "Le détail complet, et ce qui manque encore : voir \`docs/progress.md\`."

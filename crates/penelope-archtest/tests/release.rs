@@ -7,6 +7,15 @@ const CI: &str = include_str!("../../../.github/workflows/ci.yml");
 const RELEASE: &str = include_str!("../../../.github/workflows/release.yml");
 
 #[test]
+fn v2_publishes_a_signed_archive_outside_the_v1_upgrade_path() {
+    let name = "penelope-cli-${VERSION}-macos-universal.tar.gz";
+    assert!(RELEASE.contains(&format!("tar -czf \"dist/{name}\"")));
+    assert!(RELEASE.contains(&format!("tar -xzf {name} ")));
+    assert!(!RELEASE.contains("dist/penelope-${VERSION}-macos-universal.tar.gz"));
+    assert!(RELEASE.contains("minisign -V -P \"${MINISIGN_PUBLIC_KEY}\" -m dist/SHA256SUMS"));
+}
+
+#[test]
 fn release_is_pinned_and_permissions_are_minimal() {
     assert!(CI.contains("--ref \"$TAG\"") && CI.contains("expected=\"$GITHUB_SHA\""));
     assert_eq!(
