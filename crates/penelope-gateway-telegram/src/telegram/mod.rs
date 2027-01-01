@@ -552,9 +552,7 @@ impl TelegramGateway {
         };
 
         if direct_anonymous && let Some(alias) = penelope_app::inference::anonymous_switch(&text) {
-            return self
-                .command(chat_id, topic_id, message_id, "model", alias)
-                .await;
+            return Box::pin(self.command(chat_id, topic_id, message_id, "model", alias)).await;
         }
         if self
             .awaited_answer(chat_id, topic_id, message_id, &text)
@@ -648,7 +646,7 @@ impl TelegramGateway {
             _ => incoming,
         };
         match incoming {
-            text @ Incoming::Text { .. } => return self.handle_text(text).await,
+            text @ Incoming::Text { .. } => return Box::pin(self.handle_text(text)).await,
             Incoming::Command {
                 chat_id,
                 topic_id,

@@ -98,14 +98,15 @@ impl AgentLoop {
         tool_choice: Option<ToolChoice>,
         attempts: &Attempts,
     ) -> anyhow::Result<Result<Called, CallFailure>> {
-        penelope_app::worker::inference(self.infer(
+        // Keep the provider future off the stack of the suspended tool loop.
+        penelope_app::worker::inference(Box::pin(self.infer(
             spec,
             messages,
             sink,
             pinned_upstream,
             tool_choice,
             attempts,
-        ))
+        )))
         .await
     }
 
