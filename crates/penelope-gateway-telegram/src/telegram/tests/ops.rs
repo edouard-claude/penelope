@@ -132,6 +132,59 @@ async fn the_reminder_of_a_go_template_command_is_delivered() {
 }
 
 #[tokio::test]
+async fn anonymous_topic_opens_native_menus_without_inference() {
+    let (_d, g, t, p) = gateway().await;
+    let chat: i64 = -1001234567890;
+    g.daemon
+        .publish_config("test", |c| {
+            c.telegram.allowed_chats = vec![chat];
+            Ok(vec!["telegram.allowed_chats".into()])
+        })
+        .unwrap();
+    let cases = [
+        ("/model@PenelopeAgent_bot", "Profil actif"),
+        ("/models@PenelopeAgent_bot", "Fixe"),
+        ("/model session", "Modèle de cette session"),
+        ("/models@PenelopeAgent_bot qwen", "qwen"),
+        ("/status@PenelopeAgent_bot", "version"),
+        (
+            "/model@PenelopeAgent_bot auth chatgpt logout",
+            "compte propriétaire",
+        ),
+    ];
+    for (i, (text, _)) in cases.iter().enumerate() {
+        let mut u = updates::in_topic(
+            updates::text_message(
+                500 + i as i64,
+                chat,
+                penelope_telegram::ANONYMOUS_ADMIN_ID,
+                text,
+            ),
+            7,
+        );
+        let msg = &mut u["message"];
+        msg["chat"] = json!({"id":chat,"type":"supergroup","is_forum":true});
+        msg["sender_chat"] = msg["chat"].clone();
+        msg["is_topic_message"] = json!(true);
+        msg["reply_to_message"] =
+            json!({"message_id":7,"forum_topic_created":{"name":"Free-lance"}});
+        g.process_update(&u).await.unwrap();
+    }
+    drain(&g).await;
+    assert_eq!(p.call_count(), 0);
+    let sent = t.calls_to(tg::SEND_MESSAGE).await;
+    assert_eq!(sent.len(), cases.len());
+    for (msg, (cmd, expected)) in sent.iter().zip(cases) {
+        assert_eq!(msg["chat_id"], chat);
+        assert_eq!(msg["message_thread_id"], 7);
+        assert!(
+            msg["text"].as_str().unwrap().contains(expected),
+            "{cmd}: {msg}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn routing_and_costs_are_readable_from_telegram() {
     let (_d, g, t, p) = gateway().await;
     g.process_update(&updates::text_message(40, OWNER, OWNER, "/models"))

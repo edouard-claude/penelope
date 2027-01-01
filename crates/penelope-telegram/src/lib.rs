@@ -46,6 +46,7 @@ pub enum Incoming {
         update_id: i64,
         chat_id: i64,
         from_id: i64,
+        anonymous: bool,
         message_id: i64,
         topic_id: Option<i64>,
         command: String,
@@ -493,9 +494,8 @@ fn media_of(
     None
 }
 
-/// Classe un update brut. Le propriétaire est la **liste blanche d'un seul élément**
-/// (§13.4) ; un groupe n'est ouvert que s'il figure dans `access.allowed_chats`, et y
-/// parler en administrateur anonyme vaut propriétaire (issue #113).
+/// Only the owner and anonymous admins speaking for an allowed group can submit
+/// commands. Keep anonymous provenance separate from the effective user (#113).
 pub fn classify(update: &Value, access: &Access) -> Incoming {
     let owner_id = access.owner_id;
     let update_id = update
@@ -558,8 +558,7 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
             from_id,
         };
     }
-    // Dans un groupe autorisé, l'administrateur anonyme parle au nom de la conversation
-    // elle-même : c'est le propriétaire, et lui seul.
+    // Telegram identifies the group, not the individual administrator.
     let sender_chat = msg
         .get("sender_chat")
         .and_then(|c| c.get("id"))
@@ -644,8 +643,10 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         .get("reply_to_message")
         .and_then(|r| r.get("message_id"))
         .and_then(|v| v.as_i64());
-    // Le droit de parler dans un groupe ne prouve pas l’identité du propriétaire.
-    let forwarded = is_forwarded(msg) || anonymous_admin || sender_chat.is_some();
+    // Direct slash commands have their own dispatcher. Anonymous prose must
+    // still be treated as untrusted input, including for natural-language routing.
+    let indirect = is_forwarded(msg) || (sender_chat.is_some() && !anonymous_admin);
+    let forwarded = indirect || anonymous_admin;
     let replied = replied_of(msg);
 
     if looks_like_oauth_callback(&text) {
@@ -662,13 +663,18 @@ pub fn classify(update: &Value, access: &Access) -> Incoming {
         };
     }
 
-    if let Some((command, args)) = parse_command(&text)
-        && !(matches!(command.as_str(), "model" | "models") && (forwarded || replied.is_some()))
-    {
+    if let Some((command, args)) = parse_command(&text) {
+        if indirect || replied.is_some() {
+            return Incoming::Ignored {
+                update_id,
+                reason: "commande indirecte".into(),
+            };
+        }
         return Incoming::Command {
             update_id,
             chat_id,
             from_id,
+            anonymous: anonymous_admin,
             message_id,
             topic_id,
             command,

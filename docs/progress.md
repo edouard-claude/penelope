@@ -7,6 +7,14 @@ Dernière mise à jour le 1er janvier 2027.
 
 ## Version 2
 
+### 2.0.1
+
+Dans un groupe Telegram autorisé, les commandes envoyées au nom du groupe
+ouvrent les mêmes menus avec ou sans suffixe `@bot`. Pénélope répond à
+`/model`, `/model session` et `/models` dans le sujet courant sans consulter
+le modèle. Les commandes transférées ou citées sont ignorées. La gestion
+des connexions par `/model auth` reste réservée au propriétaire.
+
 ### 2.0.0
 
 **Installation séparée obligatoire pour passer de V1 à V2.** Conserver le

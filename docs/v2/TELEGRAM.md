@@ -6,6 +6,14 @@ Le transfert est réservé au profil local V2 compatible, après accord pour sus
 
 Le client Telegram du daemon V2 passe par un pont authentifié sur 127.0.0.1, port 18285. Seul ce pont lit le jeton du bot dans le trousseau de la session macOS. Il vérifie l’identité du bot et l’absence de webhook. Chaque interrogation exige que com.penelope.daemon soit désactivé et déchargé. Le daemon V2 utilise une clé locale différente, stockée dans son coffre chiffré. Ne pas exporter le répertoire telegram, les sauvegardes, les configurations ni les journaux.
 
+## Commandes dans un sujet
+
+Dans un groupe autorisé, un administrateur peut envoyer une commande au nom du groupe. Envoyer directement `/model` ou `/model@PenelopeAgent_bot` ouvre les profils dans le sujet courant. Remplacer le suffixe par le nom du bot installé. `/model session` cible la conversation en cours. `/models` ouvre le catalogue et `/models qwen` le filtre.
+
+Les commandes du menu Telegram sont natives. `/skills` liste les skills et `/skill <nom>` ouvre la fiche correspondante. L’ajout d’une skill ne crée pas de commande Telegram.
+
+Envoyer les commandes dans un nouveau message. Les transferts, citations et réponses à un autre message sont ignorés. Le rattachement automatique au sujet reste accepté. Le texte libre anonyme ne vaut pas instruction de changement de fournisseur. Pour `/model auth`, utiliser le compte propriétaire en privé.
+
 ## Exploitation
 
 Dans ~/.local/penelope-v2 sur le Mac, lancer `./bin/penelope-admin service status`. Les cinq services doivent être prêts. Vérifier dans telegram/getUpdates.json un code 200 et un horodatage récent. Ce contrôle ne valide pas une réponse conversationnelle. Pour cela, envoyer un message depuis le compte autorisé et vérifier le fil de retour.

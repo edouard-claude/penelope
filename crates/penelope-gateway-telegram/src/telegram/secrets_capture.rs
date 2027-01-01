@@ -80,6 +80,7 @@ impl TelegramGateway {
                     topic_id,
                     command,
                     args,
+                    ..
                 } if command == "secrets" && from_id == self.owner_id && args.contains('\n') => {
                     let (project, block) = args.split_once('\n').unwrap_or_default();
                     let project = project.trim().to_string();

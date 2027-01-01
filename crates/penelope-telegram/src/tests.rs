@@ -309,6 +309,41 @@ fn unknown_update_kinds_are_ignored_not_fatal() {
 }
 
 #[test]
+fn anonymous_topic_routes_every_registered_command() {
+    let chat = -1001234567890;
+    for entry in commands::all() {
+        for suffix in ["", "@PenelopeAgent_bot"] {
+            let text = format!("/{}{suffix} arg un", entry.name);
+            let mut u = in_supergroup(
+                updates::in_topic(updates::text_message(1, 0, ANONYMOUS_ADMIN_ID, &text), 7),
+                chat,
+                "Free-lance",
+            );
+            let msg = &mut u["message"];
+            msg["sender_chat"] = serde_json::json!({"id":chat, "type":"supergroup"});
+            msg["is_topic_message"] = true.into();
+            msg["reply_to_message"] = serde_json::json!({"message_id":7,"text":"Free-lance"});
+            assert!(
+                matches!(classify(&u, &group(chat)),
+                    Incoming::Command { command, args, topic_id: Some(7), chat_id, .. }
+                    if command == entry.name && args == "arg un" && chat_id == chat
+                ),
+                "{text}"
+            );
+            assert!(matches!(
+                classify(&u, &Access::owner_only(OWNER)),
+                Incoming::ForeignChat { .. }
+            ));
+            u["message"]["sender_chat"]["id"] = (-42).into();
+            assert!(matches!(
+                classify(&u, &group(chat)),
+                Incoming::Unauthorized { .. }
+            ));
+        }
+    }
+}
+
+#[test]
 fn model_commands_require_direct_provenance() {
     for key in [
         "forward_origin",
@@ -317,15 +352,17 @@ fn model_commands_require_direct_provenance() {
         "quote",
         "reply_to_message",
     ] {
-        let mut u = updates::text_message(1, OWNER, OWNER, "/model main");
-        u["message"][key] = serde_json::json!({"message_id":3,"text":"citation"});
-        assert!(
-            matches!(
-                classify(&u, &Access::owner_only(OWNER)),
-                Incoming::Text { .. }
-            ),
-            "{key}"
-        );
+        for text in ["/model main", "/models", "/restart", "/secrets projet"] {
+            let mut u = updates::text_message(1, OWNER, OWNER, text);
+            u["message"][key] = serde_json::json!({"message_id":3,"text":"citation"});
+            assert!(
+                matches!(
+                    classify(&u, &Access::owner_only(OWNER)),
+                    Incoming::Ignored { .. }
+                ),
+                "{key}: {text}"
+            );
+        }
     }
     let chat = -1001234567890;
     let mut u = in_supergroup(
@@ -340,5 +377,11 @@ fn model_commands_require_direct_provenance() {
             forwarded: true,
             ..
         }
+    ));
+    u["message"]["text"] = "/model@PenelopeAgent_bot".into();
+    u["message"]["forward_origin"] = serde_json::json!({"type":"user"});
+    assert!(matches!(
+        classify(&u, &group(chat)),
+        Incoming::Ignored { .. }
     ));
 }
