@@ -1858,7 +1858,7 @@ et `/stop` interrompt tout le lot.
 <!-- reference:outils:debut (générée : UPDATE_DOCS=1 cargo test -p penelope-evals --test docs) -->
 | Outil | Risque | Rôle |
 |---|---|---|
-| `artifact_read` | read | Lecture paginée d'un artefact ; le curseur n'avance que des octets renvoyés. |
+| `artifact_read` | read | Renvoie [texte, prochain curseur en octets, fin]. |
 | `ask_user` | read | Pose une question au propriétaire et attend sa réponse. |
 | `config_set` | write | Modifie un réglage de sa propre configuration et indique son moment d'effet. (à la demande) |
 | `env_explore` | read | Carte de ta machine, dressée hors des tours (démarrage, chaque heure, `doctor`) : exécutables du PATH et des gestionnaires (brew, npm, uv, pipx, cargo) avec source et version, applications et versions, MCP exposés par des applications, serveurs d'inférence locaux et leurs modèles, matériel. (à la demande) |

@@ -1,7 +1,29 @@
 //! Passive aggregate sampling. Never read conversation text, log bodies or provider credentials.
 use super::*;
+
+// Each schedule run owns a session. A resume supersedes the pending approval.
+fn schedule_progress(db: &Connection, since: i64, until: i64) -> Result<Value> {
+    let sql = "with runs as (
+        select json_extract(payload,'$.state') as state,
+               json_extract(payload,'$.resumed') as resumed,
+               row_number() over (partition by session_id order by seq desc) as position
+        from events where kind='schedule.progress' and session_id is not null
+          and unixepoch(ts) between ?1 and ?2
+    ) select count(*) filter(where state='awaiting_approval'),
+             count(*) filter(where resumed=1),
+             count(*) filter(where state='completed'),
+             count(*) filter(where state='failed')
+      from runs where position=1";
+    Ok(db.query_row(sql, [since, until], |r| {
+        Ok(
+            json!({"awaiting_approval":r.get::<_,i64>(0)?, "resumed":r.get::<_,i64>(1)?,
+                  "completed":r.get::<_,i64>(2)?, "failed":r.get::<_,i64>(3)?}),
+        )
+    })?)
+}
+
 fn activity(db: &Connection, since: i64, until: i64) -> Result<Value> {
-    let mut data = json!({});
+    let mut data = json!({"schedule_progress": schedule_progress(db, since, until)?});
     for (name, table, expr) in [
         ("queued", "turn_queue", "state='pending'"),
         ("running", "turn_queue", "state='leased'"),
@@ -150,6 +172,33 @@ pub(super) async fn run(app: &Installation, op: &str, args: &[String]) -> Result
     }
     Ok(())
 }
+#[test]
+fn resume_replaces_wait_and_counts_the_verified_outcome_once() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    db.execute_batch("create table events(session_id,seq,kind,ts,payload)")?;
+    for (sid, seq, state) in [
+        ("a", 1, "awaiting_approval"),
+        ("a", 2, "completed"),
+        ("b", 1, "awaiting_approval"),
+        ("c", 1, "failed"),
+    ] {
+        db.execute(
+            "insert into events values(?1,?2,'schedule.progress',datetime(?2,'unixepoch'),?3)",
+            penelope_store::rusqlite::params![
+                sid,
+                seq,
+                json!({"state":state,"resumed":seq==2}).to_string()
+            ],
+        )?;
+    }
+    assert_eq!(schedule_progress(&db, 0, 1)?["awaiting_approval"], 2);
+    assert_eq!(
+        schedule_progress(&db, 0, 2)?,
+        json!({"awaiting_approval":1,"resumed":1,"completed":1,"failed":1})
+    );
+    Ok(())
+}
+
 #[test]
 fn bounded_samples_and_replays() {
     let mut db = Connection::open_in_memory().unwrap();

@@ -62,12 +62,29 @@ fn bind(dir: &Path, key: &str, sid: &str) -> Result<()> {
     );
     Ok(())
 }
-async fn rpc(root: &Path, method: &str, params: Value) -> Result<Value> {
+async fn request_socket(root: &Path, method: &str, params: Value) -> Result<UnixStream> {
     let mut socket = UnixStream::connect(root.join("state/rpc.sock")).await?;
     let token = fs::read_to_string(root.join("state/rpc.token"))?;
     let req = json!({"auth":token.trim(),"method":method,"params":params,"jsonrpc":"2.0","id":1});
     socket.write_all(&serde_json::to_vec(&req)?).await?;
     socket.write_all(b"\n").await?;
+    Ok(socket)
+}
+async fn chat(root: &Path, sid: &str, text: &str) -> Result<Value> {
+    let start = tokio::time::Instant::now();
+    let socket = timeout(
+        Duration::from_secs(10),
+        request_socket(
+            root,
+            "chat.stream",
+            json!({"session":sid,"text":text,"companion":true}),
+        ),
+    )
+    .await??;
+    penelope_sync::monitor_chat(socket, start).await
+}
+async fn rpc(root: &Path, method: &str, params: Value) -> Result<Value> {
+    let socket = request_socket(root, method, params).await?;
     let mut line = Vec::new();
     BufReader::new(socket.take(LIMIT as u64))
         .read_until(b'\n', &mut line)
@@ -89,6 +106,8 @@ impl Ledger {
         let db = Connection::open(root.join(LEDGER))?;
         db.execute_batch("create table if not exists receipts(id text primary key,thread text,fingerprint text,state text,boundary integer,approval text,created integer);
  create table if not exists notes(session text,name text,value text,primary key(session,name));
+ create table if not exists receipt_timeouts(id text primary key,reason text not null);
+ create index if not exists receipt_history on receipts(thread,boundary) where state<>'note';
  update receipts set state='uncertain' where state='started';")?;
         let source = read_database(&root.join(DB))?;
         if source
@@ -175,6 +194,38 @@ impl Ledger {
         )?;
         Ok(Some((key.into(), sid, text.into())))
     }
+    fn finish(&mut self, key: &str, reply: Result<Value>) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let value = match reply {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(expired) = error.downcast_ref::<penelope_sync::StreamTimeout>() {
+                    eprintln!("chat.stream {expired}");
+                    tx.execute(
+                        "insert into receipt_timeouts values(?,?)",
+                        params![key, serde_json::to_string(&expired.reason)?],
+                    )?;
+                } else {
+                    eprintln!("chat.stream outcome=interrupted");
+                }
+                Value::Null
+            }
+        };
+        let approval = value["approval_id"].as_str();
+        let status = if value["outcome"] == "answered" || approval.is_some() {
+            "answered"
+        } else {
+            "uncertain"
+        };
+        ensure!(
+            tx.execute(
+                "update receipts set state=?,approval=? where id=? and state='started'",
+                params![status, approval, key]
+            )? == 1
+        );
+        tx.commit()?;
+        Ok(())
+    }
     fn projection(&mut self, source: &Connection, since: Option<u64>) -> Result<Value> {
         let mut turns: Vec<Value> = vec![];
         let mut notes = vec![];
@@ -202,8 +253,13 @@ impl Ledger {
             if let Some(title) = title.filter(|t| !t.is_empty() && !valid(t)) {
                 notes.push(json!({"session":"ui-titles-v1","name":key,"value":title.chars().take(60).collect::<String>()}));
             }
-            let mut receipt=self.db.query_row("select state,boundary,approval from receipts where thread=? and state<>'note' order by rowid desc limit 1",[&key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<String>>(2)?))).optional()?;
-            pending |= receipt.as_ref().is_some_and(|r| r.0 == "started");
+            let mut history = self.db.prepare(
+                "select r.state,r.boundary,r.approval,t.reason
+                from receipts r left join receipt_timeouts t on r.id=t.id
+                where r.thread=? and r.state<>'note' order by r.boundary,r.rowid",
+            )?;
+            let mut receipts = history.query([&key])?;
+            let mut receipt = receipts.next()?;
             let before = turns.len();
             let mut statement=source.prepare("select seq,role,content from messages where session_id=? and role in ('user','assistant') and sealed<>2 order by seq")?;
             let mut rows = statement.query([&sid])?;
@@ -227,13 +283,20 @@ impl Ledger {
                 }
                 if user || before == turns.len() {
                     let mut result = json!({"host":"mac","state":"answered","text":""});
-                    if user
-                        && receipt.as_ref().is_some_and(|r| seq > r.1)
-                        && let Some((state, _, approval)) = receipt.take()
+                    while user
+                        && let Some(row) = receipt
+                        && seq > row.get::<_, i64>(1)?
                     {
-                        result["state"] = json!(state);
-                        result["approval_id"] = json!(approval);
+                        result["state"] = json!(row.get::<_, String>(0)?);
+                        result["approval_id"] = json!(row.get::<_, Option<String>>(2)?);
+                        result["timeout"] = row
+                            .get::<_, Option<String>>(3)?
+                            .map(|s| serde_json::from_str(&s))
+                            .transpose()?
+                            .unwrap_or(Value::Null);
+                        receipt = receipts.next()?;
                     }
+                    pending |= result["state"] == "started";
                     turns.push(json!({"session":key,"id":thread(&format!("{sid}:{seq}")),"question":if user{&text}else{""},"result":result}));
                 }
                 if !user {
@@ -241,6 +304,10 @@ impl Ledger {
                     *target =
                         json!(format!("{}\n{text}", target.as_str().unwrap_or_default()).trim());
                 }
+            }
+            while let Some(row) = receipt {
+                pending |= row.get::<_, String>(0)? == "started";
+                receipt = receipts.next()?;
             }
             if before == turns.len() && key != "ui-main" {
                 turns.push(json!({"session":key,"id":thread(&format!("{sid}:empty")),"question":"","result":{"host":"mac","state":"answered","text":"Conversation sans message."}}))
@@ -387,29 +454,11 @@ impl Surface {
                     let pending = state.clone();
                     handle.spawn(async move {
                         let _slot = slot;
-                        let reply = timeout(
-                            Duration::from_secs(300),
-                            rpc(
-                                &pending.root,
-                                "chat.send",
-                                json!({"session":sid,"text":text}),
-                            ),
-                        )
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default();
-                        let approval = reply["approval_id"].as_str();
-                        let status = if reply["outcome"] == "answered" || approval.is_some() {
-                            "answered"
-                        } else {
-                            "uncertain"
-                        };
-                        if let Ok(ledger) = pending.ledger.lock() {
-                            let _ = ledger.db.execute(
-                                "update receipts set state=?,approval=? where id=?",
-                                params![status, approval, key],
-                            );
+                        let reply = chat(&pending.root, &sid, &text).await;
+                        if let Ok(mut ledger) = pending.ledger.lock()
+                            && ledger.finish(&key, reply).is_err()
+                        {
+                            eprintln!("chat.stream receipt=unavailable");
                         }
                     });
                 }

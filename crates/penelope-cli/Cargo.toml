@@ -77,3 +77,7 @@ regex.workspace = true
 base64.workspace = true
 uuid = {version="1",features=["v5"]}
 toml.workspace = true
+
+[dev-dependencies]
+# Register a read-only in-memory server in the MLX acceptance test.
+penelope-mcp.workspace = true

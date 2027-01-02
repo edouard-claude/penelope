@@ -187,6 +187,35 @@ async fn tool_errors_go_back_to_the_model() {
 }
 
 #[tokio::test]
+async fn increasing_out_of_bounds_cursors_stop_before_a_third_call() {
+    let (_d, s, p) = setup().await;
+    for offset in 35408..35412 {
+        p.push(Scripted::ToolCalls(
+            String::new(),
+            vec![call(
+                &format!("c{offset}"),
+                "artifact_read",
+                json!({"id":"a","cursor":offset}),
+            )],
+        ));
+    }
+    let sid = session(&s).await;
+    let mut spec = request(&sid);
+    spec.tools.push(ToolDef::new(
+        "artifact_read",
+        "lire une page",
+        json!({"type":"object"}),
+    ));
+    let e = exec(true);
+    let out = AgentLoop::new(s, p).run_memory(spec, &e).await.unwrap();
+    assert!(
+        matches!(out,TurnOutcome::LoopAborted{ref report,..} if report.contains("sans progrès")),
+        "{out:?}"
+    );
+    assert_eq!(e.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn loop_detector_aborts_the_turn() {
     let (_d, s, p) = setup().await;
     for i in 0..8 {

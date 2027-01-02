@@ -20,6 +20,12 @@ Pour les seuls binaires, lancer `cargo build --locked -p penelope-cli -p penelop
 
 Le profil d’exemple est local uniquement. Le lanceur passif reste confiné. Sur un profil actif, le [dialogue hybride](#inférence) exige une configuration explicite. Pour utiliser le forfait ChatGPT, suivre [Codex via ChatGPT](#codex-via-chatgpt).
 
+## Diagnostic et chat dans l’Atelier
+
+Sur Mac, **Diagnostic du Mac** appelle directement le moteur local. Le compagnon et la CLI accordent 60 secondes à la réponse complète. Le journal indique la phase, la durée et le résultat du transport. Une nouvelle tentative ouvre une connexion indépendante.
+
+Le chat local attend cinq minutes la première progression, puis trois minutes entre deux signes de progression, avec une limite totale de trente minutes. Les notifications vides ne prolongent aucun délai. Une coupure laisse un tour marqué comme incomplet dans le fil. Vérifier les actions déjà réalisées avant de renvoyer le message. Le compagnon ne relance aucun outil automatiquement.
+
 ## Démarrage passif
 
 Avant tout [transfert exclusif](TELEGRAM.md), V1 reste responsable des envois et de la planification. Pour essayer V2, ouvrir **Pénélope V2** dans le dossier Applications du compte ou http://127.0.0.1:18284/ sur ce Mac. Après une nouvelle connexion macOS, lancer les services avant d’ouvrir l’application.

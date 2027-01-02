@@ -484,10 +484,14 @@ impl NativeToolExecutor {
                         .history
                         .read_version(&id, cursor, 16_000, Some((reader, version)))
                         .await?;
-                    if page.is_none() {
-                        return Err(ToolError::Invalid(
-                            "source révoquée ou version différente".into(),
-                        ));
+                    let page = page.ok_or_else(|| {
+                        ToolError::Invalid("source révoquée ou version différente".into())
+                    })?;
+                    if cursor > 0 && page.2 && page.1 <= cursor {
+                        return Err(ToolError::Invalid(format!(
+                            "Fin de l’artefact à {} octets. Utilise les pages déjà lues et arrête la pagination.",
+                            page.1
+                        )));
                     }
                     page
                 };

@@ -406,3 +406,100 @@ fn a_literal_template_in_stderr_names_the_template_not_the_sandbox() {
     full.sandbox_profile = "full".into();
     assert!(!explain(&full, &died, &logs).contains("allow_full_for"));
 }
+
+/// Only the opt-in Mailbridge process sees the real HOME. No vault, secrets or messages.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires Mailbridge and an unlocked macOS keychain"]
+async fn live_mailbridge_read_only_status() {
+    let home = PathBuf::from(std::env::var_os("PENELOPE_KEYCHAIN_HOME").unwrap());
+    assert_eq!(home.canonicalize().unwrap(), home);
+    let exe = home.join("go/bin/mailbridge-mcp");
+    assert!(exe.is_file() && exe.canonicalize().unwrap() == exe);
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(
+        Services::for_tests(dir.path().to_path_buf(), Arc::new(TestClock::default()))
+            .await
+            .unwrap(),
+    );
+    s.config
+        .mutate("fixture", |c| {
+            c.sandbox.allow_keychain_for = vec!["mailbridge".into()];
+            Ok(vec!["sandbox.allow_keychain_for".into()])
+        })
+        .unwrap();
+    let cfg = ServerConfig {
+        name: "mailbridge".into(),
+        command: exe.to_string_lossy().into_owned(),
+        args: vec!["serve".into()],
+        ..Default::default()
+    };
+    assert!(stdio_profile(&s, &cfg).unwrap().enforced());
+    let transport = ProcessConnector::new(s)
+        .open(&cfg)
+        .await
+        .map_err(|_| ())
+        .expect("stdio");
+    let client = McpClient::connect(
+        "mailbridge",
+        transport,
+        ProtocolVersion::default(),
+        Duration::from_secs(30),
+        1,
+        ClientFeatures { elicitation: false },
+    )
+    .await
+    .map_err(|_| ())
+    .expect("initialize");
+    let tools = client
+        .list_tools()
+        .await
+        .map_err(|_| ())
+        .expect("tools/list");
+    for name in ["list_accounts", "mailbox_status"] {
+        assert!(
+            tools
+                .iter()
+                .any(|t| t.name == name && t.annotations["readOnlyHint"] == true)
+        );
+    }
+    let list = client
+        .call_tool("list_accounts", json!({}), None, None)
+        .await
+        .map_err(|_| ())
+        .expect("list_accounts");
+    assert!(!list.is_error);
+    let (mut checked, mut succeeded) = (0, 0);
+    for block in list.content {
+        let ContentBlock::Text { text } = block else {
+            continue;
+        };
+        for id in text.lines().filter_map(|line| {
+            line.strip_prefix("- ")?
+                .split_once(':')
+                .map(|(id, _)| id.trim())
+        }) {
+            // This probe deliberately has no environment-backed password.
+            if id.to_lowercase().contains("icloud") {
+                continue;
+            }
+            checked += 1;
+            let response = client
+                .call_tool(
+                    "mailbox_status",
+                    json!({"account_id":id,"mailbox":"INBOX"}),
+                    None,
+                    None,
+                )
+                .await;
+            match response {
+                Ok(r) if !r.is_error && !r.content.is_empty() => succeeded += 1,
+                Ok(_) => eprintln!("imap_status category=response"),
+                Err(_) => eprintln!("imap_status category=transport"),
+            }
+        }
+    }
+    assert!(client.close().await.is_ok());
+    eprintln!("imap_status checked={checked} ok={succeeded}");
+    assert!(checked > 0 && checked == succeeded);
+}
