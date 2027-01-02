@@ -350,3 +350,51 @@ async fn a_local_model_named_like_an_openrouter_one_costs_nothing() {
     assert!(r.usage.prompt > 0);
     assert_eq!(r.cost_usd, 0.0, "pas le prix d'OpenRouter");
 }
+
+#[tokio::test]
+async fn scheduled_slots_wait_before_dispatch_and_do_not_replay() {
+    use std::time::Duration;
+    let (url, seen) = routed_server(vec![("/chat/completions", sse_response(QWEN3_TEXT))]).await;
+    let catalog = Catalog::new();
+    let provider = OpenAiCompatProvider::new(url, "", catalog.clone()).unwrap();
+    let cancel = CancelToken::new();
+    let request = |text| ChatRequest {
+        model: "local:default_model".into(),
+        messages: vec![ChatMessage::user(text)],
+        stream: true,
+        ..Default::default()
+    };
+    let first = provider
+        .admit_local(&mut request("first"), &cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut second = request("second");
+    let mut waiting = Box::pin(provider.admit_local(&mut second, &cancel));
+    tokio::time::pause();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(75), &mut waiting)
+            .await
+            .is_err()
+    );
+    assert_eq!(catalog.admission.status()["queue"], 1);
+    assert!(seen.lock().unwrap().is_empty());
+    tokio::time::resume();
+    let send = |slot: LocalSlot| async {
+        let rx = slot.stream(cancel.clone()).await.unwrap();
+        collect_stream(rx, "local:default_model", provider.name(), &catalog)
+            .await
+            .unwrap()
+    };
+    assert_eq!(send(first).await.finish, FinishReason::Stop);
+    let next = tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(send(next).await.finish, FinishReason::Stop);
+    let log = seen.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    assert!(log[0].contains("first"));
+    assert!(log[1].contains("second"));
+}

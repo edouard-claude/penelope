@@ -68,9 +68,8 @@ async fn prepare_call(
         .await
         .map_err(|e| CallFailure::plain(e.message))?;
     // Le tour garde son bail et ses reçus tant que la requête attend sans réservation.
-    let start = std::time::Instant::now();
+    let _admission = super::turn_log::phase("admission");
     let slot = provider.admit_local(request, &spec.cancel).await;
-    super::turn_log::phase("admission", start);
     Ok((ceiling, slot.map_err(|e| CallFailure::from_llm(&e))?))
 }
 
@@ -160,7 +159,7 @@ impl AgentLoop {
 
             let sent_fingerprint =
                 ceiling.map(|_| Fingerprint::of(&request.messages, &request.tools));
-            let started = std::time::Instant::now();
+            let inference = super::turn_log::phase("inference");
             let opened = match slot {
                 Some(slot) => slot.stream(spec.cancel.clone()).await,
                 None => provider.chat_stream(request, spec.cancel.clone()).await,
@@ -168,6 +167,7 @@ impl AgentLoop {
             let stream = match opened {
                 Ok(st) => st,
                 Err(e) => {
+                    drop(inference);
                     s.llm_state
                         .failed(
                             &llm_id,
@@ -244,9 +244,11 @@ impl AgentLoop {
                 StreamChunk::ToolCall(_) => shown.store(true, std::sync::atomic::Ordering::SeqCst),
                 _ => {}
             };
-            match collect_stream_observed(stream, &model_id, provider.name(), &s.catalog, &observe)
-                .await
-            {
+            let collected =
+                collect_stream_observed(stream, &model_id, provider.name(), &s.catalog, &observe)
+                    .await;
+            drop(inference);
+            match collected {
                 Ok(mut r) => {
                     if ceiling.is_some() && r.finish == penelope_llm::FinishReason::Cancelled {
                         s.llm_state
@@ -255,7 +257,6 @@ impl AgentLoop {
                     } else {
                         s.llm_state.completed(&llm_id).await?;
                     }
-                    super::turn_log::phase("inference", started);
                     provider.observe_chat(&mut r).await;
                     watch_served(s, spec, &model_id, plan.is_primary(), attempts, &r.model).await;
                     report_fallback(s, spec, sink, &model_id, &r).await?;

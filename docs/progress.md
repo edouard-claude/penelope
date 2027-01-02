@@ -11,9 +11,11 @@ Dernière mise à jour le 2 janvier 2027.
 
 Le chat de l’Atelier suit désormais la progression du moteur local. Le motif d’expiration reste visible après réouverture et après un autre tour dans le même fil. Le journal indique la dernière phase et le nombre d’appels MCP (#548).
 
-La recette du diagnostic du Mac teste le chemin utilisé par l’Atelier, avec un délai de réponse de 60 secondes (#551).
+Le diagnostic du Mac distingue une expiration, une rupture de transport et une réponse invalide. Le compagnon et la CLI vérifient la réponse et consignent la phase en défaut sans exposer son contenu. Le délai de lecture est de 60 secondes (#551).
 
 La pagination d’un artefact s’arrête à sa taille réelle. Deux tentatives sans progrès sur le même artefact arrêtent la boucle, même si le curseur varie. La recette MLX couvre quatre tâches planifiées sur données synthétiques avec un seul créneau (#562).
+
+Le moniteur distingue l’attente d’approbation, la reprise et le résultat vérifié d’une tâche. Les durées d’admission et d’inférence incluent les échecs. L’audit de migration signale les fichiers absents et les changements de définition des tâches, connecteurs et autorisations sans exposer leur contenu (#562).
 
 ### 2.0.2
 

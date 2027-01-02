@@ -167,7 +167,10 @@ async fn read_reply(
         let packet: Value = serde_json::from_slice(&bytes)?;
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
         if packet["id"] == 1 {
-            ensure!(packet["result"].is_object(), "tour refusé");
+            ensure!(
+                packet["result"].is_object() && packet.get("error").is_none(),
+                "tour refusé"
+            );
             let outcome = packet["result"]["outcome"]
                 .as_str()
                 .filter(|s| {

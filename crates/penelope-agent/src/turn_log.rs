@@ -130,25 +130,37 @@ impl AgentLoop {
         if let Some(m) = meta {
             m.opened.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        let started = std::time::Instant::now();
+        let _total = phase("total");
         let outcome = self
             .run_steps(spec, prefix.as_ref(), conv, execute, sink)
             .await;
-        phase("total", started);
         close_turn(&self.services, spec, meta, &outcome).await;
         outcome
     }
 }
 
-pub(super) fn phase(name: &'static str, started: std::time::Instant) {
-    if penelope_llm::admission::SCHEDULED
+/// Record failed and cancelled operations as well as successful ones.
+pub(super) struct PhaseTimer {
+    name: &'static str,
+    started: std::time::Instant,
+}
+
+pub(super) fn phase(name: &'static str) -> Option<PhaseTimer> {
+    penelope_llm::admission::SCHEDULED
         .try_with(|v| *v)
         .unwrap_or(false)
-    {
+        .then(|| PhaseTimer {
+            name,
+            started: std::time::Instant::now(),
+        })
+}
+
+impl Drop for PhaseTimer {
+    fn drop(&mut self) {
         penelope_observe::metrics::histogram_observe(
             "penelope_schedule_phase_seconds",
-            &[("phase", name)],
-            started.elapsed().as_secs_f64(),
+            &[("phase", self.name)],
+            self.started.elapsed().as_secs_f64(),
         );
     }
 }

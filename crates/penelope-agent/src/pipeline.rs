@@ -165,7 +165,7 @@ impl AgentLoop {
         // 2. Exécution et résultats, dans l'ordre des appels. Des lectures consécutives
         //    partent ensemble, par quatre ; toute autre chose attend qu'elles aient fini et
         //    forme une barrière (issue #85).
-        let tool_start = std::time::Instant::now();
+        let tools = super::turn_log::phase("tools");
         let mut stalled = None;
         let mut recorded = 0usize;
         let mut nudge = nudge;
@@ -335,7 +335,7 @@ impl AgentLoop {
                 return Ok(Pending::Halt { answer });
             }
         }
-        super::turn_log::phase("tools", tool_start);
+        drop(tools);
         self.finish_pending(spec, conv, recorded, stalled).await
     }
 
