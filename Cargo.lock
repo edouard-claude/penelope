@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-agenda-mcp"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "base64",
  "penelope-kernel",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-agent"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-app"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1502,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-archtest"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "regex",
  "tempfile",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-cli"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1560,14 +1560,14 @@ dependencies = [
 
 [[package]]
 name = "penelope-commands"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "penelope-companion"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "base64",
  "penelope-commands",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-context"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "penelope-kernel",
  "penelope-llm",
@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-conversation"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-daemon"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-dream"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-evals"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-executor"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-gateway-telegram"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-hitl"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "penelope-kernel",
  "penelope-observe",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-kernel"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "arc-swap",
  "base64",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-llm"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -1859,7 +1859,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-mcp"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "async-trait",
  "base64",
@@ -1885,7 +1885,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-mcp-host"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-memory"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "flate2",
  "lopdf",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-observe"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "jiff",
  "regex",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-ops"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-orchestrator"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2010,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-platform"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-skills"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "flate2",
  "penelope-kernel",
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-store"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "penelope-kernel",
  "rusqlite",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-sync"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-nats",
@@ -2096,7 +2096,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-telegram"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "async-trait",
  "futures",
@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-tools"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "async-trait",
  "futures",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "penelope-vault"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
