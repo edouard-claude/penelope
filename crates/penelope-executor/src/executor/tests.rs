@@ -88,6 +88,15 @@ async fn a_test_run_is_digested_and_its_full_output_kept_as_an_artifact() {
         page.text.contains("case_17 ... ok"),
         "sortie complète en artefact"
     );
+    let end = page.value["contenu"][1].as_u64().unwrap();
+    assert_eq!(page.value["contenu"][2], true);
+    for offset in [end, end + 1, end + 2] {
+        let err = e
+            .execute("artifact_read", &json!({"id":id,"cursor":offset}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Fin de l’artefact"));
+    }
 
     let full = e
         .execute("shell_exec", &json!({"command": command, "output": "full"}))

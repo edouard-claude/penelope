@@ -647,6 +647,32 @@ async fn v2_context_bench() {
 }
 
 #[tokio::test]
+async fn artifact_cursor_never_exceeds_authorized_byte_length() {
+    let h = hs().await;
+    let a = h
+        .put_artifact(Some("s1"), None, "text", None, "aé!")
+        .await
+        .unwrap();
+    let read = |offset| h.read_version(&a.id, offset, 2, Some(("s1", &a.sha256)));
+    for (offset, text, next, eof) in [
+        (0, "a", 1, false),
+        (1, "é", 3, false),
+        (3, "!", 4, true),
+        (4, "", 4, true),
+        (5, "", 4, true),
+        (u64::MAX, "", 4, true),
+    ] {
+        assert_eq!(read(offset).await.unwrap(), Some((text.into(), next, eof)));
+    }
+    assert!(
+        h.read_version(&a.id, 5, 2, Some(("s2", &a.sha256)))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn revoked_policy_invalidates_observation() {
     let h = hs().await;
     h.store.write(|tx| {

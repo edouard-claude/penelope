@@ -123,6 +123,12 @@ pub async fn chat(
     read_reply(socket, start, update).await
 }
 
+/// Observe an already authenticated local stream. Never retry a disconnected turn.
+pub async fn monitor_chat(socket: impl AsyncReadExt + Unpin, start: Instant) -> Result<Value> {
+    let bytes = read_reply(socket, start, |_| {}).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 async fn read_reply(
     socket: impl AsyncReadExt + Unpin,
     start: Instant,
@@ -162,6 +168,24 @@ async fn read_reply(
         ensure!(packet["jsonrpc"] == "2.0", "réponse RPC invalide");
         if packet["id"] == 1 {
             ensure!(packet["result"].is_object(), "tour refusé");
+            let outcome = packet["result"]["outcome"]
+                .as_str()
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "answered"
+                            | "awaiting_approval"
+                            | "cancelled"
+                            | "failed"
+                            | "loop_aborted"
+                            | "budget_exceeded"
+                    )
+                })
+                .unwrap_or("unknown");
+            eprintln!(
+                "chat.stream outcome={outcome} elapsed_ms={} last={last:?} mcp_calls={mcp_calls}",
+                start.elapsed().as_millis()
+            );
             return Ok(serde_json::to_vec(&packet["result"])?);
         }
         if packet["method"] == "event"

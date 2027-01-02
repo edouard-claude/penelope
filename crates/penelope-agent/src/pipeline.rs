@@ -228,7 +228,7 @@ impl AgentLoop {
                     }
                     for ((call, info, id), outcome) in batch.iter().zip(outcomes) {
                         let mut outcome = outcome?;
-                        note_path_failure(detector, call, &mut outcome, &mut stalled);
+                        note_progress(detector, call, &mut outcome, &mut stalled);
                         shown.note(execute, &outcome.value);
                         self.finish_call(spec, conv, sink, call, info, id, outcome, &mut nudge)
                             .await?;
@@ -247,7 +247,7 @@ impl AgentLoop {
                         args: penelope_observe::redact_json(&call.arguments),
                     });
                     let mut outcome = self.run_effect(spec, execute, &call, &info, &id).await?;
-                    note_path_failure(detector, &call, &mut outcome, &mut stalled);
+                    note_progress(detector, &call, &mut outcome, &mut stalled);
                     if let Some(note) = note {
                         outcome.text = format!("{note}\n\n{}", outcome.text);
                     }
@@ -922,20 +922,35 @@ pub fn effect_kind(tool: &str) -> EffectKind {
     }
 }
 
-fn note_path_failure(
+fn note_progress(
     detector: &mut LoopDetector,
     call: &ToolCall,
     result: &mut ToolOutcome,
     stop: &mut Option<(String, String)>,
 ) {
     use penelope_tools::loops::LoopVerdict;
-    if !result.is_error {
-        *stop = None;
-    }
-    match detector.path_failure(result.is_error, &result.text) {
+    let (tool, args) = if call.name == "tool_call" {
+        (
+            call.arguments["name"].as_str().unwrap_or("tool_call"),
+            &call.arguments["arguments"],
+        )
+    } else {
+        (call.name.as_str(), &call.arguments)
+    };
+    let verdict = if tool == "artifact_read" {
+        detector.artifact_page(args, result.is_error, &result.value)
+    } else {
+        detector.path_failure(result.is_error, &result.text)
+    };
+    match verdict {
+        LoopVerdict::Ok
+            if !result.is_error && stop.as_ref().is_some_and(|(stopped, _)| stopped == tool) =>
+        {
+            *stop = None
+        }
         LoopVerdict::Ok => {}
         LoopVerdict::Warn(reason) => result.text.push_str(&format!("\n{reason}")),
-        LoopVerdict::Abort(reason) => *stop = Some((call.name.clone(), reason)),
+        LoopVerdict::Abort(reason) => *stop = Some((tool.to_owned(), reason)),
     }
 }
 

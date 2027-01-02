@@ -1532,6 +1532,7 @@ dependencies = [
  "penelope-hitl",
  "penelope-kernel",
  "penelope-llm",
+ "penelope-mcp",
  "penelope-memory",
  "penelope-observe",
  "penelope-ops",

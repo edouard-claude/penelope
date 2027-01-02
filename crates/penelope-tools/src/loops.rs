@@ -34,6 +34,8 @@ impl LoopVerdict {
 pub struct LoopDetector {
     window: VecDeque<(String, String)>,
     missing: usize,
+    // Lowest known start of the final page and consecutive fruitless reads per artifact.
+    pages: std::collections::BTreeMap<String, (Option<u64>, usize)>,
     repeats_threshold: usize,
     capacity: usize,
     warned: bool,
@@ -54,6 +56,7 @@ impl LoopDetector {
         LoopDetector {
             window: VecDeque::new(),
             missing: 0,
+            pages: Default::default(),
             repeats_threshold: repeats_threshold.max(2),
             capacity: 40,
             warned: false,
@@ -85,6 +88,34 @@ impl LoopDetector {
             "`{tool}` a été appelé {n} fois avec des arguments invalides. Relis les paramètres \
              attendus avant de réessayer, ou demande au propriétaire."
         ))
+    }
+
+    /// Cursor changes alone are not progress, including rereading shorter EOF suffixes.
+    pub fn artifact_page(&mut self, args: &Value, failed: bool, value: &Value) -> LoopVerdict {
+        let Some(id) = args["id"].as_str() else {
+            return LoopVerdict::Ok;
+        };
+        let (terminal, failures) = self.pages.entry(id.to_owned()).or_default();
+        let page = value.get("contenu").unwrap_or(value);
+        let start = args["cursor"].as_u64().unwrap_or(0);
+        if !failed {
+            if page.get(2) != Some(&Value::Bool(true)) {
+                *failures = 0;
+                return LoopVerdict::Ok;
+            }
+            if terminal.is_none_or(|first| start < first) {
+                *terminal = Some(start);
+                *failures = 0;
+                return LoopVerdict::Ok;
+            }
+        }
+        *failures += 1;
+        let reason = "Lecture d’artefact sans progrès. Utilise les pages déjà lues ou vérifie la référence et les droits.".to_owned();
+        if *failures == 1 {
+            LoopVerdict::Warn(reason)
+        } else {
+            LoopVerdict::Abort(reason)
+        }
     }
 
     /// Count failed path probes, even if the spelling or tool changes.
@@ -194,6 +225,7 @@ impl LoopDetector {
 
     /// Un nouveau message utilisateur remet le compteur à zéro.
     pub fn reset(&mut self) {
+        self.pages.clear();
         self.window.clear();
         self.missing = 0;
         self.warned = false;
@@ -322,6 +354,31 @@ mod tests {
         let r = d.report();
         assert!(r.contains("fs_read : 2 appels"));
         assert!(r.contains("shell_exec : 1 appels"));
+    }
+
+    #[test]
+    fn artifact_reads_stop_after_two_empty_or_redundant_pages_but_recover() {
+        let mut d = LoopDetector::default();
+        let args = |n: u64| json!({"id":"a","cursor":n});
+        let last = json!({"contenu":["fin",35407,true]});
+        assert_eq!(d.artifact_page(&args(25786), false, &last), LoopVerdict::Ok);
+        assert!(matches!(
+            d.artifact_page(&args(25787), false, &last),
+            LoopVerdict::Warn(_)
+        ));
+        assert!(d.artifact_page(&args(35408), true, &Value::Null).is_abort());
+        d.reset();
+        assert!(!d.artifact_page(&args(35408), true, &Value::Null).is_abort());
+        assert_eq!(
+            d.artifact_page(&args(0), false, &json!(["début", 16000, false])),
+            LoopVerdict::Ok
+        );
+        assert!(!d.artifact_page(&args(35409), true, &Value::Null).is_abort());
+        assert!(
+            !d.artifact_page(&json!({"id":"b"}), true, &Value::Null)
+                .is_abort()
+        );
+        assert!(d.artifact_page(&args(35410), true, &Value::Null).is_abort());
     }
 
     #[test]

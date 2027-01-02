@@ -530,6 +530,27 @@ mod tests {
         assert_eq!(a.status()["active_tokens"], 0);
     }
     #[tokio::test(start_paused = true)]
+    async fn scheduled_wait_survives_75_seconds_and_runs_once_at_release() {
+        let gate = Admission::default();
+        let cancel = CancelToken::default();
+        let first = gate.acquire(1, &cancel).await.unwrap();
+        let start = Instant::now();
+        let release = async {
+            tokio::time::sleep(Duration::from_secs(75)).await;
+            assert_eq!(gate.status()["queue"], 1);
+            assert_eq!(gate.status()["active_tokens"], 1);
+            drop(first);
+        };
+        let ((), second) = tokio::join!(release, gate.wait(2, &cancel, Duration::from_secs(1800)));
+        let second = second.unwrap();
+        assert_eq!(start.elapsed(), Duration::from_secs(75));
+        assert_eq!(gate.status()["queue"], 0);
+        assert_eq!(gate.status()["active_tokens"], 2);
+        drop(second);
+        assert_eq!(gate.status()["active"], 0);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn interactive_wait_survives_a_slow_slot_and_cancels_without_leaking() {
         let a = Admission::default();
         let c = CancelToken::default();

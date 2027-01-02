@@ -469,15 +469,14 @@ impl HistoryStore {
                         return Ok(None)
                     }
                 }
-                let start = (cursor as usize).min(raw.len());
+                let start = usize::try_from(cursor).unwrap_or(usize::MAX).min(raw.len());
                 let mut end = start.saturating_add(max_bytes as usize).min(raw.len());
                 // Ne pas couper au milieu d'un caractère UTF-8.
                 while end > start && end < raw.len() && (raw[end] & 0xC0) == 0x80 {
                     end -= 1;
                 }
                 let slice = String::from_utf8_lossy(&raw[start..end]).to_string();
-                let advanced = (end - start) as u64;
-                Ok(Some((slice, cursor + advanced, end >= raw.len())))
+                Ok(Some((slice, end as u64, end == raw.len())))
             })
             .await
     }

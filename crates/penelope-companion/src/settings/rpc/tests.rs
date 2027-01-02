@@ -180,3 +180,21 @@ fn a_failure_before_the_connection_names_its_phase() {
     assert_eq!(lines.len(), 1);
     assert!(lines[0].starts_with("rpc doctor phase=connexion durée_ms="));
 }
+
+#[test]
+#[ignore = "requires an active local V2 profile"]
+fn live_atelier_doctor() {
+    let root = PathBuf::from(std::env::var_os("PENELOPE_V2_HOME").unwrap());
+    assert_eq!(
+        std::env::var_os("PENELOPE_HOME").as_deref(),
+        Some(root.as_os_str())
+    );
+    assert_eq!(fs::read(root.join(".penelope-v2")).unwrap(), b"2\n");
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(call("ui.command", json!({"name":"doctor","input":""})))
+        .unwrap();
+    assert!(result.as_array().is_some_and(|checks| !checks.is_empty()));
+}
